@@ -207,7 +207,5 @@ celery.conf.beat_schedule['ads_bid_prefetch_dispatch']={'task':'erp.ads_bid_pref
 def ads_strategies_tick():
     from .ads_strategy_worker import tick
     tick()
-# Real strategy execution remains disabled until separately enabled.
-from .settings import LOCAL as _strategy_local
-if _strategy_local.get('ads_strategy_execution_enabled') is True:
-    celery.conf.beat_schedule['ads_strategies']={'task':'erp.ads_strategies','schedule':60.0}
+# Templates execute only after the user explicitly binds advertising objects.
+celery.conf.beat_schedule['ads_strategies']={'task':'erp.ads_strategies','schedule':60.0}

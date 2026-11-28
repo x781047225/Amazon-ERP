@@ -77,12 +77,7 @@ def next_check(t,p,at):
     if target<=local:target+=timedelta(days=1)
     return target
 
-def execution_enabled():
-    from .settings import LOCAL
-    return LOCAL.get('ads_strategy_execution_enabled') is True
-
 def run_binding(identifier,at=None):
-    if not execution_enabled():return
     at=at or now()
     # A session-level lock survives the durable intent commit, preventing concurrent workers.
     with engine.connect() as lock:

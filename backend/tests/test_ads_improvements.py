@@ -52,7 +52,8 @@ class Remote:
         type(self).value=payload['bid'];return {'keywordId':'8'}
 
 def setup_worker(monkeypatch):
-    monkeypatch.setattr(worker,'execution_enabled',lambda:True)
+    from app.settings import LOCAL
+    monkeypatch.setitem(LOCAL,'ads_strategy_execution_enabled',False)
     seed();save_entities(PID,'keyword',[{'keywordId':'8','campaignId':'1','adGroupId':'3','keywordText':'bag','state':'ENABLED','bid':1}])
     Remote.calls=[];Remote.unknown=False;Remote.value=1
     monkeypatch.setattr(worker,'Client',Remote)
@@ -79,7 +80,8 @@ def test_worker_unknown_never_replays_and_manual_change_stops(monkeypatch):
     with Session() as db:assert db.get(AdsStrategyBinding,'b').runtime['status']=='conflict'
 
 def test_strategy_apply_conflict_scoping_and_group_visibility(monkeypatch):
-    monkeypatch.setattr(worker,'execution_enabled',lambda:True)
+    from app.settings import LOCAL
+    monkeypatch.setitem(LOCAL,'ads_strategy_execution_enabled',False)
     seed();save_entities(PID,'keyword',[{'keywordId':'8','campaignId':'1','adGroupId':'3','keywordText':'bag','state':'ENABLED','bid':1}]);monkeypatch.setattr(rules,'Client',Remote)
     r=client.post('/api/advertising/strategies',json={'name':'周末','country':'FR','kind':'bid','config':config()},headers=HEAD);assert r.status_code==200,r.text
     tid=r.json()['id'];apply={'profile_id':PID,'entities':[{'kind':'keyword','id':'8'}]}
@@ -137,14 +139,15 @@ def test_add_products_only_writes_ad_and_does_not_enable_parent(monkeypatch):
     assert len(calls)==1 and calls[0][0]=='ad' and calls[0][1]['state']=='ENABLED'
 
 
-def test_execution_disabled_and_delete_unapplied_template(monkeypatch):
-    monkeypatch.setattr(worker,'execution_enabled',lambda:False)
+def test_invalid_target_and_delete_unapplied_template(monkeypatch):
+    monkeypatch.setattr(rules,'Client',lambda *a:pytest.fail('Invalid targets must not reach Amazon'))
     seed()
     created=client.post('/api/advertising/strategies',json={'name':'未应用','country':'FR','kind':'bid','config':config()},headers=HEAD)
     assert created.status_code==200
     tid=created.json()['id']
     applied=client.post('/api/advertising/strategies/'+tid+'/apply',json={'profile_id':PID,'entities':[{'kind':'keyword','id':'8'}]},headers=HEAD)
-    assert applied.status_code==409
+    assert applied.status_code==422
+    assert client.get('/api/advertising/strategies').json()['bindings']==[]
     assert client.delete('/api/advertising/strategies/'+tid,headers=HEAD).status_code==200
     assert client.get('/api/advertising/strategies').json()['templates']==[]
 
@@ -159,3 +162,34 @@ def test_template_creation_metadata_immutable():
     assert edited.json()['owner']==first['owner']
     row=client.get('/api/advertising/strategies').json()['templates'][0]
     assert row['created_at']==first['created_at'] and row['country']=='UK'
+
+
+@pytest.mark.parametrize('kind,entity_kind,entity_id',[
+    ('state','campaign','1'),('budget','campaign','1'),
+    ('bid','keyword','8'),('inventory','ad','4'),
+])
+@pytest.mark.parametrize('legacy_flag',[None,False])
+def test_all_strategies_apply_without_global_switch(monkeypatch,kind,entity_kind,entity_id,legacy_flag):
+    from app.settings import LOCAL
+    if legacy_flag is None:monkeypatch.delitem(LOCAL,'ads_strategy_execution_enabled',raising=False)
+    else:monkeypatch.setitem(LOCAL,'ads_strategy_execution_enabled',legacy_flag)
+    seed()
+    save_entities(PID,'keyword',[{'keywordId':'8','campaignId':'1','adGroupId':'3','keywordText':'bag','state':'ENABLED','bid':1}])
+    monkeypatch.setattr(rules,'Client',Remote)
+    monkeypatch.setattr(rules,'remote_one',lambda *a:{'state':'ENABLED','bid':1,'budget':{'budget':5,'budgetType':'DAILY'}})
+    created=client.post('/api/advertising/strategies',json={'name':kind,'country':'FR','kind':kind,'config':config()},headers=HEAD)
+    assert created.status_code==200,created.text
+    assert created.json()['enabled'] is True
+    listing=client.get('/api/advertising/strategies').json()
+    assert listing['execution_enabled'] is True and listing['bindings']==[]
+    applied=client.post('/api/advertising/strategies/'+created.json()['id']+'/apply',json={'profile_id':PID,'entities':[{'kind':entity_kind,'id':entity_id}]},headers=HEAD)
+    assert applied.status_code==200,applied.text
+    assert applied.json()['applied']==1
+    with Session() as db:
+        b=db.scalar(select(AdsStrategyBinding))
+        assert b.active and b.entity_id==entity_id
+
+
+def test_strategy_scheduler_is_registered_without_global_switch():
+    from app.tasks import celery
+    assert celery.conf.beat_schedule['ads_strategies']=={'task':'erp.ads_strategies','schedule':60.0}

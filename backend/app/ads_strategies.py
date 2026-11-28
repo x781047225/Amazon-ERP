@@ -103,8 +103,8 @@ def strategies(profile_id:str='',campaign_id:str='',adgroup_id:str=''):
         p=principal.get()
         if p and not p['is_admin']:templates=[t for t in templates if t.owner==p['username'] or t.id in {b.template_id for b in bindings}]
         if campaign_id or adgroup_id:templates=[t for t in templates if t.id in {b.template_id for b in bindings if b.active}]
-        from .ads_strategy_worker import execution_enabled
-        return {'templates':[template_data(t) for t in templates],'bindings':[binding_data(b) for b in bindings],'execution_enabled':execution_enabled()}
+        # Keep the capability field for clients loaded before this update.
+        return {'templates':[template_data(t) for t in templates],'bindings':[binding_data(b) for b in bindings],'execution_enabled':True}
 
 @router.post('/strategies')
 def create_template(body:Template,actor=Depends(require_admin)):
@@ -154,8 +154,6 @@ class Apply(Strict):
 
 @router.post('/strategies/{identifier}/apply')
 def apply_template(identifier:str,body:Apply,actor=Depends(require_admin)):
-    from .ads_strategy_worker import execution_enabled
-    if not execution_enabled():raise HTTPException(409,'策略后台尚未启用，可以先保存和编辑模板')
     with Session() as db:
         p=profile_checked(db,body.profile_id);t=template_checked(db,identifier);revision=t.revision
         if canonical(p.country)!=t.country:raise HTTPException(422,'站点与模板不一致')
