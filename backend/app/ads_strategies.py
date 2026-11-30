@@ -3,10 +3,10 @@ import uuid,copy
 from datetime import date,datetime,timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal
-from fastapi import Depends,HTTPException
+from fastapi import Depends,HTTPException,Query
 from pydantic import BaseModel,ConfigDict,Field,model_validator
-from sqlalchemy import select,text
-from .models import AdsEntity,AdsProfile,now
+from sqlalchemy import select,text,func
+from .models import AdsEntity,AdsProfile,AdsChange,now
 from .ads_strategy_models import AdsStrategy,AdsStrategyBinding
 from .advertising import router,profile_checked
 from .auth import require_admin,principal,allowed_stores
@@ -106,6 +106,31 @@ def strategies(profile_id:str='',campaign_id:str='',adgroup_id:str=''):
         # Keep the capability field for clients loaded before this update.
         return {'templates':[template_data(t) for t in templates],'bindings':[binding_data(b) for b in bindings],'execution_enabled':True}
 
+@router.get('/strategies/{identifier}/logs')
+def strategy_logs(identifier:str,profile_id:str='',campaign_id:str='',adgroup_id:str='',status:Literal['','sending','succeeded','failed','unknown']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+    with Session() as db:
+        t=db.get(AdsStrategy,identifier)
+        if not t:raise HTTPException(404,'策略模板不存在')
+        allowed=list(db.scalars(select(AdsProfile.id).where(AdsProfile.account.in_(allowed_stores()))))
+        if profile_id:profile_checked(db,profile_id)
+        p=principal.get()
+        visible=db.scalar(select(AdsStrategyBinding.id).where(AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.profile_id.in_(allowed)).limit(1))
+        historical=db.scalar(select(AdsChange.id).where(AdsChange.before['_strategy'].astext==identifier,AdsChange.profile_id.in_(allowed)).limit(1))
+        if p and not p['is_admin'] and t.owner!=p['username'] and not visible and not historical:raise HTTPException(404,'策略模板不存在')
+        conditions=[AdsChange.before['_strategy'].astext==identifier,AdsChange.profile_id.in_(allowed),AdsChange.status!='preview']
+        if profile_id:conditions.append(AdsChange.profile_id==profile_id)
+        if campaign_id:conditions.append(AdsChange.campaign_id==campaign_id)
+        if adgroup_id:
+            group=db.get(AdsEntity,(profile_id,'adgroup',adgroup_id))
+            conditions.append((AdsChange.adgroup_id==adgroup_id)|((AdsChange.kind=='campaign')&(AdsChange.entity_id==(group.campaign_id if group else ''))))
+        if status:conditions.append(AdsChange.status==status)
+        total=db.scalar(select(func.count()).select_from(AdsChange).where(*conditions))
+        records=db.execute(select(AdsChange,AdsProfile).join(AdsProfile,AdsProfile.id==AdsChange.profile_id).where(*conditions).order_by(AdsChange.created_at.desc(),AdsChange.id.desc()).offset((page-1)*page_size).limit(page_size))
+        rows=[]
+        for log,profile in records:
+            rows.append({'id':log.id,'created_at':log.created_at,'updated_at':log.updated_at,'store':profile.account,'country':canonical(profile.country),'timezone':profile.timezone,'profile_id':profile.id,'name':log.before.get('_name') or log.entity_id,'kind':log.kind,'entity_id':log.entity_id,'action':log.before.get('_strategy_action','apply'),'status':log.status,'error':log.error,'changes':log.changes,'before':{k:log.before.get(k) for k in log.changes}})
+        return {'rows':rows,'total':total}
+
 @router.post('/strategies')
 def create_template(body:Template,actor=Depends(require_admin)):
     with Session.begin() as db:
@@ -142,6 +167,8 @@ def strategy_options(profile_id:str,template_id:str,campaign_id:str='',adgroup_i
         if adgroup_id and kinds!=['campaign']:q=q.where(AdsEntity.adgroup_id==adgroup_id)
         entities=list(db.scalars(q.order_by(AdsEntity.name)))
         if t.kind=='bid':entities=[e for e in entities if e.kind=='keyword' or e.data.get('expressionType')=='AUTO']
+        applied={(b.kind,b.entity_id) for b in db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==template_id,AdsStrategyBinding.profile_id==profile_id,AdsStrategyBinding.active==True))}
+        entities=[e for e in entities if (e.kind,e.entity_id) not in applied]
         campaigns={e.entity_id:e.name for e in db.scalars(select(AdsEntity).where(AdsEntity.profile_id==profile_id,AdsEntity.kind=='campaign'))}
         return {'rows':[{'kind':e.kind,'id':e.entity_id,'name':e.name,'campaign_id':e.campaign_id,'campaign_name':campaigns.get(e.campaign_id or e.entity_id),'adgroup_id':e.adgroup_id,'asin':e.data.get('asin'),'sku':e.data.get('sku')} for e in entities]}
 
@@ -150,19 +177,42 @@ class Selection(Strict):
     id:str
 class Apply(Strict):
     profile_id:str
-    entities:list[Selection]=Field(min_length=1,max_length=500)
+    entities:list[Selection]=Field(default_factory=list,max_length=500)
+    remove_binding_ids:list[str]=Field(default_factory=list,max_length=500)
+    @model_validator(mode='after')
+    def check_changes(self):
+        if not self.entities and not self.remove_binding_ids:raise ValueError('请先添加或移除对象')
+        if len(set(self.remove_binding_ids))!=len(self.remove_binding_ids):raise ValueError('移除对象重复')
+        return self
+
+def removal_checked(db,ids,template_id,profile_id):
+    rows=[]
+    for identifier in sorted(ids):
+        b=db.get(AdsStrategyBinding,identifier,with_for_update=True)
+        if not b or b.template_id!=template_id or b.profile_id!=profile_id:raise HTTPException(404,'待移除应用记录不存在或不属于当前策略及账户')
+        rows.append(b)
+    return rows
+
+def deactivate_binding(b):
+    if not b.active:return
+    b.active=False;b.next_at=now();b.runtime={**b.runtime,'rolled_back':False}
+    if b.runtime.get('status') in ('failed','conflict'):
+        b.runtime={**b.runtime,'rolled_back':True,'message':'已取消，保留外部当前值'}
 
 @router.post('/strategies/{identifier}/apply')
 def apply_template(identifier:str,body:Apply,actor=Depends(require_admin)):
     with Session() as db:
         p=profile_checked(db,body.profile_id);t=template_checked(db,identifier);revision=t.revision
         if canonical(p.country)!=t.country:raise HTTPException(422,'站点与模板不一致')
+        removal_checked(db,body.remove_binding_ids,identifier,p.id)
+        applied={(b.kind,b.entity_id) for b in db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.profile_id==p.id,AdsStrategyBinding.active==True))}
+        if any((r.kind,r.id) in applied for r in body.entities):raise HTTPException(409,'所选对象已应用此策略，请勿重复应用')
         allowed={(r['kind'],r['id']) for r in strategy_options(body.profile_id,identifier)['rows']}
         if any((r.kind,r.id) not in allowed for r in body.entities):raise HTTPException(422,'所选对象不适用于此模板')
         entities=[db.get(AdsEntity,(p.id,r.kind,r.id)) for r in body.entities]
     if len({(r.kind,r.id) for r in body.entities})!=len(body.entities):raise HTTPException(422,'应用对象重复')
     field={'state':'state','budget':'dailyBudget','bid':'bid','inventory':'state'}[t.kind]
-    c=Client(p.id);prepared=[]
+    c=Client(p.id) if entities else None;prepared=[]
     try:
         for e in entities:
             remote=remote_one(c,e.kind,e.entity_id)
@@ -171,11 +221,13 @@ def apply_template(identifier:str,body:Apply,actor=Depends(require_admin)):
             if value is None:raise HTTPException(409,'未取得原始值，请先同步广告')
             prepared.append((e,value))
     except AdsError as ex:raise HTTPException(502,str(ex)) from None
-    finally:c.close()
+    finally:
+        if c:c.close()
     with Session.begin() as db:
         db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:k))'),{'k':'ads-strategy-apply:'+p.id})
         current=template_checked(db,identifier)
         if current.revision!=revision:raise HTTPException(409,'模板已修改，请重新应用')
+        removals=removal_checked(db,body.remove_binding_ids,identifier,p.id)
         for e,value in prepared:
             conflicts=list(db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.profile_id==p.id,AdsStrategyBinding.kind==e.kind,AdsStrategyBinding.entity_id==e.entity_id,AdsStrategyBinding.field==field)))
             if any(b.active or not b.runtime.get('rolled_back') for b in conflicts):raise HTTPException(409,'对象已有同类策略或回调尚未完成：'+e.name)
@@ -184,7 +236,8 @@ def apply_template(identifier:str,body:Apply,actor=Depends(require_admin)):
                 from .ads_strategy_worker import next_check
                 next_at=next_check(t,p,next_at)
             db.add(AdsStrategyBinding(id=str(uuid.uuid4()),template_id=t.id,profile_id=p.id,kind=e.kind,entity_id=e.entity_id,campaign_id=e.entity_id if e.kind=='campaign' else e.campaign_id,adgroup_id=e.adgroup_id,name=e.name,field=field,original={'value':value},runtime={'last_value':value,'status':'waiting'},next_at=next_at))
-    return {'applied':len(prepared)}
+        for b in removals:deactivate_binding(b)
+    return {'applied':len(prepared),'removed':len(removals)}
 
 @router.delete('/strategy-bindings/{identifier}')
 def remove_binding(identifier:str,actor=Depends(require_admin)):
@@ -192,9 +245,7 @@ def remove_binding(identifier:str,actor=Depends(require_admin)):
         b=db.get(AdsStrategyBinding,identifier)
         if not b:raise HTTPException(404,'应用记录不存在')
         profile_checked(db,b.profile_id);template_checked(db,b.template_id)
-        b.active=False;b.next_at=now();b.runtime={**b.runtime,'rolled_back':False}
-        if b.runtime.get('status') in ('failed','conflict'):
-            b.runtime={**b.runtime,'rolled_back':True,'message':'已取消，保留外部当前值'}
+        deactivate_binding(b)
     return {'ok':True}
 
 @router.post('/strategy-bindings/{identifier}/approve')

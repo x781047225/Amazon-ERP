@@ -40,6 +40,28 @@ def number(v):
  if not d.is_finite() or d<0:raise AmazonError('费用报告金额无效，旧数据保留')
  return str(d)
 
+
+def fee_number(value):
+ # Amazon uses '--' for unavailable route estimates, not a zero charge.
+ return None if value is None or str(value).strip() in ('','--','N/A') else number(value)
+
+def fee_mode(store,market):
+ from .settings import LOCAL
+ mode=LOCAL.get('fba_fee_modes',{}).get(store,{}).get(market,'domestic')
+ if mode not in ('domestic','efn'):raise ValueError('FBA 配送费用模式无效')
+ return mode
+
+def selected_fees(item,mode):
+ """Select a configured route without guessing a seller's enrolment from country."""
+ if mode=='efn':
+  # EU EFN excludes the separate UK remote-fulfilment route. If origin-specific
+  # rates differ, retain the range instead of silently picking the cheapest.
+  amounts=[value for origin,value in item.get('efn_fees',{}).items()
+           if origin in ('DE','FR','IT','ES','SE','PL','NL','BE','IE')
+           and origin!=item.get('market') and value is not None]
+  return amounts, 'EFN 跨境配送预估' if amounts else 'EFN 费用待更新'
+ return ([item['fba_fee']] if item.get('fba_fee') is not None else []),item.get('basis','配送预估')
+
 def parse(raw,kind):
  if kind=='returns':
   from .finance_returns import parse_report
@@ -60,7 +82,8 @@ def parse(raw,kind):
   if kind=='fees':
    fee=r.get('expected-domestic-fulfilment-fee-per-unit') or r.get('expected-fulfillment-fee-per-unit')
    item['measurements']={k:r.get(k,'') for k in ('longest-side','median-side','shortest-side','unit-of-dimension','item-package-weight','unit-of-weight','item-volume','volume-units')}
-   item.update(fba_fee=number(fee),size_tier=r.get('product-size-weight-band') or r.get('product-size-tier',''),basis='本地配送预估' if r.get('expected-domestic-fulfilment-fee-per-unit') else '配送预估')
+   item.update(fba_fee=fee_number(fee),size_tier=r.get('product-size-weight-band') or r.get('product-size-tier',''),basis='本地配送预估' if r.get('expected-domestic-fulfilment-fee-per-unit') else '配送预估')
+   item['efn_fees']={k.rsplit('-',1)[-1].upper():fee_number(v) for k,v in r.items() if k.startswith('expected-efn-fulfilment-fee-per-unit-')}
   else:
    month=(r.get('month-of-charge') if kind=='storage' else r.get('snapshot-date','')[:7])
    if not re.fullmatch(r'\d{4}-\d{2}',month or ''):raise AmazonError('费用报告月份格式无效，旧数据保留')

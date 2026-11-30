@@ -6,19 +6,31 @@ const assert=require('node:assert/strict');
  try {
  const page=await browser.newPage({viewport:{width:1600,height:1000}});
  page.setDefaultTimeout(10000);
- const templates=[],applications=[],errors=[];
+ const templates=[],applications=[],bindings=[],errors=[];
+ const campaigns=[{id:'c1',name:'圣诞-塑料饼干袋（手动）'},{id:'c2',name:'圣诞-塑料饼干袋（自动）'},{id:'c3',name:'Red Ribbon - Manual'}];
+ const entityKind={state:'campaign',budget:'campaign',bid:'keyword',inventory:'ad'};
+ const candidates=t=>campaigns.map(c=>({kind:entityKind[t.kind],id:c.id+'-'+t.kind,name:['state','budget'].includes(t.kind)?c.name:'投放对象-'+c.id,campaign_id:c.id,campaign_name:c.name}));
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/**',async route=>{
   const req=route.request(),u=new URL(req.url()),p=u.pathname,b=req.postDataJSON();let d;
-  if(p.endsWith('/strategies')&&req.method()==='GET')d={templates,bindings:[]};
+  if(p.endsWith('/strategies')&&req.method()==='GET')d={templates,bindings};
   else if(p.endsWith('/strategies')&&req.method()==='POST'){assert.equal(b.enabled,true);d={...b,id:String(templates.length+1),created_at:'2026-11-28T12:00:00Z',owner:'test'};templates.push(d)}
-  else if(p.endsWith('/create/options'))d={campaigns:[{id:'c1',name:'测试广告活动'}],groups:[]};
+  else if(p.endsWith('/create/options'))d={campaigns,groups:[]};
   else if(p.endsWith('/strategy-options')){
    const t=templates.find(t=>t.id===u.searchParams.get('template_id'));
-   const kind={state:'campaign',budget:'campaign',bid:'keyword',inventory:'ad'}[t.kind];
-   d={rows:[{kind,id:'entity-'+t.kind,name:'测试对象',campaign_name:'测试广告活动'}]};
+   // Deliberately include bound rows: the UI must also defend against stale candidates.
+   d={rows:candidates(t)};
   }
-  else if(p.endsWith('/apply')){applications.push({p,b});d={applied:1}}
+  else if(p.endsWith('/apply')){
+   const tid=p.split('/').at(-2),t=templates.find(t=>t.id===tid);
+   for(const id of b.remove_binding_ids||[]){const row=bindings.find(v=>v.id===id&&v.template_id===tid&&v.profile_id===b.profile_id);assert(row);row.active=false}
+   for(const e of b.entities){
+    assert(!bindings.some(v=>v.active&&v.template_id===tid&&v.kind===e.kind&&v.entity_id===e.id));
+    const row=candidates(t).find(r=>r.kind===e.kind&&r.id===e.id);assert(row);
+    bindings.push({...row,id:'b'+bindings.length,entity_id:e.id,profile_id:b.profile_id,template_id:tid,active:true,runtime:{status:'waiting'}});
+   }
+   applications.push({p,b});d={applied:b.entities.length};
+  }
   else throw new Error('Unexpected API: '+req.method()+' '+p);
   await route.fulfill({json:d});
  });
@@ -32,21 +44,58 @@ const assert=require('node:assert/strict');
   await page.getByRole('option',{name:'UK',exact:true}).click();
   await form.getByRole('button',{name:'保存',exact:true}).click();
   await expect(form).toBeHidden();
-  const row=page.locator('.el-table__body tr').filter({hasText:'测试-'+name});
-  await expect(row.getByRole('button',{name:'应用',exact:true})).toBeEnabled();
-  assert.equal(applications.length,Object.keys({state:0,budget:1,bid:2,inventory:3}).indexOf(kind));
+  const row=page.locator('.strategy-panel>.el-table .el-table__body tr').filter({hasText:'测试-'+name});
   await row.getByRole('button',{name:'应用',exact:true}).click();
-  const apply=page.getByRole('dialog',{name:'应用策略',exact:true});
-  await expect(apply.getByText('测试对象',{exact:true})).toBeVisible();
-  await expect(apply.getByRole('button',{name:'确认应用',exact:true})).toBeDisabled();
-  await apply.locator('.el-table__body label.el-checkbox').first().click();
-  await apply.getByRole('button',{name:'确认应用',exact:true}).click();
-  await expect(apply).toBeHidden();
-  assert.deepEqual(applications.at(-1).b,{profile_id:'test',entities:[{kind:{state:'campaign',budget:'campaign',bid:'keyword',inventory:'ad'}[kind],id:'entity-'+kind}]});
-  console.log('PASS '+name+': create enabled, apply selectable, explicit selection submitted');
+  const dialog=page.getByRole('dialog',{name:'应用策略',exact:true}),left=dialog.locator('.available-pane'),right=dialog.locator('.applied-pane');
+  const leftRows=left.locator('.el-table__body tr'),rightRows=right.locator('.el-table__body tr');
+  const search=dialog.getByRole('textbox',{name:'广告活动关键词',exact:true}),query=left.getByRole('button',{name:'查询',exact:true}),submit=dialog.getByRole('button',{name:'确认应用',exact:true});
+  await expect(leftRows).toHaveCount(3);await expect(rightRows).toHaveCount(0);
+  await search.fill('饼干');await expect(leftRows).toHaveCount(3);
+  await query.click();await expect(leftRows).toHaveCount(2);
+  await left.locator('.el-table__body label.el-checkbox').first().click();
+  await expect(submit).toBeDisabled();
+  await search.fill('does-not-exist');await query.click();
+  await expect(leftRows).toHaveCount(0);await expect(submit).toBeDisabled();
+  await search.fill('  手动   圣诞  ');await query.click();await expect(leftRows).toHaveCount(1);
+  await search.fill('ＲＥＤ ribbon');await search.press('Enter');await expect(leftRows).toHaveCount(1);await expect(leftRows).toContainText('Red Ribbon');
+  await search.fill('');await query.click();await expect(leftRows).toHaveCount(3);
+  await search.fill('饼干');await query.click();await expect(leftRows).toHaveCount(2);
+  const before=applications.length,add=left.getByRole('button',{name:'添加到右侧 →',exact:true});
+  await left.locator('.el-table__header label.el-checkbox').click();
+  await expect(submit).toBeDisabled();await add.click();
+  await expect(rightRows).toHaveCount(2);await expect(leftRows).toHaveCount(0);await expect(submit).toBeEnabled();
+  assert.equal(applications.length,before);await expect(rightRows.first()).toContainText('待添加');
+  // Single removal of a pending addition is local and makes it selectable again.
+  await rightRows.first().getByRole('button',{name:'移除',exact:true}).click();
+  await expect(rightRows).toHaveCount(1);await expect(leftRows).toHaveCount(1);assert.equal(applications.length,before);
+  await leftRows.first().locator('label.el-checkbox').click();await add.click();await submit.click();
+  await expect(rightRows).toHaveCount(2);await expect(submit).toBeDisabled();assert.equal(applications.length,before+1);
+  assert.deepEqual(new Set(applications.at(-1).b.entities.map(e=>e.id)),new Set(['c1','c2'].map(c=>c+'-'+kind)));
+  assert.deepEqual(applications.at(-1).b.remove_binding_ids,[]);
+  // Query and bulk remove existing bindings, then cancel: no server writes.
+  const rightSearch=right.getByRole('textbox',{name:'右侧对象关键词',exact:true});
+  const rightQuery=right.getByRole('button',{name:'查询',exact:true});
+  await rightSearch.fill('手动');await expect(rightRows).toHaveCount(2);await rightQuery.click();await expect(rightRows).toHaveCount(1);
+  await right.locator('.el-table__header label.el-checkbox').click();
+  await right.getByRole('button',{name:'批量移除',exact:true}).click();await expect(rightRows).toHaveCount(0);
+  assert.equal(applications.length,before+1);await expect(submit).toBeEnabled();
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();await expect(dialog).toBeHidden();
+  await row.getByRole('button',{name:'应用',exact:true}).click();await expect(rightRows).toHaveCount(2);await expect(leftRows).toHaveCount(1);await expect(submit).toBeDisabled();
+  // Persist one removal and one addition together, only on final confirmation.
+  await rightRows.first().getByRole('button',{name:'移除',exact:true}).click();
+  await search.fill('Red');await query.click();await expect(leftRows).toHaveCount(1);
+  await leftRows.first().locator('label.el-checkbox').click();await add.click();
+  if(kind==='state'){await expect(rightRows.filter({hasText:'Red Ribbon'})).toContainText('待添加');await submit.hover();await page.screenshot({path:'docs/qa/strategy-staged-preview.png',fullPage:true,animations:'disabled'});}
+  assert.equal(applications.length,before+1);await submit.click();await expect(submit).toBeDisabled();
+  assert.equal(applications.length,before+2);assert.equal(applications.at(-1).b.remove_binding_ids.length,1);
+  assert.deepEqual(applications.at(-1).b.entities,[{kind:entityKind[kind],id:'c3-'+kind}]);
+  await expect(rightRows).toHaveCount(2);
+  await right.locator('.el-table__header label.el-checkbox').click();await right.getByRole('button',{name:'批量移除',exact:true}).click();
+  await submit.click();await expect(rightRows).toHaveCount(0);await expect(submit).toBeDisabled();
+  assert.equal(applications.at(-1).b.entities.length,0);assert.equal(applications.at(-1).b.remove_binding_ids.length,2);
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();await expect(dialog).toBeHidden();
+  console.log('PASS '+name+': staged addition, single/bulk removal, right search, cancel, atomic confirm, no duplicates');
  }
- await expect(page.getByText('策略后台尚未启用',{exact:false})).toHaveCount(0);
- assert.equal(applications.length,4);assert.deepEqual(errors,[]);
- await page.screenshot({path:'docs/qa/strategy-default-apply.png',fullPage:true});
+ assert.equal(applications.length,12);assert.deepEqual(errors,[]);
  } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});

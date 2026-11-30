@@ -1,4 +1,4 @@
-import {ref,watch} from 'vue'
+import {computed,ref,watch} from 'vue'
 import {api} from './session'
 export type TermTranslation={translation?:string|null,status:string,retryAt?:number}
 const values=ref<Record<string,TermTranslation>>({})
@@ -17,12 +17,33 @@ export function useAdsTranslations(rows:()=>any[],level:()=>string,store:()=>str
    if(cancelled)return
    const batch=terms.slice(i,i+8).filter(t=>values.value[t]?.status!=='loading'&&values.value[t]?.status!=='ready')
    if(!batch.length)continue
-   for(const text of batch)values.value[text]={status:'loading'}
-   try{
-    const result=await api('/advertising/term-translations',{store:currentStore,terms:batch})
-    for(const text of batch){const row=(result.rows||[]).find((r:any)=>r.text===text);values.value[text]={translation:row?.translation,status:row?.status||'unavailable',retryAt:Date.now()+60000}}
-   }catch{for(const text of batch)values.value[text]={status:'unavailable',retryAt:Date.now()+60000}}
+   await request(batch,currentStore)
   }
  },{immediate:true})
- return (row:any)=>values.value[termText(row)]
+
+ async function request(batch:string[],currentStore:string,retry=false){
+   for(const text of batch)values.value[text]={status:'loading'}
+   try{
+    const result=await api('/advertising/term-translations',{store:currentStore,terms:batch,...(retry?{retry:true}:{})})
+    for(const text of batch){const row=(result.rows||[]).find((r:any)=>r.text===text);values.value[text]={translation:row?.translation,status:row?.status||'unavailable',retryAt:Date.now()+60000}}
+   }catch{for(const text of batch)values.value[text]={status:'unavailable',retryAt:Date.now()+60000}}
+ }
+ const retrying=ref(false)
+ const failedTerms=()=>[...new Set(rows().filter(r=>translatableTerm(level(),r)).map(termText))].filter(t=>values.value[t]?.status==='unavailable')
+ const failedCount=computed(()=>failedTerms().length)
+ async function retryTranslations(){
+  if(!active()||!store()||retrying.value)return
+  const terms=failedTerms(),currentStore=store(),currentLevel=level()
+  if(!terms.length)return
+  retrying.value=true
+  try{
+   for(let i=0;i<terms.length;i+=8){
+    if(!active()||store()!==currentStore||level()!==currentLevel)return
+    const visible=new Set(failedTerms())
+    const batch=terms.slice(i,i+8).filter(t=>visible.has(t))
+    if(batch.length)await request(batch,currentStore,true)
+   }
+  }finally{retrying.value=false}
+ }
+ return {translationState:(row:any)=>values.value[termText(row)],retryTranslations,retrying,failedCount}
 }

@@ -127,7 +127,7 @@ def route_keys(path,query,body,method):
  if path.startswith('/api/advertising'):
   if path.endswith('/term-translations'):return ['advertising','advertising.target','advertising.search','advertising.negative']
   if '/edit/bulk-' in path:return ['advertising','advertising.ad','advertising.target','advertising.negative']
-  if path.endswith('/entity-logs'):return ['advertising.logs']
+  if path.endswith('/entity-logs') or ('/strategies/' in path and path.endswith('/logs')):return ['advertising.logs']
   if path.endswith('/create/ad-submit'):return ['advertising.ad']
   if '/create/status/' in path:
    from .models import AdsChange

@@ -16,10 +16,12 @@ CURRENCIES={'UK':'GBP','PL':'PLN','SE':'SEK','AE':'AED','SA':'SAR'}
 def money(x):return str(x.quantize(Decimal('.01'),rounding=ROUND_HALF_UP))
 def quote_key(listing_id,price,currency):return hashlib.sha256(json.dumps([listing_id,str(Decimal(price).normalize()),currency]).encode()).hexdigest()
 def ensure_quote(listing,price,currency):
+    from .listing_income import quote_matches
     key=quote_key(listing.id,price,currency)
     with Session.begin() as db:
         db.execute(insert(FeeQuote).values(key=key,listing_id=listing.id,price=price,currency=currency,status='queued',attempted_at=now()).on_conflict_do_nothing(index_elements=['key']))
         q=db.get(FeeQuote,key)
+        if q.estimate and not quote_matches(listing,q.estimate):q.status='queued';q.estimate=None;q.synced_at=None;q.error=None;q.attempted_at=now()
         if q.status=='succeeded' and q.synced_at<now()-timedelta(hours=24) or q.status=='failed' and q.attempted_at<now()-timedelta(hours=1):q.status='queued';q.attempted_at=now()
         return {'status':q.status,'estimate':q.estimate,'synced_at':q.synced_at,'error':q.error,'stale':bool(q.synced_at and q.synced_at<now()-timedelta(hours=24))}
 
@@ -52,7 +54,7 @@ def run_quote(key):
         except Exception:pass
 
 def enrich(db,orders,items_by_order,queue=True):
-    from .listing_income import parse_fees
+    from .listing_income import parse_fees,quote_matches
     identities={(o.store,o.marketplace,i['sku']) for o in orders for i in items_by_order.get(o.id,[]) if i.get('sku')}
     listings={};products={}
     if identities:
@@ -90,9 +92,10 @@ def enrich(db,orders,items_by_order,queue=True):
             if key not in quote_results:
                 q=cached_quotes.get(key)
                 stale=bool(q and q.synced_at and q.synced_at<now()-timedelta(hours=24))
-                due=q is None or q.status=='succeeded' and stale or q.status=='failed' and q.attempted_at<now()-timedelta(hours=1)
+                mismatch=bool(q and q.estimate and not quote_matches(l,q.estimate))
+                due=mismatch or q is None or q.status=='succeeded' and stale or q.status=='failed' and q.attempted_at<now()-timedelta(hours=1)
                 if queue and due:quote_results[key]=ensure_quote(l,unit,ccy)
-                else:quote_results[key]={'status':q.status,'estimate':q.estimate,'synced_at':q.synced_at,'error':q.error,'stale':stale} if q else {'status':'queued','estimate':None}
+                else:quote_results[key]={'status':q.status,'estimate':q.estimate,'synced_at':q.synced_at,'error':q.error,'stale':stale} if q and not mismatch else {'status':'queued','estimate':None}
             quote=quote_results[key]
             if quote.get('synced_at'):out['fee_updated_at']=min(out['fee_updated_at'],quote['synced_at']) if out['fee_updated_at'] else quote['synced_at']
             if not quote['estimate']:

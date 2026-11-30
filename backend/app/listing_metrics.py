@@ -5,7 +5,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 from sqlalchemy import select,text,bindparam
 from .models import AdsProfile,AdsDay,now
-from .fee_reports import FeeReport
+from .fee_reports import FeeReport,fee_mode,selected_fees
 from .listing_business import ZONES
 from . import storage_estimates
 
@@ -38,10 +38,14 @@ def enrich(db,rows,results):
    s=reports.get((row.store,kind));values=report_index[(row.store,kind,row.marketplace,row.asin)]
    metric['sources'][kind]={'at':s.synced_at if s else None,'error':s.error if s else None,'stale':not s or not s.synced_at or at-s.synced_at>timedelta(hours=72)}
    if kind=='fees':
+    mode=fee_mode(row.store,row.marketplace)
     groups=defaultdict(list)
-    for v in values:groups[(v['currency'],v.get('basis','配送预估'))].append(v)
-    for (currency,basis),vs in groups.items():
-     fees=[Decimal(v['fba_fee']) for v in vs if v.get('fba_fee') is not None]
+    for v in values:
+     amounts,basis=selected_fees(v,mode)
+     groups[(v['currency'],basis)].append((v,amounts))
+    for (currency,basis),entries in groups.items():
+     vs=[v for v,_ in entries]
+     fees=[Decimal(amount) for _,amounts in entries for amount in amounts]
      metric['fba'].append({'currency':currency,'min':str(min(fees)) if fees else None,'max':str(max(fees)) if fees else None,'measurements':list({str(v.get('measurements')):v['measurements'] for v in vs if v.get('measurements')}.values()),'size_tiers':sorted({v['size_tier'] for v in vs if v.get('size_tier')}),'basis':basis})
    else:
     groups=defaultdict(Decimal)

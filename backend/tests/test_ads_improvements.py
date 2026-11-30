@@ -86,7 +86,16 @@ def test_strategy_apply_conflict_scoping_and_group_visibility(monkeypatch):
     r=client.post('/api/advertising/strategies',json={'name':'周末','country':'FR','kind':'bid','config':config()},headers=HEAD);assert r.status_code==200,r.text
     tid=r.json()['id'];apply={'profile_id':PID,'entities':[{'kind':'keyword','id':'8'}]}
     r=client.post('/api/advertising/strategies/'+tid+'/apply',json=apply,headers=HEAD);assert r.status_code==200,r.text
-    assert client.post('/api/advertising/strategies/'+tid+'/apply',json=apply,headers=HEAD).status_code==409
+    # Bound targets disappear from candidates; direct duplicate requests fail before remote reads.
+    assert client.get('/api/advertising/strategy-options',params={'profile_id':PID,'template_id':tid}).json()['rows']==[]
+    with monkeypatch.context() as blocked:
+        blocked.setattr(rules,'Client',lambda *_:pytest.fail('duplicate application must not call Amazon'))
+        duplicate=client.post('/api/advertising/strategies/'+tid+'/apply',json=apply,headers=HEAD)
+    assert duplicate.status_code==409 and '已应用此策略' in duplicate.json()['detail']
+    with Session() as db:
+        assert len(list(db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==tid))))==1
+    other=client.post('/api/advertising/strategies',json={'name':'另一个策略','country':'FR','kind':'bid','config':config()},headers=HEAD).json()['id']
+    assert len(client.get('/api/advertising/strategy-options',params={'profile_id':PID,'template_id':other}).json()['rows'])==1
     r=client.get('/api/advertising/strategies',params={'profile_id':PID,'adgroup_id':'3'});assert len(r.json()['templates'])==1
     assert client.get('/api/advertising/strategy-options',params={'profile_id':'wrong','template_id':tid}).status_code==404
 
@@ -193,3 +202,47 @@ def test_all_strategies_apply_without_global_switch(monkeypatch,kind,entity_kind
 def test_strategy_scheduler_is_registered_without_global_switch():
     from app.tasks import celery
     assert celery.conf.beat_schedule['ads_strategies']=={'task':'erp.ads_strategies','schedule':60.0}
+
+
+def staged_setup(monkeypatch):
+    seed()
+    save_entities(PID,'keyword',[{'keywordId':str(i),'campaignId':'1','adGroupId':'3','keywordText':'bag '+str(i),'state':'ENABLED','bid':1} for i in (8,9)])
+    monkeypatch.setattr(rules,'Client',Remote)
+    monkeypatch.setattr(rules,'remote_one',lambda *a:{'state':'ENABLED','bid':1})
+    tid=client.post('/api/advertising/strategies',json={'name':'批量暂存','country':'FR','kind':'bid','config':config()},headers=HEAD).json()['id']
+    url='/api/advertising/strategies/'+tid+'/apply'
+    assert client.post(url,json={'profile_id':PID,'entities':[{'kind':'keyword','id':'8'}]},headers=HEAD).status_code==200
+    with Session() as db:bid=db.scalar(select(AdsStrategyBinding.id).where(AdsStrategyBinding.template_id==tid))
+    return tid,url,bid
+
+
+def test_staged_add_remove_atomic_and_remove_only(monkeypatch):
+    tid,url,bid=staged_setup(monkeypatch)
+    body={'profile_id':PID,'entities':[{'kind':'keyword','id':'9'}],'remove_binding_ids':[bid]}
+    # Failure while preparing additions must not remove the current binding.
+    with monkeypatch.context() as m:
+        m.setattr(rules,'remote_one',lambda *a:None)
+        assert client.post(url,json=body,headers=HEAD).status_code==409
+    with Session() as db:assert db.get(AdsStrategyBinding,bid).active
+    r=client.post(url,json=body,headers=HEAD);assert r.status_code==200,r.text
+    assert r.json()=={'applied':1,'removed':1}
+    with Session() as db:
+        old=db.get(AdsStrategyBinding,bid)
+        assert not old.active and old.runtime['rolled_back'] is False
+        new=db.scalar(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==tid,AdsStrategyBinding.active==True));new_id=new.id
+        assert new.entity_id=='9'
+    monkeypatch.setattr(rules,'Client',lambda *a:pytest.fail('removal only must not call Amazon'))
+    r=client.post(url,json={'profile_id':PID,'remove_binding_ids':[new_id]},headers=HEAD)
+    assert r.status_code==200 and r.json()['applied']==0
+    with Session() as db:assert not db.get(AdsStrategyBinding,new_id).active
+
+
+def test_staged_removal_cannot_touch_other_template_or_missing_binding(monkeypatch):
+    tid,url,bid=staged_setup(monkeypatch)
+    other=client.post('/api/advertising/strategies',json={'name':'另一策略','country':'FR','kind':'bid','config':config()},headers=HEAD).json()['id']
+    for path,ids in [('/api/advertising/strategies/'+other+'/apply',[bid]),(url,[bid,'missing'])]:
+        r=client.post(path,json={'profile_id':PID,'remove_binding_ids':ids},headers=HEAD)
+        assert r.status_code==404
+    assert client.post(url,json={'profile_id':PID,'remove_binding_ids':[bid,bid]},headers=HEAD).status_code==422
+    assert client.post(url,json={'profile_id':PID},headers=HEAD).status_code==422
+    with Session() as db:assert db.get(AdsStrategyBinding,bid).active

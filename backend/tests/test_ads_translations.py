@@ -58,3 +58,13 @@ def test_google_receives_only_term_and_fixed_language_options(monkeypatch):
  assert not mock.call_args.kwargs.get('headers')
  mock.return_value=httpx.Response(200,json={'error':'bad'},request=httpx.Request('GET','https://translate.googleapis.com'))
  with pytest.raises(ValueError):t.translate_remote('ribbon')
+
+
+def test_manual_retry_bypasses_failure_cooldown_but_keeps_success_cache(monkeypatch):
+ mock=Mock(side_effect=[TimeoutError(),TimeoutError(),'丝带']);monkeypatch.setattr(t,'translate_remote',mock)
+ assert call(['ribbon']).json()['rows'][0]['status']=='unavailable'
+ assert call(['ribbon']).json()['rows'][0]['status']=='unavailable';assert mock.call_count==1
+ def retry():return client.post('/api/advertising/term-translations',json={'store':'DemoStoreA','terms':['ribbon'],'retry':True},headers=HEAD)
+ assert retry().json()['rows'][0]['status']=='unavailable';assert mock.call_count==2
+ assert retry().json()['rows'][0]['translation']=='丝带';assert mock.call_count==3
+ assert retry().json()['rows'][0]['translation']=='丝带';assert mock.call_count==3

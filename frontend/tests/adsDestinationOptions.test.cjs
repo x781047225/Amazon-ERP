@@ -5,7 +5,7 @@ const path=require('node:path');
 const src=path.resolve(__dirname,'../src');
 const transpile=s=>ts.transpileModule(s,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
 const helper={exports:{}};vm.runInNewContext(transpile(fs.readFileSync(path.join(src,'adsDestinationOptions.ts'),'utf8')),{module:helper,exports:helper.exports});
-const profiles=[{id:'A',account:'YESAH',country:'FR',currency:'EUR'},{id:'B',account:'YESAH',country:'FR',currency:'EUR'},{id:'C',account:'OTHER',country:'FR',currency:'EUR'},{id:'D',account:'YESAH',country:'UK',currency:'GBP'}];
+const profiles=[{id:'A',account:'FixtureShop4',country:'FR',currency:'EUR'},{id:'B',account:'FixtureShop4',country:'FR',currency:'EUR'},{id:'C',account:'OTHER',country:'FR',currency:'EUR'},{id:'D',account:'FixtureShop4',country:'UK',currency:'GBP'}];
 assert.deepEqual(Array.from(helper.exports.destinationProfiles(profiles,'A'),p=>p.id),['A','B']);
 const data=(name,date)=>({campaigns:[{id:'same',name,targeting:'MANUAL',created_at:date}],groups:[{id:'group',name:'组',campaign_id:'same',default_bid:.2}]});
 const merged=helper.exports.mergeDestinationOptions(new Map([['A',data('旧','2026-10-01')],['B',data('新','2026-11-27')]]));

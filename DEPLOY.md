@@ -218,3 +218,17 @@ git diff --cached --stat
 亚马逊官方约束：部分商品报告缓存1至6小时；近实时FBA报告一般最多每30分钟生成一个新版本，日级报告最多每4小时，四种所有订单报告不受该30分钟限制。当前Orders 2026 searchOrders默认额度0.0056次/秒（约179秒补充一次请求，突发20次），实际以账户返回额度为准，因此不承诺每5分钟完成任意规模订单同步。
 
 参考：[商品报告](https://developer-docs.amazon.com/sp-api/docs/report-type-values-inventory)、[FBA报告](https://developer-docs.amazon.com/sp-api/docs/report-type-values-fba)、[库存增量](https://developer-docs.amazon.com/sp-api/reference/getinventorysummaries)、[订单额度](https://developer-docs.amazon.com/sp-api/reference/searchorders)。
+
+## Listing FBA 费用的配送口径
+
+费用报告同时保留本地配送预估和各发货国的 EFN 预估。默认沿用本地配送；确认某店铺、站点采用欧洲大陆 EFN 后，可单独配置，不影响其他店铺和站点。英国远程配送不属于此处的欧洲大陆 EFN 范围。来源国费率不同时展示范围；缺失 EFN 报价显示待更新，不用本地费或零替代。
+
+发布相关前后端代码，完成前端构建后，在该部署环境的项目根目录运行（将 SHOP 替换为实际店铺名称；数据库及 Redis 保持可用）：
+
+```sh
+PYTHONPATH=backend backend/.venv/bin/python -m app.refresh_fee_report --store SHOP --market IE --mode efn
+```
+
+该命令只重读已经成功同步的费用报告，不修改亚马逊商品、不重新申请报表；校验通过后保存当前环境 `config/local.json` 中的 `fba_fee_modes[店铺][站点]`。已有同步时间保持原值。配置原文件的首次备份保存在私有 `backups/fba-fee-config-before.json`，不可提交或上传。若报告不存在、尚未成功同步或未提供 EFN 数据，命令会报错，不变更配送设置。
+
+随后按该环境现有的安全停启流程重启 API 与任务进程，刷新 Listing 核对金额、配送口径和报告时间。配置不随 Git 同步，生产环境须单独执行以上步骤；仅 push 代码不会启用该配置。后续费用报告同步自动保留 EFN 数据。若确认改用本地配送，以相同命令改为 `--mode domestic` 并重启。无需数据库迁移。

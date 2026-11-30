@@ -86,6 +86,10 @@ def run_binding(identifier,at=None):
         try:_run(identifier,at)
         finally:lock.execute(text('SELECT pg_advisory_unlock(hashtext(:k))'),{'k':key})
 
+def execution_event(db,b,t,status,message,action='check'):
+    # Reuse the durable advertising audit history; checks that do nothing don't spam it.
+    db.add(AdsChange(id=str(uuid.uuid4()),profile_id=b.profile_id,kind=b.kind,entity_id=b.entity_id,campaign_id=b.campaign_id,adgroup_id=b.adgroup_id,actor='策略:'+t.name[:60],status=status,before={'_name':b.name,'_strategy':t.id,'_binding':b.id,'_strategy_action':action},changes={},error=message))
+
 def _run(identifier,at):
     c=None;change_id=None
     with Session() as db:
@@ -96,16 +100,17 @@ def _run(identifier,at):
         rt=copy.deepcopy(b.runtime)
         if rt.get('status') in ('failed','conflict'):return
         if not b.active and rt.get('rolled_back'):return
-        e=db.get(AdsEntity,(b.profile_id,b.kind,b.entity_id));stock=enrich(db,p,[e]).get(e.entity_id) if e and t.kind=='inventory' else None
+        e=db.get(AdsEntity,(b.profile_id,b.kind,b.entity_id))
     try:
         if not e:raise ValueError('本地广告对象不存在，请同步核对')
+        with Session() as db:stock=enrich(db,p,[e]).get(e.entity_id) if t.kind=='inventory' else None
         if rt.get('status') in ('sending','unknown'):
             c=Client(b.profile_id);remote=remote_one(c,b.kind,b.entity_id)
             actual=(campaign_values(remote) if b.kind=='campaign' else remote).get(b.field) if remote else None
             if equal_value(b.field,actual,rt.get('intent_value')):
                 with Session.begin() as db:
                     live=db.get(AdsStrategyBinding,identifier);live.runtime={**rt,'status':'succeeded','last_value':actual,'message':'已核对上次调整成功'};live.next_at=at
-                    if rt.get('change_id') and (log:=db.get(AdsChange,rt['change_id'])):log.status='succeeded';log.error=None;log.updated_at=at
+                    if rt.get('change_id') and (log:=db.get(AdsChange,rt['change_id'])):log.status='succeeded';log.error=None;log.updated_at=now()
                 return
             if not b.active:
                 with Session.begin() as db:
@@ -136,21 +141,23 @@ def _run(identifier,at):
         if not equal_value(b.field,actual,target) and not equal_value(b.field,actual,rt.get('last_value',b.original['value'])):
             with Session.begin() as db:
                 live=db.get(AdsStrategyBinding,identifier);live.runtime={**rt,'status':'conflict','message':'检测到人工或其他规则修改，已停止本策略；请取消后重新应用'};live.updated_at=at
+                execution_event(db,b,t,'failed',live.runtime['message'])
             return
         if equal_value(b.field,actual,target):
             with Session.begin() as db:
                 live=db.get(AdsStrategyBinding,identifier);live.runtime={**rt,'status':'succeeded','last_value':target,'message':'已核对当前值','rolled_back':rolling};live.next_at=next_check(t,p,at);live.updated_at=at
+                execution_event(db,b,t,'succeeded','当前值已符合策略，无需提交调整','rollback' if rolling else 'check')
             return
         change_id=str(uuid.uuid4());payload=campaign_payload(remote,{b.field:target}) if b.kind=='campaign' else {IDS[b.kind]:b.entity_id,b.field:target}
         with Session.begin() as db:
             current=db.get(AdsStrategy,b.template_id);live=db.get(AdsStrategyBinding,identifier)
             if current.revision!=t.revision or live.active!=b.active:return
             live.runtime={**rt,'status':'sending','intent_value':target,'change_id':change_id};live.updated_at=at
-            db.add(AdsChange(id=change_id,profile_id=b.profile_id,kind=b.kind,entity_id=b.entity_id,campaign_id=b.campaign_id,adgroup_id=b.adgroup_id,actor='策略:'+t.name[:60],status='sending',before={b.field:actual,'_name':b.name,'_strategy':t.id},changes={b.field:target}))
+            db.add(AdsChange(id=change_id,profile_id=b.profile_id,kind=b.kind,entity_id=b.entity_id,campaign_id=b.campaign_id,adgroup_id=b.adgroup_id,actor='策略:'+t.name[:60],status='sending',before={b.field:actual,'_name':b.name,'_strategy':t.id,'_binding':b.id,'_strategy_action':'rollback' if rolling else 'apply'},changes={b.field:target}))
         c.update_one(b.kind,payload,False)
         with Session.begin() as db:
             live=db.get(AdsStrategyBinding,identifier);live.runtime={**rt,'status':'succeeded','last_value':target,'rolled_back':rolling,'message':'调整成功','approved':None,'change_id':change_id};live.next_at=next_check(t,p,at);live.updated_at=at
-            log=db.get(AdsChange,change_id);log.status='succeeded';log.updated_at=at
+            log=db.get(AdsChange,change_id);log.status='succeeded';log.updated_at=now()
             entity=db.get(AdsEntity,(b.profile_id,b.kind,b.entity_id))
             if entity:entity.data={**remote,**payload};entity.state=entity.data.get('state',entity.state);entity.synced_at=at
     except Exception as exc:
@@ -160,7 +167,8 @@ def _run(identifier,at):
         with Session.begin() as db:
             live=db.get(AdsStrategyBinding,identifier);live.runtime={**live.runtime,'status':status,'message':message};live.next_at=at+timedelta(hours=1);live.updated_at=at
             if change_id:
-                log=db.get(AdsChange,change_id);log.status=status;log.error=message;log.updated_at=at
+                log=db.get(AdsChange,change_id);log.status=status;log.error=message;log.updated_at=now()
+            else:execution_event(db,b,t,'unknown' if unknown else 'failed',message,'reconcile' if rt.get('status') in ('sending','unknown') else 'check')
     finally:
         if c:c.close()
 
