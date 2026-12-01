@@ -208,6 +208,8 @@ from . import ads_workspace, ads_creation, ads_live, ads_strategies, ads_search_
 app.include_router(advertising_router)
 from .warehouse import router as warehouse_router
 app.include_router(warehouse_router)
+from .warehouse_commands import router as warehouse_commands_router
+app.include_router(warehouse_commands_router)
 from .procurement import router as procurement_router
 app.include_router(procurement_router)
 from .procurement_flow import router as procurement_flow_router

@@ -151,6 +151,22 @@ ERP 已提供 `/mcp` 无状态 JSON 接口（POST），可直接使用个人 Tok
 
 支持 Listing 查询及当前支持字段的修改、货件查询、订单查询、库存查询，以及产品管理五个 Tab 的增删改查。以 `tools/list` 返回的 `inputSchema` 为准，也可通过 `/api/integration/capabilities` 查看当前用户获准使用的工具。Listing 提交继续使用已有的修改预览和确认流程。
 
+仓库 MCP 支持以下操作（均为 ERP 本地库存，不向亚马逊提交）：
+
+| 功能 | MCP 工具 |
+| --- | --- |
+| 查询授权仓库 | `warehouse_options` |
+| 查询库存及批次 | `inventory_query`（`merge=false` 返回 `lot_id`） |
+| 单笔入库或出库 | `warehouse_movement_create` |
+| 批量入库或出库 | `warehouse_movements_bulk` |
+| 查询出入库流水 | `warehouse_movement_logs` |
+
+单笔请求 `body` 包含 `request_id`（UUID）、`warehouse_id`、`product_id`、`kind`（`in`/`out`）、正整数 `quantity` 和必填 `note`；备注不能省略、为空或全为空白。入库必须传非负采购单价 `unit_cost`，每次创建新批次；出库按批次先入先出，也可传 `lot_id` 指定批次，不允许扣减锁定库存或超出可用数量。入库仍按网页原规则补足已有发货计划的库存预留。
+
+批量请求 `body` 包含整批唯一 `request_id` 和 1–200 条 `items`，每条包含上述业务字段（不传单条 `request_id`），每条的 `note` 均必填。按输入顺序执行；任一条失败，整批库存和业务流水都不保存。原请求重试会返回原流水编号，不重复增减库存；改变内容需使用新的请求编号。返回 `movements` 中的 `index` 对应输入顺序。只读查询需要仓库查看权限，出入库需要仓库操作权限，且每个仓库必须在当前用户授权范围内；权限变更和 Token 撤销即时生效。记录实际操作人、备注、数量、成本、批次分配及 MCP 审计日志。
+
+后端更新并安全重启后，在 MCP 客户端重新发现工具；有效 Token 无需仅因新增工具而重新生成。此功能无需数据库迁移。备注必填由新命令接口和 MCP 参数共同校验，个人 Token 不开放旧的可省略备注的网页出入库接口。
+
 | 产品管理内容 | MCP 工具 |
 | --- | --- |
 | 产品信息 | `products_query`、`product_detail`、`product_options`、`product_create`、`product_update`、`product_archive`、`product_restore` |

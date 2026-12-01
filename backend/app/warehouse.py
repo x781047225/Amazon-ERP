@@ -64,43 +64,46 @@ class MovementBody(BaseModel):
 @router.post('/movements')
 def move(body:MovementBody):
  require_admin()
+ with Session.begin() as db:return apply_movement(db,body)
+
+def apply_movement(db,body:MovementBody):
+ """Apply one movement inside the caller's transaction; batch failures roll back all."""
  payload=body.model_dump(mode='json');actor=principal.get()['username']
- with Session.begin() as db:
-  from .shipping import shipping_lock,reserve_waiting
-  shipping_lock(db)
-  # Serialize retries and stock deductions, including concurrent first receipts.
-  db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':'stock-request:'+str(body.request_id)})
-  prior=db.scalar(select(Movement).where(Movement.request_id==str(body.request_id)))
-  if prior:
-   if prior.detail['request']!=payload or prior.actor!=actor:raise HTTPException(409,'该操作编号已使用，请刷新后重试')
-   return {'id':prior.id,'replayed':True}
-  db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':f'stock:{body.warehouse_id}:{body.product_id}'})
-  if not db.get(Warehouse,body.warehouse_id):raise HTTPException(404,'仓库不存在')
-  p=db.scalar(select(Product).where(Product.id==body.product_id).with_for_update())
-  if not p:raise HTTPException(404,'标品不存在')
-  if body.kind=='in' and p.archived:raise HTTPException(409,'该标品已归档，不能新增入库')
-  allocations=[];cost=Decimal(0)
-  if body.kind=='in':
-   if body.lot_id is not None or body.unit_cost is None:raise HTTPException(422,'入库请填写采购单价；每次入库创建新批次')
-   lot=Lot(warehouse_id=body.warehouse_id,product_id=p.id,quantity=body.quantity,locked=0,pending=0,unit_cost=body.unit_cost)
-   db.add(lot);db.flush();cost=body.quantity*body.unit_cost
-   allocations=[{'lot_id':lot.id,'quantity':body.quantity,'unit_cost':str(body.unit_cost),'before':0,'after':body.quantity}]
-  else:
-   cond=[Lot.warehouse_id==body.warehouse_id,Lot.product_id==p.id]
-   if body.lot_id is not None:cond.append(Lot.id==body.lot_id)
-   lots=list(db.scalars(select(Lot).where(*cond).order_by(Lot.id).with_for_update()))
-   available=sum(l.quantity-l.locked for l in lots)
-   if body.quantity>available:raise HTTPException(409,f'可用库存不足，当前可出库 {available} 件')
-   remaining=body.quantity
-   for lot in lots:
-    n=min(remaining,lot.quantity-lot.locked)
-    if not n:continue
-    before=lot.quantity;lot.quantity-=n;remaining-=n;cost+=n*lot.unit_cost
-    allocations.append({'lot_id':lot.id,'quantity':n,'unit_cost':str(lot.unit_cost),'before':before,'after':lot.quantity})
-    if not remaining:break
-  m=Movement(request_id=str(body.request_id),warehouse_id=body.warehouse_id,product_id=p.id,kind=body.kind,quantity=body.quantity,cost=cost,actor=actor,note=body.note,detail={'request':payload,'allocations':allocations,'product_code':p.code,'product_name':p.name})
-  db.add(m);db.flush();pk=m.id
-  if body.kind=='in':reserve_waiting(db,body.warehouse_id,p.id)
+ from .shipping import shipping_lock,reserve_waiting
+ shipping_lock(db)
+ # Serialize retries and stock deductions, including concurrent first receipts.
+ db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':'stock-request:'+str(body.request_id)})
+ prior=db.scalar(select(Movement).where(Movement.request_id==str(body.request_id)))
+ if prior:
+  if prior.detail['request']!=payload or prior.actor!=actor:raise HTTPException(409,'该操作编号已使用，请刷新后重试')
+  return {'id':prior.id,'replayed':True}
+ db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':f'stock:{body.warehouse_id}:{body.product_id}'})
+ if not db.get(Warehouse,body.warehouse_id):raise HTTPException(404,'仓库不存在')
+ p=db.scalar(select(Product).where(Product.id==body.product_id).with_for_update())
+ if not p:raise HTTPException(404,'标品不存在')
+ if body.kind=='in' and p.archived:raise HTTPException(409,'该标品已归档，不能新增入库')
+ allocations=[];cost=Decimal(0)
+ if body.kind=='in':
+  if body.lot_id is not None or body.unit_cost is None:raise HTTPException(422,'入库请填写采购单价；每次入库创建新批次')
+  lot=Lot(warehouse_id=body.warehouse_id,product_id=p.id,quantity=body.quantity,locked=0,pending=0,unit_cost=body.unit_cost)
+  db.add(lot);db.flush();cost=body.quantity*body.unit_cost
+  allocations=[{'lot_id':lot.id,'quantity':body.quantity,'unit_cost':str(body.unit_cost),'before':0,'after':body.quantity}]
+ else:
+  cond=[Lot.warehouse_id==body.warehouse_id,Lot.product_id==p.id]
+  if body.lot_id is not None:cond.append(Lot.id==body.lot_id)
+  lots=list(db.scalars(select(Lot).where(*cond).order_by(Lot.id).with_for_update()))
+  available=sum(l.quantity-l.locked for l in lots)
+  if body.quantity>available:raise HTTPException(409,f'可用库存不足，当前可出库 {available} 件')
+  remaining=body.quantity
+  for lot in lots:
+   n=min(remaining,lot.quantity-lot.locked)
+   if not n:continue
+   before=lot.quantity;lot.quantity-=n;remaining-=n;cost+=n*lot.unit_cost
+   allocations.append({'lot_id':lot.id,'quantity':n,'unit_cost':str(lot.unit_cost),'before':before,'after':lot.quantity})
+   if not remaining:break
+ m=Movement(request_id=str(body.request_id),warehouse_id=body.warehouse_id,product_id=p.id,kind=body.kind,quantity=body.quantity,cost=cost,actor=actor,note=body.note,detail={'request':payload,'allocations':allocations,'product_code':p.code,'product_name':p.name})
+ db.add(m);db.flush();pk=m.id
+ if body.kind=='in':reserve_waiting(db,body.warehouse_id,p.id)
  return {'id':pk,'replayed':False}
 @router.get('/logs')
 def logs(warehouse_id:int=Query(...,gt=0),product_id:int=Query(...,gt=0),lot_id:int|None=None,page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):

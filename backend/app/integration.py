@@ -14,7 +14,8 @@ from .integration_documents import TOOLS as DOCUMENT_TOOLS
 from .integration_planning import TOOLS as PLANNING_TOOLS, DESTRUCTIVE as PLANNING_DESTRUCTIVE
 from .integration_pricing import TOOLS as PRICING_TOOLS, DESTRUCTIVE as PRICING_DESTRUCTIVE
 from .integration_logistics import TOOLS as LOGISTICS_TOOLS, DESTRUCTIVE as LOGISTICS_DESTRUCTIVE
-DESTRUCTIVE=DESTRUCTIVE|PLANNING_DESTRUCTIVE|PRICING_DESTRUCTIVE|LOGISTICS_DESTRUCTIVE
+from .integration_warehouse import TOOLS as WAREHOUSE_TOOLS, DESTRUCTIVE as WAREHOUSE_DESTRUCTIVE
+DESTRUCTIVE=DESTRUCTIVE|PLANNING_DESTRUCTIVE|PRICING_DESTRUCTIVE|LOGISTICS_DESTRUCTIVE|WAREHOUSE_DESTRUCTIVE
 router=APIRouter()
 router.include_router(advertising_query_router)
 
@@ -33,7 +34,7 @@ TOOLS=[
  ('shipment_detail','按货件列表返回的数字 id 查询货件详情，包含状态、目的国/仓库、日期、发货/接收/未接收数量、物流跟踪信息、完整 SKU/FNSKU 明细和历史快照','fba.list','view','GET','/api/fba/shipments/{id}',obj({'id':ID},['id'])),
  ('orders_query','查询订单，支持时间与状态筛选','orders','view','GET','/api/orders',obj({**QUERY['properties'],'start':{'type':'string','format':'date'},'end':{'type':'string','format':'date'},'status':S})),
  ('order_detail','查询订单详情','orders','view','GET','/api/orders/{id}',obj({'id':ID},['id'])),
- ('inventory_query','查询授权本地仓库可用、锁定和待到货库存','warehouse','view','GET','/api/warehouse/stock',obj({'q':S,'warehouse_id':ID,'page':PAGE,'page_size':{'type':'integer','minimum':1,'maximum':100}})),
+ ('inventory_query','查询授权本地仓库可用、锁定和待到货库存','warehouse','view','GET','/api/warehouse/stock',obj({'q':S,'warehouse_id':ID,'merge':{'type':'boolean'},'hide_zero':{'type':'boolean'},'page':PAGE,'page_size':{'type':'integer','minimum':1,'maximum':100}})),
  ('fba_inventory_query','查询 Listing 中的 FBA 库存，按授权店铺限制。inventory 中 available=可售、receiving=接收中、transfer=待调仓（亚马逊仓间调拨）、processing=入库中、shipped=在途；null 表示尚未获取，0 表示已确认零库存；listing_status 为中文状态（在售/停售/已删除/缺货/未知），listing_status_detail 提供判断依据和时间，仅 can_update=true 时可据此更新外部表格，false 应保留原状态。不可购买不等于缺货或删除；目前无删除通知接入，无明确 DELETED 证据时不判已删除。','listing','view','GET','/api/listings',QUERY)]
 TOOLS.extend(PRODUCT_TOOLS)
 TOOLS.extend(PLANNING_TOOLS)
@@ -41,6 +42,7 @@ TOOLS.extend(DOCUMENT_TOOLS)
 TOOLS.extend(ADVERTISING_TOOLS)
 TOOLS.extend(PRICING_TOOLS)
 TOOLS.extend(LOGISTICS_TOOLS)
+TOOLS.extend(WAREHOUSE_TOOLS)
 def tool_allowed(p,key,action):
  return any(can(p,k,action) for k in (key if isinstance(key,tuple) else (key,)))
 
