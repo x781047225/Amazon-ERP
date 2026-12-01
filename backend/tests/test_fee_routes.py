@@ -41,7 +41,7 @@ def test_policy_scoped_by_store_market_and_range_retained(monkeypatch):
  assert out[0]['fees']['fba'][0]['min']=='2.77'
  assert out[0]['fees']['fba'][0]['max']=='2.99'
  assert out[0]['fees']['fba'][0]['basis']=='EFN 跨境配送预估'
- assert reports.fee_mode('DemoStoreB','IE')=='domestic'
+ assert reports.fee_mode('DemoStoreB','IE')=='efn'
  assert reports.fee_mode('DemoStoreA','BE')=='domestic'
  # Existing snapshots lack EFN fields: hide the inapplicable domestic amount.
  with Session.begin() as db:
@@ -102,3 +102,13 @@ def test_config_preserves_other_settings_and_private_rollback_copy(tmp_path,monk
  assert data['fba_fee_modes']=={'DemoStoreA':{'IE':'efn'},'DemoStoreB':{'IE':'domestic'}}
  assert path.stat().st_mode & 0o777==0o600
  assert __import__('json').loads((tmp_path/'backups/fba-fee-config-before.json').read_text())==original
+
+
+@pytest.mark.parametrize('legacy',[{}, {'fba_fee_modes':{'DemoStoreA':{'IE':'domestic','BE':'efn'}}}])
+def test_ireland_efn_applies_to_all_accounts_including_new_and_legacy(monkeypatch,legacy):
+ monkeypatch.setattr(settings,'LOCAL',legacy)
+ for store in ('DemoStoreA','DemoStoreB','NewAccount'):
+  assert reports.fee_mode(store,'IE')=='efn'
+ assert reports.fee_mode('DemoStoreB','BE')=='domestic'
+ assert reports.fee_mode('DemoStoreA','UK')=='domestic'
+ if legacy:assert reports.fee_mode('DemoStoreA','BE')=='efn'

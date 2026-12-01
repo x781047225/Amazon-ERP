@@ -135,3 +135,8 @@
 /* Element Plus forces transparent on expanded-cell hover; keep the full green surface. */
 .content.compact-content .el-table.fba-shipment-table td.el-table__expanded-cell:hover,
 .content.compact-content .el-table.shipping-plan-table td.el-table__expanded-cell:hover{background:#f2f6f4!important}
+
+/* Keep workspace scrolling bounded by its visible content, independently of navigation. */
+.shell{height:100vh;height:100dvh;min-height:0;overflow:hidden}
+.shell>.main{height:100%;min-width:0;overflow:auto;overscroll-behavior:contain}
+@media(max-width:760px){.sidebar{z-index:1101}.sidebar-backdrop{z-index:1100}}

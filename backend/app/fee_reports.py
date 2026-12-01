@@ -46,6 +46,9 @@ def fee_number(value):
  return None if value is None or str(value).strip() in ('','--','N/A') else number(value)
 
 def fee_mode(store,market):
+ # Business policy: every Ireland account uses the European Fulfilment Network.
+ # Apply before legacy per-store settings, including for newly added accounts.
+ if market=='IE':return 'efn'
  from .settings import LOCAL
  mode=LOCAL.get('fba_fee_modes',{}).get(store,{}).get(market,'domestic')
  if mode not in ('domestic','efn'):raise ValueError('FBA 配送费用模式无效')

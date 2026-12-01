@@ -67,21 +67,21 @@ def test_inclusive_vat_rounding(gross,expected):
 
 def test_efn_transport_uses_configured_program_and_separate_cache(monkeypatch):
  from app import settings
- monkeypatch.setattr(settings,'LOCAL',{'fba_fee_modes':{'TEST':{'IE':'efn'}}})
+ monkeypatch.setattr(settings,'LOCAL',{'fba_fee_modes':{'TEST':{'BE':'efn'}}})
  response={'payload':{'FeesEstimateResult':{'Status':'Success','FeesEstimate':fee_data()}}}
  session=MagicMock();session.__enter__.return_value=session;session.post.return_value.ok=True;session.post.return_value.json.return_value=response
  cache=MagicMock();cache.get.return_value=None;cache.eval.return_value=0
  with patch.object(income,'STORES',{'TEST':{'proxy_url':None}}),patch.object(income,'redis',cache),patch.object(income,'token',return_value='secret'),patch.object(income.requests,'Session',return_value=session):
-  result=income.fetch_fees('TEST','IE','TEST-SKU','13.69','EUR');efn_key=cache.get.call_args.args[0]
+  result=income.fetch_fees('TEST','BE','TEST-SKU','13.69','EUR');efn_key=cache.get.call_args.args[0]
   assert session.post.call_args.kwargs['json']['FeesEstimateRequest']['OptionalFulfillmentProgram']=='FBA_EFN'
   assert result['estimate']['erp_fulfillment_program']=='FBA_EFN'
   monkeypatch.setattr(settings,'LOCAL',{})
-  income.fetch_fees('TEST','IE','TEST-SKU','13.69','EUR');core_key=cache.get.call_args.args[0]
+  income.fetch_fees('TEST','BE','TEST-SKU','13.69','EUR');core_key=cache.get.call_args.args[0]
   assert session.post.call_args.kwargs['json']['FeesEstimateRequest']['OptionalFulfillmentProgram']=='FBA_CORE'
   assert core_key!=efn_key
-  monkeypatch.setattr(settings,'LOCAL',{'fba_fee_modes':{'TEST':{'IE':'efn'}}})
+  monkeypatch.setattr(settings,'LOCAL',{'fba_fee_modes':{'TEST':{'BE':'efn'}}})
   response['payload']['FeesEstimateResult']['FeesEstimateIdentifier']={'OptionalFulfillmentProgram':'FBA_CORE'}
-  with pytest.raises(income.AmazonError,match='配送方式'):income.fetch_fees('TEST','IE','TEST-SKU','14.99','EUR')
+  with pytest.raises(income.AmazonError,match='配送方式'):income.fetch_fees('TEST','BE','TEST-SKU','14.99','EUR')
 
 
 def test_efn_calculator_recalculates_total_profit_and_shares_tagged_quote(monkeypatch):
@@ -94,7 +94,7 @@ def test_efn_calculator_recalculates_total_profit_and_shares_tagged_quote(monkey
  with Session.begin() as db:db.get(models.Listing,pk).marketplace='IE'
  for part in d.get('summaries',[])+d.get('offers',[]):part['marketplaceId']=MARKETS['IE']
  monkeypatch.setattr(income,'listing',lambda *a:deepcopy(d))
- monkeypatch.setattr(settings,'LOCAL',{'fba_fee_modes':{'DemoStoreA':{'IE':'efn'}}})
+ monkeypatch.setattr(settings,'LOCAL',{})
  estimate=fee_data();estimate['erp_fulfillment_program']='FBA_EFN'
  estimate['TotalFeesEstimate']['Amount']=7.36
  estimate['FeeDetailList'][0]['FinalFee']['Amount']=2.05
@@ -117,7 +117,7 @@ def test_old_domestic_persistent_quote_requeued_when_efn_enabled(monkeypatch):
  pk,_=setup(monkeypatch)
  with Session.begin() as db:db.get(models.Listing,pk).marketplace='IE'
  order_estimates.save_quote(pk,'13.69','EUR',fee_data())
- monkeypatch.setattr(settings,'LOCAL',{'fba_fee_modes':{'DemoStoreA':{'IE':'efn'}}})
+ monkeypatch.setattr(settings,'LOCAL',{})
  with Session() as db:row=db.get(models.Listing,pk)
  result=order_estimates.ensure_quote(row,'13.69','EUR')
  assert result['status']=='queued' and result['estimate'] is None
