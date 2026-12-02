@@ -159,9 +159,11 @@ def enrich(db,profile,ads):
   chosen=max(choices,key=lambda x:str(x[2] or '')) if choices and len(identities)==1 else None
   l=candidates[0][0] if candidates else None
   inv=chosen[1]['inventoryDetails'] if chosen else {}
-  stock_parts=[inv.get(k) for k in ('fulfillableQuantity','inboundReceivingQuantity','inboundShippedQuantity')]
-  stock_total=sum(stock_parts) if all(isinstance(v,int) for v in stock_parts) else None
-  result[a.entity_id]={'fnsku':', '.join(sorted(known_fns)) or (chosen[1].get('fnSku','') if chosen else ''),'product_name':product.name if product else '','stock_total':stock_total,'receiving':inv.get('inboundReceivingQuantity'),'inbound':inv.get('inboundShippedQuantity'), 'image':l.image_url if l else None,'available':chosen[1]['inventoryDetails']['fulfillableQuantity'] if chosen else None,'inventory_synced_at':chosen[2] if chosen else None,'inventory_market':chosen[0] if chosen else None,'inventory_region':'英国' if profile.country in ['UK','GB'] else '欧洲共享' if profile.country in europe else profile.country}
+  processing=(inv.get('reservedQuantity') or {}).get('fcProcessingQuantity')
+  stock_parts=[inv.get('fulfillableQuantity'),inv.get('inboundReceivingQuantity'),processing]
+  stock_total=sum(stock_parts) if all(type(v)==int and v>=0 for v in stock_parts) else None
+  # 'inbound' is the persisted strategy key labelled 入库中; it excludes shipped units.
+  result[a.entity_id]={'fnsku':', '.join(sorted(known_fns)) or (chosen[1].get('fnSku','') if chosen else ''),'product_name':product.name if product else '','stock_total':stock_total,'receiving':inv.get('inboundReceivingQuantity'),'inbound':processing,'processing':processing,'shipped':inv.get('inboundShippedQuantity'), 'image':l.image_url if l else None,'available':chosen[1]['inventoryDetails']['fulfillableQuantity'] if chosen else None,'inventory_synced_at':chosen[2] if chosen else None,'inventory_market':chosen[0] if chosen else None,'inventory_region':'英国' if profile.country in ['UK','GB'] else '欧洲共享' if profile.country in europe else profile.country}
  return result
 
 

@@ -22,6 +22,8 @@ class Window(Strict):
     weekdays:list[int]=Field(default_factory=lambda:list(range(7)),min_length=1,max_length=7)
     dates:list[date]=Field(default_factory=list,max_length=366)
     state:Literal['ENABLED','PAUSED']='ENABLED'
+    budget_operator:Literal['lt','gt']|None=None
+    budget_amount:float|None=Field(default=None,ge=0,le=1000000)
     percent:float=Field(default=0,ge=-99,le=900)
     minimum:float|None=Field(default=None,gt=0,le=10000)
     maximum:float|None=Field(default=None,gt=0,le=1000000)
@@ -57,7 +59,7 @@ class Configuration(Strict):
 class Template(Strict):
     name:str=Field(min_length=1,max_length=120)
     country:str=Field(min_length=2,max_length=8)
-    kind:Literal['state','budget','bid','inventory']
+    kind:Literal['state','state_budget','budget','bid','inventory']
     enabled:bool=True
     config:Configuration
     @model_validator(mode='after')
@@ -66,6 +68,7 @@ class Template(Strict):
         if self.kind!='inventory' and not self.config.windows:raise ValueError('请添加时间段')
         if self.kind in ('bid','budget') and self.config.rollback in ('fixed','multiple') and self.config.rollback_value is None:raise ValueError('请填写回调值')
         if self.kind=='budget' and self.config.baseline=='fixed' and self.config.fixed<1:raise ValueError('预算至少为1')
+        if self.kind=='state_budget' and any(w.budget_operator is None or w.budget_amount is None for w in self.config.windows):raise ValueError('请为每个时间段填写预算比较条件和金额')
         # Reject overlapping intervals (including windows spilling into the following day).
         occupied=set()
         for w in self.config.windows:
@@ -161,7 +164,7 @@ def strategy_options(profile_id:str,template_id:str,campaign_id:str='',adgroup_i
     with Session() as db:
         p=profile_checked(db,profile_id);t=template_checked(db,template_id)
         if canonical(p.country)!=t.country:raise HTTPException(422,'站点与模板不一致')
-        kinds=['campaign'] if t.kind in ('state','budget') else ['keyword','target'] if t.kind=='bid' else ['ad']
+        kinds=['campaign'] if t.kind in ('state','state_budget','budget') else ['keyword','target'] if t.kind=='bid' else ['ad']
         q=select(AdsEntity).where(AdsEntity.profile_id==profile_id,AdsEntity.kind.in_(kinds),AdsEntity.state!='ARCHIVED')
         if campaign_id:q=q.where((AdsEntity.entity_id==campaign_id) if kinds==['campaign'] else AdsEntity.campaign_id==campaign_id)
         if adgroup_id and kinds!=['campaign']:q=q.where(AdsEntity.adgroup_id==adgroup_id)
@@ -199,36 +202,61 @@ def deactivate_binding(b):
     if b.runtime.get('status') in ('failed','conflict'):
         b.runtime={**b.runtime,'rolled_back':True,'message':'已取消，保留外部当前值'}
 
+class BatchApply(Strict):
+    profiles:list[Apply]=Field(min_length=1,max_length=100)
+    @model_validator(mode='after')
+    def check_batch(self):
+        if len({p.profile_id for p in self.profiles})!=len(self.profiles):raise ValueError('广告账户重复')
+        if sum(len(p.entities)+len(p.remove_binding_ids) for p in self.profiles)>500:raise ValueError('一次最多调整500个对象')
+        return self
+
 @router.post('/strategies/{identifier}/apply')
 def apply_template(identifier:str,body:Apply,actor=Depends(require_admin)):
+    return apply_profiles(identifier,[body])
+
+@router.post('/strategies/{identifier}/apply-batch')
+def apply_template_batch(identifier:str,body:BatchApply,actor=Depends(require_admin)):
+    return apply_profiles(identifier,body.profiles)
+
+def apply_profiles(identifier,changes):
+    # Validate every account before remote reads; save the entire draft in one transaction.
+    accounts={};targets=[]
     with Session() as db:
-        p=profile_checked(db,body.profile_id);t=template_checked(db,identifier);revision=t.revision
-        if canonical(p.country)!=t.country:raise HTTPException(422,'站点与模板不一致')
-        removal_checked(db,body.remove_binding_ids,identifier,p.id)
-        applied={(b.kind,b.entity_id) for b in db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.profile_id==p.id,AdsStrategyBinding.active==True))}
-        if any((r.kind,r.id) in applied for r in body.entities):raise HTTPException(409,'所选对象已应用此策略，请勿重复应用')
-        allowed={(r['kind'],r['id']) for r in strategy_options(body.profile_id,identifier)['rows']}
-        if any((r.kind,r.id) not in allowed for r in body.entities):raise HTTPException(422,'所选对象不适用于此模板')
-        entities=[db.get(AdsEntity,(p.id,r.kind,r.id)) for r in body.entities]
-    if len({(r.kind,r.id) for r in body.entities})!=len(body.entities):raise HTTPException(422,'应用对象重复')
-    field={'state':'state','budget':'dailyBudget','bid':'bid','inventory':'state'}[t.kind]
-    c=Client(p.id) if entities else None;prepared=[]
-    try:
-        for e in entities:
-            remote=remote_one(c,e.kind,e.entity_id)
-            if not remote or remote.get('state')=='ARCHIVED':raise HTTPException(409,'广告对象已归档或不存在')
-            value=(campaign_values(remote) if e.kind=='campaign' else remote).get(field)
-            if value is None:raise HTTPException(409,'未取得原始值，请先同步广告')
-            prepared.append((e,value))
-    except AdsError as ex:raise HTTPException(502,str(ex)) from None
-    finally:
-        if c:c.close()
+        t=template_checked(db,identifier);revision=t.revision
+        for body in changes:
+            p=profile_checked(db,body.profile_id);accounts[p.id]=p
+            if canonical(p.country)!=t.country:raise HTTPException(422,'站点与模板不一致')
+            removal_checked(db,body.remove_binding_ids,identifier,p.id)
+            if len({(r.kind,r.id) for r in body.entities})!=len(body.entities):raise HTTPException(422,'应用对象重复')
+            applied={(b.kind,b.entity_id) for b in db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.profile_id==p.id,AdsStrategyBinding.active==True))}
+            if any((r.kind,r.id) in applied for r in body.entities):raise HTTPException(409,'所选对象已应用此策略，请勿重复应用')
+            allowed={(r['kind'],r['id']) for r in strategy_options(p.id,identifier)['rows']}
+            if any((r.kind,r.id) not in allowed for r in body.entities):raise HTTPException(422,'所选对象不适用于此模板')
+            targets.append((p,[db.get(AdsEntity,(p.id,r.kind,r.id)) for r in body.entities]))
+    field={'state':'state','state_budget':'state','budget':'dailyBudget','bid':'bid','inventory':'state'}[t.kind]
+    prepared=[]
+    for p,entities in targets:
+        c=Client(p.id) if entities else None
+        try:
+            for e in entities:
+                remote=remote_one(c,e.kind,e.entity_id)
+                if not remote or remote.get('state')=='ARCHIVED':raise HTTPException(409,'广告对象已归档或不存在')
+                value=(campaign_values(remote) if e.kind=='campaign' else remote).get(field)
+                if value is None:raise HTTPException(409,'未取得原始值，请先同步广告')
+                prepared.append((p,e,value))
+        except AdsError as ex:raise HTTPException(502,str(ex)) from None
+        finally:
+            if c:c.close()
     with Session.begin() as db:
-        db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:k))'),{'k':'ads-strategy-apply:'+p.id})
+        # Stable lock order also serializes old single-account requests with batch requests.
+        for pid in sorted(accounts):
+            profile_checked(db,pid)
+            db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:k))'),{'k':'ads-strategy-apply:'+pid})
         current=template_checked(db,identifier)
         if current.revision!=revision:raise HTTPException(409,'模板已修改，请重新应用')
-        removals=removal_checked(db,body.remove_binding_ids,identifier,p.id)
-        for e,value in prepared:
+        removals=[]
+        for body in changes:removals.extend(removal_checked(db,body.remove_binding_ids,identifier,body.profile_id))
+        for p,e,value in prepared:
             conflicts=list(db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.profile_id==p.id,AdsStrategyBinding.kind==e.kind,AdsStrategyBinding.entity_id==e.entity_id,AdsStrategyBinding.field==field)))
             if any(b.active or not b.runtime.get('rolled_back') for b in conflicts):raise HTTPException(409,'对象已有同类策略或回调尚未完成：'+e.name)
             next_at=now()

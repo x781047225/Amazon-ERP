@@ -8,8 +8,8 @@ const assert=require('node:assert/strict');
  page.setDefaultTimeout(10000);
  const templates=[],applications=[],bindings=[],errors=[];
  const campaigns=[{id:'c1',name:'圣诞-塑料饼干袋（手动）'},{id:'c2',name:'圣诞-塑料饼干袋（自动）'},{id:'c3',name:'Red Ribbon - Manual'}];
- const entityKind={state:'campaign',budget:'campaign',bid:'keyword',inventory:'ad'};
- const candidates=t=>campaigns.map(c=>({kind:entityKind[t.kind],id:c.id+'-'+t.kind,name:['state','budget'].includes(t.kind)?c.name:'投放对象-'+c.id,campaign_id:c.id,campaign_name:c.name}));
+ const entityKind={state:'campaign',state_budget:'campaign',budget:'campaign',bid:'keyword',inventory:'ad'};
+ const candidates=t=>campaigns.map(c=>({kind:entityKind[t.kind],id:c.id+'-'+t.kind,name:['state','state_budget','budget'].includes(t.kind)?c.name:'投放对象-'+c.id,campaign_id:c.id,campaign_name:c.name}));
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/**',async route=>{
   const req=route.request(),u=new URL(req.url()),p=u.pathname,b=req.postDataJSON();let d;
@@ -35,15 +35,33 @@ const assert=require('node:assert/strict');
   await route.fulfill({json:d});
  });
  await page.goto('http://127.0.0.1:5174/tests/strategyApply.html');
- for(const [kind,name] of Object.entries({state:'分时状态',budget:'分时预算',bid:'分时调价',inventory:'库存规则'})){
+ for(const [kind,name] of Object.entries({state:'分时状态',state_budget:'分时状态-预算',budget:'分时预算',bid:'分时调价',inventory:'库存规则'})){
   await page.getByRole('button',{name:'添加策略'}).click();
   await page.getByRole('menuitem',{name,exact:true}).click();
   const form=page.getByRole('dialog',{name:'新增'+name+'模板'});
   await form.locator('input[maxlength="120"]').fill('测试-'+name);
   await form.locator('.el-select').first().click();
   await page.getByRole('option',{name:'UK',exact:true}).click();
+  if(kind==='state_budget'){
+   const before=templates.length;
+   await form.getByRole('button',{name:'保存',exact:true}).click();await expect(form).toBeVisible();assert.equal(templates.length,before);
+   await form.getByRole('spinbutton',{name:'预算条件金额',exact:true}).fill('5');
+   await form.locator('.window .el-select').last().click();
+   await page.getByRole('option',{name:'大于 ＞',exact:true}).click();
+   await expect(form).toContainText('等于阈值、条件不满足或时段外均保持现状');
+   await page.screenshot({path:'docs/qa/strategy-state-budget-template.png',fullPage:true,animations:'disabled'});
+  }
   await form.getByRole('button',{name:'保存',exact:true}).click();
   await expect(form).toBeHidden();
+  if(kind==='state_budget'){
+   assert.equal(templates.at(-1).config.windows[0].budget_amount,5);assert.equal(templates.at(-1).config.windows[0].budget_operator,'gt');
+   const templateRow=page.locator('.strategy-panel>.el-table .el-table__body tr').filter({hasText:'测试-'+name});
+   await templateRow.getByRole('button',{name:'修改',exact:true}).click();
+   const editor=page.getByRole('dialog',{name:'编辑'+name+'模板'});
+   await expect(editor.getByRole('spinbutton',{name:'预算条件金额',exact:true})).toHaveValue('5.00');
+   await expect(editor.locator('.window .el-select').last()).toContainText('大于 ＞');
+   await editor.getByRole('button',{name:'关闭',exact:true}).click();
+  }
   const row=page.locator('.strategy-panel>.el-table .el-table__body tr').filter({hasText:'测试-'+name});
   await row.getByRole('button',{name:'应用',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'应用策略',exact:true}),left=dialog.locator('.available-pane'),right=dialog.locator('.applied-pane');
@@ -96,6 +114,6 @@ const assert=require('node:assert/strict');
   await dialog.getByRole('button',{name:'取消',exact:true}).click();await expect(dialog).toBeHidden();
   console.log('PASS '+name+': staged addition, single/bulk removal, right search, cancel, atomic confirm, no duplicates');
  }
- assert.equal(applications.length,12);assert.deepEqual(errors,[]);
+ assert.equal(applications.length,15);assert.deepEqual(errors,[]);
  } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});

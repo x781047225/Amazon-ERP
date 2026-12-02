@@ -1,0 +1,64 @@
+"""Cross-profile drafts commit together; tests never call Amazon."""
+import pytest
+from sqlalchemy import select
+from app import ads_strategies as rules,auth
+from app.advertising import save_profile,save_entities
+from app.ads_strategy_models import AdsStrategyBinding
+from app.db import Session
+from test_advertising import seed,PID,client
+from test_ads_workspace import HEAD
+from test_ads_improvements import config
+
+OTHER='222'
+def setup(monkeypatch):
+    seed()
+    save_profile({'profileId':OTHER,'countryCode':'FR','currencyCode':'EUR','timezone':'Europe/Paris'},'DemoStoreA')
+    save_entities(OTHER,'campaign',[{'campaignId':'1','name':'同ID另一店铺','state':'ENABLED'}])
+    monkeypatch.setattr(rules,'Client',lambda p:type('Fake',(),{'pid':p,'close':lambda self:None})())
+    monkeypatch.setattr(rules,'remote_one',lambda *a:{'state':'ENABLED'})
+    tid=client.post('/api/advertising/strategies',json={'name':'跨店铺','country':'FR','kind':'state','config':config()},headers=HEAD).json()['id']
+    return tid,'/api/advertising/strategies/'+tid+'/apply-batch'
+def change(pid):return {'profile_id':pid,'entities':[{'kind':'campaign','id':'1'}]}
+def records(tid):
+    with Session() as db:return list(db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==tid)))
+
+def test_batch_cross_store_identity_reopen_exclusion_and_removal(monkeypatch):
+    tid,url=setup(monkeypatch)
+    r=client.post(url,json={'profiles':[change(PID),change(OTHER)]},headers=HEAD)
+    assert r.status_code==200,r.text
+    assert r.json()=={'applied':2,'removed':0}
+    rows=client.get('/api/advertising/strategies').json()['bindings']
+    assert {(r['profile_id'],r['entity_id']) for r in rows}=={(PID,'1'),(OTHER,'1')}
+    for pid in (PID,OTHER):
+        opts=client.get('/api/advertising/strategy-options',params={'profile_id':pid,'template_id':tid}).json()['rows']
+        assert not any(r['id']=='1' for r in opts)
+    monkeypatch.setattr(rules,'Client',lambda *_:pytest.fail('removal must not call Amazon'))
+    body={'profiles':[{'profile_id':r['profile_id'],'remove_binding_ids':[r['id']]} for r in rows]}
+    assert client.post(url,json=body,headers=HEAD).json()=={'applied':0,'removed':2}
+    assert all(not r.active for r in records(tid))
+
+def test_batch_remote_failure_saves_nothing(monkeypatch):
+    tid,url=setup(monkeypatch)
+    monkeypatch.setattr(rules,'remote_one',lambda c,*a:None if c.pid==OTHER else {'state':'ENABLED'})
+    assert client.post(url,json={'profiles':[change(PID),change(OTHER)]},headers=HEAD).status_code==409
+    assert records(tid)==[]
+
+def test_batch_transaction_conflict_rolls_back_other_profile(monkeypatch):
+    tid,url=setup(monkeypatch)
+    other=client.post('/api/advertising/strategies',json={'name':'冲突','country':'FR','kind':'state','config':config()},headers=HEAD).json()['id']
+    assert client.post('/api/advertising/strategies/'+other+'/apply',json=change(OTHER),headers=HEAD).status_code==200
+    assert client.post(url,json={'profiles':[change(PID),change(OTHER)]},headers=HEAD).status_code==409
+    assert records(tid)==[]
+
+@pytest.mark.parametrize('failure',['missing','duplicate','country','permission'])
+def test_batch_checks_all_accounts_before_remote(monkeypatch,failure):
+    tid,url=setup(monkeypatch)
+    second=change(OTHER)
+    if failure=='missing':second['profile_id']='missing'
+    if failure=='duplicate':second=change(PID)
+    if failure=='country':save_profile({'profileId':OTHER,'countryCode':'UK','currencyCode':'GBP','timezone':'Europe/London'},'DemoStoreA')
+    if failure=='permission':monkeypatch.setattr(auth,'resolve_session',lambda r:{'id':0,'username':'test-admin','is_admin':True,'stores':['DemoStoreD'],'default_store':'DemoStoreD','current_store':'DemoStoreD'})
+    monkeypatch.setattr(rules,'Client',lambda *_:pytest.fail('invalid batch must not call Amazon'))
+    response=client.post(url,json={'profiles':[change(PID),second]},headers=HEAD)
+    assert response.status_code=={'missing':404,'duplicate':422,'country':422,'permission':404}[failure],response.text
+    assert records(tid)==[]

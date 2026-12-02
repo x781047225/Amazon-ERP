@@ -140,9 +140,13 @@ def profile_checked(db,profile):
  p=db.get(AdsProfile,profile)
  if not p or p.account not in allowed_stores():raise HTTPException(404,'广告账户不存在')
  return p
+def profile_metadata(p):
+ info=(p.data or {}).get('accountInfo') or {}
+ return {'account_type':str(info.get('type') or 'unknown').lower(),'account_name':info.get('name') or ''}
+
 @router.get('/profiles')
 def profiles():
- with Session() as db:return {'profiles':[{'id':p.id,'account':p.account,'country':p.country,'currency':p.currency,'timezone':p.timezone} for p in db.scalars(select(AdsProfile).where(AdsProfile.account.in_(allowed_stores())).order_by((AdsProfile.country!='FR'),AdsProfile.country))],'start':defaults()[0],'end':defaults()[1]}
+ with Session() as db:return {'profiles':[{'id':p.id,'account':p.account,'country':p.country,'currency':p.currency,'timezone':p.timezone,**profile_metadata(p)} for p in db.scalars(select(AdsProfile).where(AdsProfile.account.in_(allowed_stores())).order_by((AdsProfile.country!='FR'),AdsProfile.country))],'start':defaults()[0],'end':defaults()[1]}
 class SyncBody(BaseModel):
  profile_id:str
  start:date

@@ -57,6 +57,7 @@ def freshness(db,pid,kinds=None):
 
 @router.get('/profiles')
 def profiles(store:str='',country:str=''):
+ from .advertising import profile_metadata
  from .permissions import can
  if not any(can(principal.get(),k,'view') for k in ALL_KEYS):raise HTTPException(403,'没有广告查询权限')
  if store:require_store(store)
@@ -67,7 +68,7 @@ def profiles(store:str='',country:str=''):
   for p in db.scalars(query):
    market='UK' if p.country=='GB' else p.country
    if country and market!=('UK' if country.upper()=='GB' else country.upper()):continue
-   rows.append({'profile_id':p.id,'store':p.account,'country':market,'currency':p.currency,'timezone':p.timezone,**freshness(db,p.id)})
+   rows.append({'profile_id':p.id,'store':p.account,'country':market,'currency':p.currency,'timezone':p.timezone,**profile_metadata(p),**freshness(db,p.id)})
   return {'rows':rows,'total':len(rows),'source':'erp_synced','read_only':True}
 
 @router.get('/entity')
