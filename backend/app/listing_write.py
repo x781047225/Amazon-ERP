@@ -1,4 +1,4 @@
-"""Narrow Listings PATCH transport; called only by preview or confirmed submission.
+"""Narrow Listings PATCH transport; called by template-validated or price-scoped submission.
 No automatic retry after an actual write: a timeout can mean Amazon received it.
 """
 import time,re
@@ -47,7 +47,7 @@ def patch_listing(store,market,sku,product_type,patches,preview=False,validated_
                 if not isinstance(error,dict):continue
                 parts=[str(error[k])[:700] for k in ('code','message','details') if error.get(k)]
                 if parts:details.append('：'.join(parts))
-            detail='；'.join(details) or '未返回具体原因，请稍后重新预览。'
+            detail='；'.join(details) or '未返回具体原因，请核对执行日志。'
             # Defensive redaction in case an upstream diagnostic echoes authentication data.
             for secret in (access,config.get('client_secret'),config.get('refresh_token'),config.get('proxy_url')):
                 if isinstance(secret,str) and secret:detail=detail.replace(secret,'[已隐藏]')

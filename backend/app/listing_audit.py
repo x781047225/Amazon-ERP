@@ -55,5 +55,5 @@ def page(db,pk,number,size):
   else:action_label=labels.get(action,action)
   if not changes and isinstance(before,dict) and isinstance(after,dict):
    changes=[{'field':FIELDS.get(k,{'purchasable_offer':'售价 / 促销','price':'售价','sale_price':'促销价','sale_start':'促销开始','sale_end':'促销结束','currency':'币种'}.get(k,k)),'before':readable(before.get(k)),'after':readable(after.get(k))} for k in dict.fromkeys([*before,*after]) if before.get(k)!=after.get(k)]
-  result.append({'id':v['id'],'action':action_label,'actor':d.get('actor') or v['legacy_actor'] or '历史未记录','source':d.get('source') or ('web' if v['legacy_actor'] else 'history'),'token_id':d.get('token_id'),'created_at':v['created_at'],'status':s.status if s else d.get('status','saved'),'message':s.message if s else d.get('message',''),'changes':changes})
+  result.append({'id':v['id'],'log_id':s.id if s else None,'action':action_label,'actor':d.get('actor') or v['legacy_actor'] or '历史未记录','source':d.get('source') or ('web' if v['legacy_actor'] else 'history'),'token_id':d.get('token_id'),'created_at':v['created_at'],'status':s.status if s else d.get('status','saved'),'message':s.message if s else d.get('message',''),'changes':changes})
  return {'rows':result,'total':total,'page':number,'page_size':size}

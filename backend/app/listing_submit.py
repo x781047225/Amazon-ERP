@@ -58,6 +58,20 @@ def preview_template(row,tpl):
         current.template_id=saved.id;current.template_error=None
     return saved
 
+def attribute_patches(row,template,attributes,proposed):
+    final={k:[x for x in attributes.get(k,[]) if not scope(x,row.marketplace)]+v for k,v in proposed.items()}
+    patches=[]
+    for k,v in final.items():
+        if v:patches.append({'op':'replace','path':'/attributes/'+k,'value':v})
+        else:
+            old=[x for x in attributes.get(k,[]) if scope(x,row.marketplace)]
+            selectors=template.schema_data.get('properties',{}).get(k,{}).get('selectors',[])
+            deletion=[{s:x[s] for s in selectors if s in x} for x in old] if selectors else old
+            if not deletion or any(not entry for entry in deletion):raise EditError('无法确定删除目标，请同步并核对属性选择器。')
+            patches.append({'op':'delete','path':'/attributes/'+k,'value':deletion})
+            final[k]=None
+    return final,patches
+
 def prepare(pk,body,kind='attributes'):
     row,tpl=context(pk)
     if kind=='attributes' and body.expected_version!=row.version:raise EditConflict('本地快照已更新，请同步并核对后重新预览，页面编辑仍保留。')
@@ -68,17 +82,7 @@ def prepare(pk,body,kind='attributes'):
         keys=list(body.changes)
         if selected_attrs(row.attributes,keys)!=selected_attrs(latest['attributes'],keys):raise EditConflict('这些字段已被外部修改，请同步后核对：'+ '、'.join(FIELDS.get(k,k) for k in keys if row.attributes.get(k)!=latest['attributes'].get(k)))
         proposed,diff,counts,warnings=compile_changes(fresh,template,body.changes)
-        final={k:[x for x in latest['attributes'].get(k,[]) if not scope(x,row.marketplace)]+v for k,v in proposed.items()}
-        patches=[]
-        for k,v in final.items():
-            if v:patches.append({'op':'replace','path':'/attributes/'+k,'value':v})
-            else:
-                old=[x for x in latest['attributes'].get(k,[]) if scope(x,row.marketplace)]
-                selectors=template.schema_data.get('properties',{}).get(k,{}).get('selectors',[])
-                deletion=[{s:x[s] for s in selectors if s in x} for x in old] if selectors else old
-                if not deletion or any(not entry for entry in deletion):raise EditError('无法确定删除目标，请同步并核对属性选择器。')
-                patches.append({'op':'delete','path':'/attributes/'+k,'value':deletion})
-                final[k]=None
+        final,patches=attribute_patches(row,template,latest['attributes'],proposed)
         before=selected_attrs(latest['attributes'],final)
     else:
         p=business.pricing(fresh)
@@ -201,7 +205,7 @@ def verify(pk,sid,locked=False):
     with Session() as db:
         s=db.get(ListingSubmission,sid)
         if not s or s.listing_pk!=pk:raise EditError('提交记录不存在。')
-        if s.status=='rejected':return result(s)
+        if s.status in ('rejected','failed','checking'):return result(s)
     try:
         latest=listing_amazon.listing(row.store,row.marketplace,row.sku);identity(row,latest)
         matches=canonical(selected_attrs(latest['attributes'],s.proposed))==canonical(s.proposed)
@@ -211,8 +215,10 @@ def verify(pk,sid,locked=False):
             if matches:current.status='verified';current.message='回读已确认提交属性一致；目录详情页的显示可能仍有传播延迟。'
             else:current.message='暂未回读到一致结果，请稍后再次核对；没有重复提交。'
             # Expose asynchronous listing issues separately from acceptance.
-            current.response={**(current.response or {}),'readback_issues':latest.get('issues',[])}
+            current.response={**(current.response or {}),'readback_issues':latest.get('issues',[]),'readback_checked_at':now().isoformat(),'readback_status':'matched' if matches else 'pending'}
             return result(current)
     except AmazonError:
         with Session.begin() as db:
-            current=db.get(ListingSubmission,sid);current.checked_at=now();current.message='回读暂不可用，已保留提交记录；稍后点击核对结果。';return result(current)
+            current=db.get(ListingSubmission,sid);current.checked_at=now();current.message='回读暂不可用，已保留提交记录；稍后核对结果。'
+            current.response={**(current.response or {}),'readback_checked_at':now().isoformat(),'readback_status':'unavailable'}
+            return result(current)

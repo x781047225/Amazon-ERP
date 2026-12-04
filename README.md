@@ -103,6 +103,25 @@ Listing 的调价、编辑、关联等操作记录在 Listing 业务日志中；
 
 ## MCP 接入
 
+Listing 完整属性编辑直接执行，无预览或二次确认：
+
+| 工具 | 功能 |
+| --- | --- |
+| `listing_detail` / `listing_live` | 读取本地详情 / 从亚马逊刷新，取得 `version`、完整 `edit_fields`、当前值与结构 |
+| `listing_template_refresh` | 刷新当前产品类型模板，名称中文，枚举选项保留站点语言 |
+| `listing_editor_resolve` | 可选的本地条件字段与校验查询，不是执行前置步骤 |
+| `listing_variations` | 查询同店铺同站点父子关系及子商品编辑数据 |
+| `listing_update` | 直接执行模板中所有可编辑属性；返回持久化 `log_id` |
+| `listing_execution_get` | 按 `log_id` 查询真实执行状态、前后值、操作人、问题及回读结果，不调用亚马逊 |
+| `listing_execution_verify` | 按 `log_id` 从亚马逊回读核对并更新原日志，不重复发送修改 |
+| `listing_logs` | 分页查询商品操作日志及对应 `log_id` |
+
+`listing_update` 参数为 `id` 和 `body:{request_id,expected_version,changes}`。`request_id` 使用 UUID，同一请求重试复用该编号和全部参数，`log_id` 与其一致；`expected_version` 来自详情。`changes` 以属性名为键、属性对象数组为值，结构以 `edit_fields` 为准。只传本次要修改的属性；传入某个属性时提供它在当前站点/语言内的完整目标值（包括要保留的同属性条目），空数组表示删除当前范围的值，其他站点和语言保留。未传属性不修改。支持图片、包装尺寸、合规、变体、报价等模板属性；只读字段和 FBA 托管库存继续保护。
+
+有 Listing 操作权限且商品在授权店铺内即可执行，服务端继续做模板、条件必填、范围与版本校验，不调用亚马逊 `VALIDATION_PREVIEW`。结构合法且有权限的请求在检查前保存日志，检查失败也返回 `log_id`；格式错误或无权限的请求直接拒绝并保留接口审计。`checking` 为检查中，`submitting` 为发送阶段，`failed` 为发送前失败，`rejected` 为亚马逊拒绝，`accepted` 仅表示已受理，`verified` 表示回读属性一致，`unknown` 表示结果待核对。未完成或结果不确定时查询原日志，不要换编号盲目重试。`readback_checked_at` 和 `readback_status` 记录实际回读情况，不把受理时间当作生效时间。回读一致也不保证买家前台已完成传播。
+
+接口复用个人 Token、店铺隔离、权限即时生效和审计，不记录 Token 明文。查询日志需要查看权限，执行及主动回读需要操作权限；现有网页编辑流程保持不变。后端更新后需让 MCP 客户端重新发现工具，独立适配服务也需同步工具定义和路由。
+
 Listing 价格提供 5 个 MCP 工具（广告竞价仍为只读查询）：
 
 | 工具 | 功能 |
@@ -149,7 +168,7 @@ Listing 查询工具 `listings_query`、`listing_detail`、`fba_inventory_query`
 
 ERP 已提供 `/mcp` 无状态 JSON 接口（POST），可直接使用个人 Token 连接；不提供 GET SSE 流。也可另行部署 MCP 适配服务，将工具映射到 ERP HTTP 接口，并转发用户的 `Authorization: Bearer <个人Token>`。不要在适配层改用共享管理员身份。
 
-支持 Listing 查询及当前支持字段的修改、货件查询、订单查询、库存查询，以及产品管理五个 Tab 的增删改查。以 `tools/list` 返回的 `inputSchema` 为准，也可通过 `/api/integration/capabilities` 查看当前用户获准使用的工具。Listing 提交继续使用已有的修改预览和确认流程。
+支持 Listing 查询及当前产品模板所有可编辑属性的修改、货件查询、订单查询、库存查询，以及产品管理五个 Tab 的增删改查。以 `tools/list` 返回的 `inputSchema` 为准，也可通过 `/api/integration/capabilities` 查看当前用户获准使用的工具。Listing MCP 全属性编辑使用直接执行与日志查询流程。
 
 仓库 MCP 支持以下操作（均为 ERP 本地库存，不向亚马逊提交）：
 

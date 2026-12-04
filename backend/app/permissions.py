@@ -176,7 +176,8 @@ def token_route(method,path):
  from .integration_pricing import TOKEN_ROUTES as PRICING_ROUTES
  from .integration_logistics import TOKEN_ROUTES as LOGISTICS_ROUTES
  from .integration_warehouse import TOKEN_ROUTES as WAREHOUSE_ROUTES
- TOKEN_ROUTES=TOKEN_ROUTES|PLANNING_ROUTES|DOCUMENT_ROUTES|ADVERTISING_ROUTES|PRICING_ROUTES|LOGISTICS_ROUTES|WAREHOUSE_ROUTES
+ from .integration_listing import TOKEN_ROUTES as LISTING_ROUTES
+ TOKEN_ROUTES=TOKEN_ROUTES|PLANNING_ROUTES|DOCUMENT_ROUTES|ADVERTISING_ROUTES|PRICING_ROUTES|LOGISTICS_ROUTES|WAREHOUSE_ROUTES|LISTING_ROUTES
  if any(method==verb and re.fullmatch(pattern,path) for verb,pattern in TOKEN_ROUTES):return True
  if method=='GET':return bool(re.fullmatch(r'/api/(integration/capabilities|listings(?:/\d+)?|fba/shipments(?:/\d+)?|orders(?:/\d+)?|warehouse/stock)',path))
  return method=='POST' and bool(re.fullmatch(r'/api/listings/\d+/(preview|submit|submissions/[0-9a-f-]+/verify)',path))
