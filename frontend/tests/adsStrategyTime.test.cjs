@@ -1,0 +1,17 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),ts=require('typescript');
+const mod={exports:{}};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(require('node:path').resolve(__dirname,'../src/adsStrategyTime.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module:mod,exports:mod.exports,Intl,Date,Map});
+const {normalizeStrategyTime:n,overnight,beijingClock:b,strategyTimeName,executionTime}=mod.exports;
+assert.equal(n('5'),'05:00');assert.equal(n('5：3'),'05:03');assert.equal(n('24'),null);assert.equal(n('24',true),'24:00');assert.equal(n('25',true),null);assert.equal(n('5:61'),null);
+assert.equal(overnight({start:'18',end:'5'}),true);assert.equal(overnight({start:'8',end:'23'}),false);
+assert.match(b('2026-12-04','08:00','Europe/London'),/12\/04 16:00/);
+assert.match(b('2026-07-04','08:00','Europe/London'),/07\/04 15:00/);
+assert.match(b('2026-12-04','18:00','Europe/London'),/12\/05 02:00/);
+assert.match(b('2026-12-04','05:00','Europe/London',1),/12\/05 13:00/);
+assert.match(b('2026-12-31','24:00','Europe/London'),/01\/01 08:00/);
+assert.match(b('2026-03-29','01:30','Europe/London'),/不存在/);
+assert.match(b('2026-10-25','01:30','Europe/London'),/08:30.*09:30/);
+assert.equal(strategyTimeName('UK','Europe/London'),'英国时间');
+assert.match(executionTime('2026-12-03T23:12:22Z','Europe/London'),/2026\/12\/3 23:12:22/);
+assert.match(executionTime('2026-12-03T23:12:22Z','Asia/Shanghai'),/2026\/12\/4 07:12:22/);
+console.log('PASS: clock normalization, midnight, UK summer/winter, DST missing/repeated hour, site/Beijing logs');

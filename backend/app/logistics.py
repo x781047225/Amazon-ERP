@@ -19,6 +19,7 @@ from .shipping_models import ShippingTask,ShippingPacking
 from .operations_models import LogisticsChannel as Channel,LogisticsTemplate as Template,LogisticsDocument as Document,LogisticsSettlement as Settlement
 from .auth import require_admin,require_store,allowed_stores,principal
 from .products import audit,pattern
+from .logistics_audit import record as business_log
 from .shipping import attachment
 from .settings import ORDER_MARKETS
 COUNTRY_NAMES={'UK':'英国','DE':'德国','FR':'法国','IT':'意大利','ES':'西班牙','NL':'荷兰','BE':'比利时','PL':'波兰','SE':'瑞典','IE':'爱尔兰','AE':'阿联酋','SA':'沙特','US':'美国','CA':'加拿大','MX':'墨西哥','JP':'日本','AU':'澳大利亚','SG':'新加坡','IN':'印度','BR':'巴西','TR':'土耳其','ZA':'南非','EG':'埃及'}
@@ -103,10 +104,13 @@ def save_channel(b:ChannelBody,pk:int|None=None):
  with Session.begin() as db:
   c=db.scalar(select(Channel).where(Channel.id==pk).with_for_update()) if pk else Channel(revision=1)
   if not c:raise HTTPException(404,'渠道不存在')
+  before=channel_json(c) if pk else None
   if pk:
    if (b.revision is not None and b.revision!=c.revision) or (principal.get().get('token_id') and b.revision is None):raise HTTPException(409,'渠道已更新，请刷新后再修改')
    c.revision+=1
-  c.name=b.name;c.country=b.country;c.channel=b.channel;c.detail=b.model_dump(mode='json',exclude={'name','country','channel','revision'});db.add(c);db.flush();audit(db,'logistics_channel_save',c.id,b.model_dump(mode='json'));return channel_json(c)
+  c.name=b.name;c.country=b.country;c.channel=b.channel;c.detail=b.model_dump(mode='json',exclude={'name','country','channel','revision'});db.add(c);db.flush();result=channel_json(c)
+  log_id=business_log(db,'logistics_channel_save',c.id,before,result)
+  return {**result,'log_id':log_id}
 class ChannelDelete(Body):
  revision:int|None=Field(default=None,ge=1)
 @router.post('/channels/{pk}/delete')
@@ -116,8 +120,8 @@ def delete_channel(pk:int,b:ChannelDelete):
   c=db.scalar(select(Channel).where(Channel.id==pk).with_for_update())
   if not c:raise HTTPException(404,'渠道不存在')
   if (b.revision is not None and b.revision!=c.revision) or (principal.get().get('token_id') and b.revision is None):raise HTTPException(409,'渠道已更新，请刷新后再删除')
-  audit(db,'logistics_channel_delete',pk,channel_json(c));db.delete(c)
- return {'ok':True}
+  log_id=business_log(db,'logistics_channel_delete',pk,channel_json(c),None);db.delete(c)
+ return {'ok':True,'log_id':log_id}
 
 def shipment_reference(db,store,sid):
  # A shipment Reference ID is shared by every SKU; carrier tracking is separate.
@@ -215,11 +219,12 @@ class SettlementBody(Body):
  surcharge:Decimal=Field(default=Decimal(0),ge=0,max_digits=16,decimal_places=2)
  clearance_fee:Decimal=Field(default=Decimal(0),ge=0,max_digits=16,decimal_places=2)
  declaration_fee:Decimal=Field(default=Decimal(0),ge=0,max_digits=16,decimal_places=2)
- miscellaneous:Decimal=Field(default=Decimal(0),ge=0,max_digits=16,decimal_places=2)
+ extra_product_name_fee:Decimal=Field(default=Decimal(0),ge=0,max_digits=16,decimal_places=2)
+ miscellaneous:Decimal=Field(default=Decimal(0),max_digits=16,decimal_places=2)
  total_override:Decimal|None=Field(default=None,ge=0,max_digits=16,decimal_places=2)
  note:str=Field(default='',max_length=1000)
 def settlement_json(row):
- return {**row.detail,'id':row.id,'store':row.store,'shipment_id':row.shipment_id,'created_at':row.created_at,
+ return {'extra_product_name_fee':'0',**row.detail,'id':row.id,'store':row.store,'shipment_id':row.shipment_id,'created_at':row.created_at,
          'status':row.status,'actual_charge_weight':str(row.actual_charge_weight) if row.actual_charge_weight is not None else None,
          'settled_by':row.settled_by,'settled_at':row.settled_at,'revision':row.revision}
 
@@ -227,32 +232,36 @@ class SettleBody(SettlementBody):
  revision:int=Field(ge=1)
  actual_charge_weight:Decimal=Field(gt=0,max_digits=16,decimal_places=4)
 
+def settlement_in_transaction(db,b,pk=None,settle=False):
+ db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:k))'),{'k':'settlement:'+b.store+':'+b.shipment_id})
+ row=db.scalar(select(Settlement).where(Settlement.id==pk).with_for_update()) if pk is not None else None
+ if pk is not None and (not row or row.store!=b.store or row.shipment_id!=b.shipment_id):raise HTTPException(404,'结算不存在')
+ if row and b.revision is not None and row.revision!=b.revision:raise HTTPException(409,'记录已更新，请刷新后重试')
+ before=settlement_json(row) if row else None
+ if settle and row.status=='settled':raise HTTPException(409,'此记录已结算，请刷新查看')
+ existing=db.scalar(select(Settlement).where(Settlement.store==b.store,Settlement.shipment_id==b.shipment_id))
+ if existing and (not row or existing.id!=row.id):raise HTTPException(409,'此货件已有结算记录')
+ ctx=shipment_context(db,b.store,b.shipment_id);c=db.get(Channel,b.channel_id)
+ if not c:raise HTTPException(422,'请选择物流渠道')
+ posted=settle or bool(row and row.status=='settled')
+ actual=b.actual_charge_weight if b.actual_charge_weight is not None else row.actual_charge_weight if row else None
+ if posted and actual is None:raise HTTPException(422,'请填写实际收费重量')
+ computed=((actual if posted else b.charge_weight)*b.unit_price+b.surcharge+b.clearance_fee+b.declaration_fee+b.extra_product_name_fee+b.miscellaneous).quantize(Decimal('.01'))
+ channel=(row.detail.get('channel') if row and row.detail.get('channel_id')==b.channel_id else None) or channel_json(c)
+ detail={**b.model_dump(mode='json',exclude={'revision','actual_charge_weight'}),'channel':channel,'country':'UK' if ctx['country']=='GB' else ctx['country'],
+         'weight':ctx['weight'],'boxes':ctx['boxes'],'computed_total':str(computed),'total':str(computed if posted or b.total_override is None else b.total_override)}
+ if posted:detail['total_override']=None
+ if not row:row=Settlement(store=b.store,shipment_id=b.shipment_id,actor=principal.get()['username']);db.add(row)
+ else:row.revision+=1
+ row.detail=detail;row.actual_charge_weight=actual
+ if settle:row.status='settled';row.settled_by=principal.get()['username'];row.settled_at=now()
+ db.flush();result=settlement_json(row)
+ log_id=business_log(db,'logistics_settlement_complete' if settle else 'logistics_settlement_save',row.id,before,result)
+ return {**result,'log_id':log_id}
+
 def write_settlement(b,pk=None,settle=False):
  require_admin();require_store(b.store)
- with Session.begin() as db:
-  db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:k))'),{'k':'settlement:'+b.store+':'+b.shipment_id})
-  row=db.scalar(select(Settlement).where(Settlement.id==pk).with_for_update()) if pk is not None else None
-  if pk is not None and (not row or row.store!=b.store or row.shipment_id!=b.shipment_id):raise HTTPException(404,'结算不存在')
-  if row and b.revision is not None and row.revision!=b.revision:raise HTTPException(409,'记录已更新，请刷新后重试')
-  if settle and row.status=='settled':raise HTTPException(409,'此记录已结算，请刷新查看')
-  existing=db.scalar(select(Settlement).where(Settlement.store==b.store,Settlement.shipment_id==b.shipment_id))
-  if existing and (not row or existing.id!=row.id):raise HTTPException(409,'此货件已有结算记录')
-  ctx=shipment_context(db,b.store,b.shipment_id);c=db.get(Channel,b.channel_id)
-  if not c:raise HTTPException(422,'请选择物流渠道')
-  posted=settle or bool(row and row.status=='settled')
-  actual=b.actual_charge_weight if b.actual_charge_weight is not None else row.actual_charge_weight if row else None
-  if posted and actual is None:raise HTTPException(422,'请填写实际收费重量')
-  computed=((actual if posted else b.charge_weight)*b.unit_price+b.surcharge+b.clearance_fee+b.declaration_fee+b.miscellaneous).quantize(Decimal('.01'))
-  channel=(row.detail.get('channel') if row and row.detail.get('channel_id')==b.channel_id else None) or channel_json(c)
-  detail={**b.model_dump(mode='json',exclude={'revision','actual_charge_weight'}),'channel':channel,'country':'UK' if ctx['country']=='GB' else ctx['country'],
-          'weight':ctx['weight'],'boxes':ctx['boxes'],'computed_total':str(computed),'total':str(computed if posted or b.total_override is None else b.total_override)}
-  if posted:detail['total_override']=None
-  if not row:row=Settlement(store=b.store,shipment_id=b.shipment_id,actor=principal.get()['username']);db.add(row)
-  else:row.revision+=1
-  row.detail=detail;row.actual_charge_weight=actual
-  if settle:row.status='settled';row.settled_by=principal.get()['username'];row.settled_at=now()
-  db.flush();result=settlement_json(row)
-  audit(db,'logistics_settlement_complete' if settle else 'logistics_settlement_save',row.id,{**detail,'status':row.status,'actual_charge_weight':str(actual) if actual is not None else None,'settled_by':row.settled_by,'settled_at':row.settled_at.isoformat() if row.settled_at else None})
+ with Session.begin() as db:result=settlement_in_transaction(db,b,pk,settle)
  # Invalidate after the settlement transaction has committed.
  from .dashboard_financials import invalidate_cache
  invalidate_cache()

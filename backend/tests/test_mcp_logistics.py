@@ -39,3 +39,25 @@ def test_channel_view_permission_cannot_write():
  names={t['name'] for t in rpc(c,'tools/list')['result']['tools']}
  assert 'logistics_channel_detail' in names and 'logistics_channel_create' not in names
  assert c.post('/api/logistics/channels',json={'name':'禁止','country':'UK','channel':'海运','price':1}).status_code==403
+
+
+def test_channel_logs_before_after_deleted_and_scope():
+ c,(_,rid,tid,_),raw=setup(['logistics.channels.operate'])
+ body={'name':'Test carrier','country':'DE','channel':'铁路','price':'5','currency':'EUR'}
+ created=call(c,'logistics_channel_create',{'body':body});pk=created['id']
+ updated=call(c,'logistics_channel_update',{'id':pk,'body':{**body,'revision':1,'price':'8'}})
+ deleted=call(c,'logistics_channel_delete',{'id':pk,'body':{'revision':2}})
+ logs=call(c,'logistics_channel_logs',{'entity_id':pk})['rows']
+ assert [x['log_id'] for x in logs]==[deleted['log_id'],updated['log_id'],created['log_id']]
+ assert [x['action'] for x in logs]==['删除渠道','修改渠道','新增渠道']
+ assert logs[1]['before']['price']=='5' and logs[1]['after']['price']=='8'
+ assert logs[0]['before']['name']=='Test carrier' and logs[0]['after'] is None
+ assert all(x['source']=='token' and x['actor']=='member' for x in logs)
+ assert raw not in str(logs)
+ from app.access_models import Role
+ from app.permissions import normalize
+ with Session.begin() as db:db.get(Role,rid).permissions=normalize(['logistics.channels.view'])
+ assert call(c,'logistics_channel_logs')['total']==3
+ assert c.post('/api/logistics/channels',json=body).status_code==403
+ with Session.begin() as db:db.get(Role,rid).permissions=normalize(['logistics.settlements.view'])
+ assert c.get('/api/logistics/channels/audit/logs').status_code==403

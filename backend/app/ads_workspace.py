@@ -360,7 +360,7 @@ def combine_metrics(items):
  return ratios(base)
 
 @router.get('/workspace-overview')
-def workspace_overview(store:str,country:str='',level:str='campaign',q:str='',search_type:str='all',state:str='',start:date|None=None,end:date|None=None,page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),sort:str='cost',direction:str='desc',entity_filter:str='',match_types:str=''):
+def workspace_overview(store:str,country:str='',level:str='campaign',q:str='',search_type:str='all',state:str='',start:date|None=None,end:date|None=None,page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),sort:str='cost',direction:str='desc',entity_filter:str='',match_types:str='',tacos_asin:str=Query('',pattern=r'^(?:[A-Z0-9]{10})?$')):
  require_store(store)
  state=normalized_state(state)
  match_filter={match_code(x) for x in match_types.split(',') if x.strip()}
@@ -373,6 +373,8 @@ def workspace_overview(store:str,country:str='',level:str='campaign',q:str='',se
  with Session() as db:
   profiles=list(db.scalars(select(AdsProfile).where(AdsProfile.account==store).order_by(AdsProfile.country,AdsProfile.id)))
   if country:profiles=[p for p in profiles if ('UK' if p.country=='GB' else p.country)==('UK' if country=='GB' else country)]
+  from .ads_tacos import overview as tacos_overview
+  tacos=tacos_overview(db,profiles,start,end,tacos_asin)
  rows=[];parts=[];summaries=defaultdict(list);trends=defaultdict(lambda:defaultdict(list))
  for p in profiles:
   d=workspace(profile_id=p.id,level=level,q=q,search_type=search_type,state=state,start=start,end=end,page=1,page_size=1000000,sort=sort,direction=direction,entity_filter=entity_filter,match_types=match_types)
@@ -384,7 +386,7 @@ def workspace_overview(store:str,country:str='',level:str='campaign',q:str='',se
  else:rows=sort_rows(rows,sort or 'cost',direction)
  currencies=sorted({p.currency for p in profiles})
  return {'rows':rows[(page-1)*page_size:page*page_size],'total':len(rows),'currencies':currencies,
-  'summaries':{c:combine_metrics(v) for c,v in summaries.items()},'trends':{c:[{'date':day,**combine_metrics(v)} for day,v in sorted(days.items())] for c,days in trends.items()},
+  'tacos':tacos,'summaries':{c:combine_metrics(v) for c,v in summaries.items()},'trends':{c:[{'date':day,**combine_metrics(v)} for day,v in sorted(days.items())] for c,days in trends.items()},
   'summary':None,'trend':[],'currency':currencies[0] if len(currencies)==1 else None,'timezone':'各广告账户当地日期',
   'metrics_ready':any(d['metrics_ready'] for d in parts),'coverage':{'days':sum(d['coverage']['days'] for d in parts),'expected':sum(d['coverage']['expected'] for d in parts),'complete':bool(parts) and all(d['coverage']['complete'] for d in parts),'start':str(start),'end':str(end)},
   'report_at':max((d['report_at'] for d in parts if d['report_at']),default=None),

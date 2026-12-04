@@ -19,6 +19,11 @@ from .integration_listing import TOOLS as LISTING_TOOLS, DESTRUCTIVE as LISTING_
 DESTRUCTIVE=DESTRUCTIVE|LISTING_DESTRUCTIVE
 router=APIRouter()
 router.include_router(listing_router)
+from .integration_settlements import TOOLS as SETTLEMENT_TOOLS,DESTRUCTIVE as SETTLEMENT_DESTRUCTIVE,router as settlement_router
+DESTRUCTIVE=DESTRUCTIVE|SETTLEMENT_DESTRUCTIVE
+from .logistics_audit import router as logistics_audit_router
+router.include_router(logistics_audit_router)
+router.include_router(settlement_router)
 router.include_router(advertising_query_router)
 
 def obj(properties,required=()):return {'type':'object','properties':properties,'required':list(required),'additionalProperties':False}
@@ -43,6 +48,7 @@ TOOLS.extend(DOCUMENT_TOOLS)
 TOOLS.extend(ADVERTISING_TOOLS)
 TOOLS.extend(PRICING_TOOLS)
 TOOLS.extend(LOGISTICS_TOOLS)
+TOOLS.extend(SETTLEMENT_TOOLS)
 TOOLS.extend(WAREHOUSE_TOOLS)
 def tool_allowed(p,key,action):
  return any(can(p,k,action) for k in (key if isinstance(key,tuple) else (key,)))

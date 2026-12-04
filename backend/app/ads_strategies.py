@@ -1,10 +1,10 @@
 """Reusable advertising rules. Saving templates never changes Amazon advertisements."""
-import uuid,copy
+import uuid,copy,re
 from datetime import date,datetime,timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal
 from fastapi import Depends,HTTPException,Query
-from pydantic import BaseModel,ConfigDict,Field,model_validator
+from pydantic import BaseModel,ConfigDict,Field,model_validator,field_validator
 from sqlalchemy import select,text,func
 from .models import AdsEntity,AdsProfile,AdsChange,now
 from .ads_strategy_models import AdsStrategy,AdsStrategyBinding
@@ -14,6 +14,15 @@ from .db import Session
 from .ads_workspace import remote_one
 from .ads_controls import campaign_values
 from .ads_client import Client,AdsError
+
+def normalized_time(value, allow_midnight=False):
+    if isinstance(value, str):
+        match = re.fullmatch(r'(\d{1,2})(?::(\d{1,2}))?', value.strip().replace('：', ':'))
+        if match:
+            hour, minute = int(match[1]), int(match[2] or 0)
+            if 0 <= hour <= 23 and 0 <= minute <= 59 or allow_midnight and hour == 24 and minute == 0:
+                return f'{hour:02d}:{minute:02d}'
+    raise ValueError('请输入有效时间，例如 05:00；结束时间可用 24:00' if allow_midnight else '请输入有效时间，例如 08:00（00:00 至 23:59）')
 
 class Strict(BaseModel):model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
 class Window(Strict):
@@ -27,6 +36,10 @@ class Window(Strict):
     percent:float=Field(default=0,ge=-99,le=900)
     minimum:float|None=Field(default=None,gt=0,le=10000)
     maximum:float|None=Field(default=None,gt=0,le=1000000)
+    @field_validator('start', 'end', mode='before')
+    @classmethod
+    def normalize_clock(cls, value, info):
+        return normalized_time(value, info.field_name == 'end')
     @model_validator(mode='after')
     def check(self):
         if self.start==self.end:raise ValueError('起止时间不能相同；全天请选择00:00至24:00')
@@ -49,6 +62,10 @@ class Configuration(Strict):
     inventory_frequency:Literal['hourly','daily']='hourly'
     inventory_time:str=Field(default='08:00',pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')
     execution:Literal['auto','manual']='auto'
+    @field_validator('inventory_time', mode='before')
+    @classmethod
+    def normalize_inventory_clock(cls, value):
+        return normalized_time(value)
     @model_validator(mode='after')
     def check(self):
         if self.start and self.end and self.end<self.start:raise ValueError('生效结束日期不能早于开始日期')
@@ -169,7 +186,6 @@ def strategy_options(profile_id:str,template_id:str,campaign_id:str='',adgroup_i
         if campaign_id:q=q.where((AdsEntity.entity_id==campaign_id) if kinds==['campaign'] else AdsEntity.campaign_id==campaign_id)
         if adgroup_id and kinds!=['campaign']:q=q.where(AdsEntity.adgroup_id==adgroup_id)
         entities=list(db.scalars(q.order_by(AdsEntity.name)))
-        if t.kind=='bid':entities=[e for e in entities if e.kind=='keyword' or e.data.get('expressionType')=='AUTO']
         applied={(b.kind,b.entity_id) for b in db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==template_id,AdsStrategyBinding.profile_id==profile_id,AdsStrategyBinding.active==True))}
         entities=[e for e in entities if (e.kind,e.entity_id) not in applied]
         campaigns={e.entity_id:e.name for e in db.scalars(select(AdsEntity).where(AdsEntity.profile_id==profile_id,AdsEntity.kind=='campaign'))}

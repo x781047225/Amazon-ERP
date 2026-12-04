@@ -79,3 +79,39 @@ def test_missing_freight_fx_does_not_invalidate_settlement_profit():
  with Session.begin() as db:db.add(LogisticsSettlement(store='DemoStoreA',shipment_id='unknown',status='settled',settled_at=AT,actual_charge_weight=1,actor='test',detail={'total':'12','channel':{'currency':'ZZZ','country':'DE'}}))
  with Session() as db:d=home.calculate(db,'DemoStoreA','',date(2026,11,25),date(2026,11,25),'EUR',AT+timedelta(hours=1))
  assert d['summary']['gross_profit'] is None and d['summary']['settlement_profit']=='0.00' and d['summary']['unknown_freight']==1
+
+
+def test_extra_name_fee_negative_other_fee_save_settle_and_audit():
+ from app.models import AccessAudit
+ row,b=setup();assert row['extra_product_name_fee']=='0'
+ payload=dict(b,revision=row['revision'],extra_product_name_fee='30.25',miscellaneous='-20.50',total_override=None)
+ edited=post(f"/logistics/settlements/{row['id']}",payload)
+ assert edited.status_code==200,edited.text
+ detail=edited.json();assert detail['total']=='121.75' and detail['computed_total']=='121.75'
+ listed=client.get('/api/logistics/settlements').json()['rows'][0]
+ assert listed['extra_product_name_fee']=='30.25' and listed['miscellaneous']=='-20.50'
+ settled=post(f"/logistics/settlements/{row['id']}/settle",dict(payload,revision=detail['revision'],actual_charge_weight=25,total_override=999))
+ assert settled.status_code==200,settled.text
+ assert settled.json()['total']=='146.75' and settled.json()['total_override'] is None
+ with Session() as db:
+  stored=db.get(LogisticsSettlement,row['id'])
+  event=db.scalar(select(AccessAudit).where(AccessAudit.action=='logistics_settlement_complete').order_by(AccessAudit.id.desc()))
+  assert stored.detail['extra_product_name_fee']=='30.25' and stored.detail['miscellaneous']=='-20.50'
+  assert event.detail['total']=='146.75' and event.detail['miscellaneous']=='-20.50'
+ # Updating an already settled record also retains signed fees and actual weight.
+ changed=post(f"/logistics/settlements/{row['id']}",dict(payload,revision=settled.json()['revision'],actual_charge_weight=25,miscellaneous='-25.50'))
+ assert changed.status_code==200 and changed.json()['total']=='141.75'
+
+
+def test_fee_validation_and_legacy_record_default():
+ row,b=setup()
+ with Session.begin() as db:
+  stored=db.get(LogisticsSettlement,row['id']);stored.detail={k:v for k,v in stored.detail.items() if k!='extra_product_name_fee'}
+ legacy=client.get('/api/logistics/settlements').json()['rows'][0]
+ assert legacy['extra_product_name_fee']=='0' and legacy['miscellaneous']=='6' and legacy['total']=='99'
+ for field,value in [('extra_product_name_fee','-1'),('surcharge','-1'),('miscellaneous','-1.234'),('miscellaneous','NaN')]:
+  response=post(f"/logistics/settlements/{row['id']}",dict(b,revision=1,**{field:value}))
+  assert response.status_code==422,response.text
+ # A credit larger than the other fees is still preserved as a signed amount.
+ response=post(f"/logistics/settlements/{row['id']}",dict(b,revision=1,miscellaneous='-150',total_override=None))
+ assert response.status_code==200 and response.json()['total']=='-38.00'

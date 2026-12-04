@@ -115,7 +115,7 @@ def completion_summary(period:Literal['week','month','year','custom']='week',sta
     else:start=today.replace(month=1,day=1);end=today.replace(month=12,day=31)
     lower=datetime.combine(start,time.min,zone);upper=datetime.combine(end+timedelta(days=1),time.min,zone)
     with Session() as db:
-        completed,self_completed=db.execute(select(func.count().filter(Todo.creator_id!=uid),func.count().filter(Todo.creator_id==uid)).where(Todo.assignee_id==uid,Todo.status=='completed',Todo.created_at>=lower,Todo.created_at<upper)).one()
+        completed,self_completed=db.execute(select(func.count().filter(Todo.creator_id!=uid),func.count().filter(Todo.creator_id==uid)).where(Todo.assignee_id==uid,Todo.status=='completed',Todo.completed_at>=lower,Todo.completed_at<upper)).one()
     return {'completed':completed,'self_completed':self_completed,'start':start.isoformat(),'end':end.isoformat()}
 
 @router.get('')

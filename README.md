@@ -170,6 +170,24 @@ ERP 已提供 `/mcp` 无状态 JSON 接口（POST），可直接使用个人 Tok
 
 支持 Listing 查询及当前产品模板所有可编辑属性的修改、货件查询、订单查询、库存查询，以及产品管理五个 Tab 的增删改查。以 `tools/list` 返回的 `inputSchema` 为准，也可通过 `/api/integration/capabilities` 查看当前用户获准使用的工具。Listing MCP 全属性编辑使用直接执行与日志查询流程。
 
+物流结算 MCP 支持完整增删改查（仅 ERP 本地数据，不调用亚马逊写入）：
+
+| 功能 | 工具 |
+| --- | --- |
+| 核对货件、装箱重量、渠道币种和已有结算 | `logistics_settlement_context` |
+| 列表 / 详情 | `logistics_settlements_query` / `logistics_settlement_detail` |
+| 新增 / 修改 / 删除 | `logistics_settlement_create` / `logistics_settlement_update` / `logistics_settlement_delete` |
+| 按执行日志 ID 查看真实结果 | `logistics_settlement_log`（传 `id=log_id`） |
+| 页面与 MCP 历史操作日志 | `logistics_settlement_logs` |
+
+新增为未结算记录；修改已有结算不会隐式确认结算。写入传 `body`，包含 UUID `request_id`，同一次请求重试复用相同编号、操作和参数；修改/删除还须提供当前 `revision`。新增和修改使用完整费用字段，`extra_product_name_fee` 为超品名费（默认 0、非负），`miscellaneous` 为其他费用（可填负数抵扣），币种取自所选渠道。未结算合计按装箱重量计算，已结算合计按实际收费重量计算。删除已结算记录后，该项不再计入费用汇总，删除前快照和历史日志保留。
+
+成功返回 `status=succeeded`、`settlement_id` 和持久化 `log_id`；结构合法且已授权请求的业务失败返回 `status=failed`、原因及日志 ID。记录变更与执行日志在同一事务中保存，重复请求不重复执行；日志是当时的结果快照，当前记录用详情接口查询。查询需要 `logistics.settlements.view`，写入需要 `logistics.settlements.operate`，所有记录及历史日志按店铺隔离。
+
+物流渠道继续提供 `logistics_channel_options`、`logistics_channels_query`、`logistics_channel_detail`、`logistics_channel_create`、`logistics_channel_update`、`logistics_channel_delete`，并增加 `logistics_channel_logs`。修改/删除使用当前 `revision`；写入成功返回 `log_id`。日志工具可传 `entity_id` 筛选渠道、`log_id` 查询一次操作，支持分页，要求 `logistics.channels.view`。日志保留操作人、时间、页面/MCP 来源与前后快照，渠道删除后仍可查；既有结算保留当时的渠道快照。历史未保存的修改前内容明确标为未记录。
+
+物流渠道和结算页面均提供每行“日志”与全局“操作日志”入口，全局入口可查看已删除记录。工具更新后需重新发现 MCP 工具；独立适配端需同步上述工具及路由。
+
 仓库 MCP 支持以下操作（均为 ERP 本地库存，不向亚马逊提交）：
 
 | 功能 | MCP 工具 |
@@ -396,3 +414,11 @@ MCP新增采购计划、采购单、发货计划查询及增删改查、详情�
 广告批量预算及投放竞价支持固定值、提高百分比、降低百分比。百分比以亚马逊当前值计算并四舍五入到两位；未配置投放竞价时取广告组默认竞价，提交时重新核对基数。批量状态增加归档，必须二次确认，不可撤回。广告界面隐藏内部ID，保留商品ASIN/SKU；全站数值表格居中。
 
 头像左侧问号通过新浏览器标签页打开/help，提供20篇静态帮助及全文关键词检索，无本地业务数据。今日畅销榜分页右对齐；Listing去掉“本地配送预估”字样，保留费用。历史销量完整性连接历史初始化与后续增量区间，不因较短区间起点晚于初始化结束而误报；仍保留真实缺口提示。库存增量合并快照后，也确认未变化商品的读取时间，批量更新时间避免逐商品查询；ASIN/FNSKU身份不符及失败仍保留旧时间。
+
+### Listing 同步文件自动清理
+
+ERP 每天北京时间 04:30 清理 `data/listing_sync` 下的旧任务文件。成功任务按结束时间保留 7 天，失败任务保留 30 天；排队、运行、等待恢复、没有结束时间或无法对应数据库任务的目录保留。最近仍有写入、含未知文件/子目录或符号链接的目录不会清理。商品、同步任务及操作日志数据库记录不删除。
+
+清理复用同步恢复锁，并在删除前重新检查任务状态，避免与恢复操作冲突；重复执行不会重复删除。逐任务计划和实际结果保存在 `logs/listing_sync_cleanup/<run_id>.jsonl`，数据库 `AccessAudit` 的 `listing_sync_cleanup` 记录汇总状态、删除文件数、字节数、跳过原因和错误。中断时已写入的开始记录保留，不能把未完成运行当作成功。
+
+需本地 ERP 调度器和后台服务运行；电脑关机或服务停止时不会执行。手动核对可在 `backend` 目录运行 `.venv/bin/python -m app.listing_sync_cleanup`（默认仅预检查）；确认执行使用同一命令加 `--apply`。

@@ -497,14 +497,14 @@ def test_status_multiselect_union_and_privacy(users):
     assert client.get(BASE+'?statuses=pending&statuses=completed').json()['total']==0
 
 
-def test_completion_summary_creation_dates_and_categories(users,monkeypatch):
+def test_completion_summary_acceptance_dates_and_categories(users,monkeypatch):
     from datetime import datetime,timezone
     from app import todos
     fixed=datetime(2026,11,26,4,tzinfo=timezone.utc)
     monkeypatch.setattr(todos,'now',lambda:fixed)
-    def seed(created,creator=2,assignee=1,status='completed'):
+    def seed(completed,creator=2,assignee=1,status='completed'):
         with Session.begin() as db:
-            db.add(Todo(title='Count test',description='test',instructions='test',creator_id=creator,assignee_id=assignee,status=status,deadline=fixed,created_at=datetime.fromisoformat(created),completed_at=fixed))
+            db.add(Todo(title='Count test',description='test',instructions='test',creator_id=creator,assignee_id=assignee,status=status,deadline=fixed,created_at=datetime(2025,1,1,tzinfo=timezone.utc),completed_at=datetime.fromisoformat(completed)))
     seed('2026-11-22T16:00:00+00:00') # Monday midnight in Beijing
     seed('2026-11-26T15:59:59+00:00',creator=1)
     seed('2026-11-22T15:59:59+00:00') # Previous week
@@ -527,3 +527,28 @@ def test_completion_summary_creation_dates_and_categories(users,monkeypatch):
 @pytest.mark.parametrize('query',['period=custom','period=custom&start=2026-11-26&end=2026-11-25','period=custom&start=2026-11-26&end=9999-12-31','period=invalid'])
 def test_completion_summary_invalid_ranges(users,query):
     assert client.get(BASE+'/completion-summary?'+query).status_code==422
+
+
+@pytest.mark.parametrize('creator,metric',[(2,'completed'),(1,'self_completed')])
+def test_completion_summary_beijing_boundaries_and_later_comments(users,monkeypatch,creator,metric):
+    from datetime import datetime,timezone
+    from app import todos
+    fixed=datetime(2026,12,4,8,tzinfo=timezone.utc)
+    monkeypatch.setattr(todos,'now',lambda:fixed)
+    with Session.begin() as db:
+        for completed,created,status in [
+            ('2026-11-30T16:00:00+00:00','2026-11-01T00:00:00+00:00','completed'),
+            ('2026-12-31T15:59:59.999999+00:00','2026-11-01T00:00:00+00:00','completed'),
+            ('2026-12-31T16:00:00+00:00','2026-12-01T00:00:00+00:00','completed'),
+            ('2026-11-30T15:59:59.999999+00:00','2026-11-01T00:00:00+00:00','completed'),
+            (None,'2026-12-01T00:00:00+00:00','completed'),
+            (None,'2026-12-01T00:00:00+00:00','review'),
+            ('2026-12-01T00:00:00+00:00','2026-11-01T00:00:00+00:00','cancelled'),
+        ]:
+            db.add(Todo(title='Boundary test',description='test',instructions='test',creator_id=creator,assignee_id=1,status=status,deadline=fixed,created_at=datetime.fromisoformat(created),completed_at=datetime.fromisoformat(completed) if completed else None,updated_at=fixed))
+    result=client.get(BASE+'/completion-summary?period=month').json()
+    assert result[metric]==2
+    assert result['self_completed' if metric=='completed' else 'completed']==0
+    # Recent comments/activity must not move last month's completed task into December.
+    result=client.get(BASE+'/completion-summary?period=custom&start=2026-12-01&end=2026-12-01').json()
+    assert result[metric]==1

@@ -25,6 +25,8 @@ def window_at(config,local):
             if current>=start:pass
             elif current<end:anchor-=timedelta(days=1)
             else:continue
+        if config.get('start') and str(anchor)<config['start']:continue
+        if config.get('end') and str(anchor)>config['end']:continue
         if config.get('mode')=='weekly' and anchor.weekday() not in w['weekdays']:continue
         if config.get('mode')=='calendar' and str(anchor) not in w['dates']:continue
         return w
@@ -44,12 +46,12 @@ def rollback(template,binding):
 def budget_window(template,binding,profile,at):
     if template.kind!='state_budget' or not binding.active or not template.enabled or template.deleted:return None
     local=at.astimezone(ZoneInfo(profile.timezone));day=str(local.date());c=template.config
-    if (c.get('start') and day<c['start']) or (c.get('end') and day>c['end']):return None
     return window_at(c,local)
 
 def desired(template,binding,profile,at,stock=None,budget=None):
     c=template.config;local=at.astimezone(ZoneInfo(profile.timezone));day=str(local.date())
-    ended=bool(c.get('end') and day>c['end'])
+    w=window_at(c,local) if template.kind!='inventory' else None
+    ended=bool(c.get('end') and day>c['end'] and w is None)
     disabled=not binding.active or not template.enabled or template.deleted or ended
     if disabled:return rollback(template,binding),True
     if c.get('start') and day<c['start']:return NO_CHANGE,False
@@ -63,7 +65,6 @@ def desired(template,binding,profile,at,stock=None,budget=None):
         if total<c['threshold']:return 'PAUSED',False
         if total>=c['restore_threshold']:return 'ENABLED',False
         return NO_CHANGE,False
-    w=window_at(c,local)
     if template.kind=='state':return w['state'] if w else 'PAUSED',False
     if template.kind=='state_budget':
         if not w:return NO_CHANGE,False

@@ -209,3 +209,16 @@ def ads_strategies_tick():
     tick()
 # Templates execute only after the user explicitly binds advertising objects.
 celery.conf.beat_schedule['ads_strategies']={'task':'erp.ads_strategies','schedule':60.0}
+
+@celery.task(name='erp.listing_sync_cleanup')
+def listing_sync_cleanup_task():
+    from .listing_sync_cleanup import cleanup
+    result = cleanup(apply=True)
+    if result['status'] in ('failed', 'partial'):
+        logging.error('Listing sync cleanup incomplete: log_id=%s status=%s', result['log_id'], result['status'])
+    return result
+
+# Uses the app's Asia/Shanghai timezone. Cleanup is local maintenance, not an Amazon write.
+celery.conf.beat_schedule['listing_sync_cleanup'] = {
+    'task': 'erp.listing_sync_cleanup', 'schedule': crontab(hour=4, minute=30),
+}

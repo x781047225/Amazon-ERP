@@ -1,0 +1,117 @@
+"""Real MCP routes and local writes against the isolated database."""
+from uuid import uuid4
+from sqlalchemy import select,func
+from app.db import Session
+from app.models import AccessAudit,User,Shipment
+from app.access_models import Role
+from app.operations_models import LogisticsChannel,LogisticsSettlement
+from app.permissions import normalize,token_route
+from app.integration_settlements import TOOLS
+from app.logistics_settlement_commands import ACTION
+from test_rbac_tokens import setup,real_auth
+from test_mcp_products import call,rpc,invalid
+
+def seed():
+ with Session.begin() as db:
+  c=LogisticsChannel(name='Test forwarder',country='DE',channel='铁路',revision=1,detail={'price':'5','currency':'EUR','clearance_fee':'4','declaration_fee':'5'})
+  db.add(c);db.add_all([Shipment(store=store,shipment_id='FBA-TEST',destination_country='DE',status='SHIPPED') for store in ('DemoStoreA','DemoStoreB')]);db.flush();return c.id
+
+def body(channel,**changes):
+ return {'request_id':str(uuid4()),'store':'DemoStoreA','shipment_id':'FBA-TEST','channel_id':channel,'date':'2026-12-04','charge_weight':'20','unit_price':'5','surcharge':'3','clearance_fee':'4','declaration_fee':'5','extra_product_name_fee':'30.25','miscellaneous':'-20.50',**changes}
+
+def test_create_read_update_delete_receipts_and_business_logs():
+ c,(_,_,tid,_),token=setup(['logistics.settlements.operate']);channel=seed();b=body(channel)
+ names={t['name']:t for t in rpc(c,'tools/list')['result']['tools']}
+ assert {t[0] for t in TOOLS}<=set(names)
+ assert names['logistics_settlement_delete']['annotations']['destructiveHint']
+ ctx=call(c,'logistics_settlement_context',{'store':'DemoStoreA','shipment_id':'FBA-TEST'})
+ assert ctx['existing_settlement'] is None and ctx['channels'][0]['currency']=='EUR'
+ created=call(c,'logistics_settlement_create',{'body':b});pk=created['settlement_id']
+ assert created['status']=='succeeded' and created['log_id'] and created['result']['status']=='unsettled'
+ assert created['result']['total']=='121.75' and created['result']['settled_at'] is None
+ assert call(c,'logistics_settlement_create',{'body':b})==created
+ assert call(c,'logistics_settlements_query')['total']==1
+ detail=call(c,'logistics_settlement_detail',{'id':pk});assert detail['miscellaneous']=='-20.50'
+ update={**b,'request_id':str(uuid4()),'revision':detail['revision'],'miscellaneous':'-30.50'}
+ changed=call(c,'logistics_settlement_update',{'id':pk,'body':update})
+ assert changed['result']['total']=='111.75' and changed['before']['total']=='121.75'
+ assert call(c,'logistics_settlement_update',{'id':pk,'body':update})==changed
+ stale=call(c,'logistics_settlement_update',{'id':pk,'body':{**update,'request_id':str(uuid4())}},ok=False)
+ assert stale['status']=='failed' and stale['log_id'] and stale['http_status']==409
+ assert call(c,'logistics_settlement_log',{'id':stale['log_id']})['status']=='failed'
+ delete={'store':'DemoStoreA','revision':changed['result']['revision'],'request_id':str(uuid4())}
+ deleted=call(c,'logistics_settlement_delete',{'id':pk,'body':delete})
+ assert deleted['result']['deleted'] and deleted['before']['total']=='111.75'
+ assert call(c,'logistics_settlement_delete',{'id':pk,'body':delete})==deleted
+ assert call(c,'logistics_settlements_query')['total']==0
+ call(c,'logistics_settlement_detail',{'id':pk},ok=False)
+ assert call(c,'logistics_settlement_log',{'id':created['log_id']})==created
+ logs=call(c,'logistics_settlement_logs',{'entity_id':pk})['rows']
+ assert [x['action'] for x in logs]==['删除结算','修改结算','新增结算']
+ assert all(x['actor']=='member' and x['source']=='token' for x in logs)
+ with Session() as db:
+  assert db.scalar(select(func.count()).select_from(LogisticsSettlement))==0
+  events=list(db.scalars(select(AccessAudit).where(AccessAudit.action==ACTION)))
+  assert len(events)==4 and all(e.detail['token_id']==tid for e in events)
+  assert token not in str([e.detail for e in events])
+ for _,_,_,_,method,path,_ in TOOLS:assert token_route(method,path.replace('{id}','1'))
+ assert not token_route('POST','/api/logistics/settlements/1/settle')
+ assert not token_route('POST','/api/logistics/settlements/1')
+
+def test_failed_creation_duplicate_and_request_id_conflicts():
+ c,_,_=setup(['logistics.settlements.operate']);channel=seed()
+ bad=body(9999);failed=call(c,'logistics_settlement_create',{'body':bad},ok=False)
+ assert failed['status']=='failed' and failed['http_status']==422 and failed['settlement_id'] is None
+ assert call(c,'logistics_settlement_create',{'body':bad},ok=False)==failed
+ assert call(c,'logistics_settlements_query')['total']==0
+ request=body(channel);created=call(c,'logistics_settlement_create',{'body':request})
+ duplicate=call(c,'logistics_settlement_create',{'body':body(channel)},ok=False)
+ assert duplicate['status']=='failed' and duplicate['http_status']==409
+ conflict=call(c,'logistics_settlement_create',{'body':{**request,'note':'different'}},ok=False)
+ assert 'detail' in conflict
+ assert call(c,'logistics_settlements_query')['total']==1
+ invalid(c,'logistics_settlement_create',{'body':body(channel,actual_charge_weight=25)})
+ invalid(c,'logistics_settlement_update',{'id':created['settlement_id'],'body':body(channel)})
+ invalid(c,'logistics_settlement_delete',{'id':created['settlement_id'],'body':{'store':'DemoStoreA','revision':1}})
+
+def test_permission_store_and_log_isolation():
+ c,(uid,rid,_,_),_=setup(['logistics.settlements.operate']);channel=seed();created=call(c,'logistics_settlement_create',{'body':body(channel)})
+ pk=created['settlement_id']
+ assert c.post('/api/logistics/settlements/actions/create',json=body(channel,store='DemoStoreB')).status_code==403
+ call(c,'logistics_settlement_context',{'store':'DemoStoreB','shipment_id':'FBA-TEST'},ok=False)
+ with Session.begin() as db:db.get(Role,rid).permissions=normalize(['logistics.settlements.view'])
+ names={t['name'] for t in rpc(c,'tools/list')['result']['tools']}
+ assert 'logistics_settlement_create' not in names and 'logistics_settlement_log' in names
+ assert c.post(f'/api/logistics/settlements/{pk}/delete',json={'store':'DemoStoreA','revision':1,'request_id':str(uuid4())}).status_code==403
+ with Session.begin() as db:db.get(User,uid).stores=['DemoStoreB']
+ assert call(c,'logistics_settlements_query')['total']==0
+ assert call(c,'logistics_settlement_logs')['total']==0
+ call(c,'logistics_settlement_detail',{'id':pk},ok=False)
+ call(c,'logistics_settlement_log',{'id':created['log_id']},ok=False)
+
+def test_settled_update_and_delete_retain_original_snapshot(monkeypatch):
+ from app.models import now
+ from app import dashboard_financials
+ invalidated=[];monkeypatch.setattr(dashboard_financials,'invalidate_cache',lambda:invalidated.append(True))
+ c,_,_=setup(['logistics.settlements.operate']);channel=seed();b=body(channel);created=call(c,'logistics_settlement_create',{'body':b});pk=created['settlement_id']
+ with Session.begin() as db:
+  r=db.get(LogisticsSettlement,pk);r.status='settled';r.settled_at=now();r.settled_by='original';r.actual_charge_weight=25
+ changed=call(c,'logistics_settlement_update',{'id':pk,'body':{**b,'request_id':str(uuid4()),'revision':1,'actual_charge_weight':'25','total_override':'1'}})
+ assert changed['result']['total']=='146.75' and changed['result']['settled_by']=='original' and changed['result']['total_override'] is None
+ deleted=call(c,'logistics_settlement_delete',{'id':pk,'body':{'store':'DemoStoreA','request_id':str(uuid4()),'revision':2}})
+ assert deleted['before']['status']=='settled' and deleted['before']['total']=='146.75' and len(invalidated)==3
+
+
+def test_concurrent_same_request_creates_one_record():
+ from concurrent.futures import ThreadPoolExecutor
+ from fastapi.testclient import TestClient
+ from app.main import app
+ c,_,_=setup(['logistics.settlements.operate']);channel=seed();b=body(channel)
+ def invoke(_):
+  peer=TestClient(app,headers=dict(c.headers))
+  return call(peer,'logistics_settlement_create',{'body':b})
+ with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(invoke,range(2)))
+ assert results[0]==results[1]
+ with Session() as db:
+  assert db.scalar(select(func.count()).select_from(LogisticsSettlement))==1
+  assert db.scalar(select(func.count()).select_from(AccessAudit).where(AccessAudit.action==ACTION))==1

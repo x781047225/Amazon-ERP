@@ -86,6 +86,7 @@ def route_keys(path,query,body,method):
  if path.startswith('/api/sta'):return ['fba.sta','shipping']
  if path.startswith('/api/logistics/invoices'):return ['fba.invoice']
  if path.startswith('/api/logistics/declarations'):return ['fba.declaration']
+ if path=='/api/logistics/channels/audit/logs':return ['logistics.channels']
  if path.startswith('/api/logistics/'):
   leaf=path.split('/')[3]
   if leaf in ('options','channels'):return ['logistics.channels'] if not read else ['logistics.channels','logistics.settlements','logistics.invoice','logistics.declaration']
@@ -177,7 +178,8 @@ def token_route(method,path):
  from .integration_logistics import TOKEN_ROUTES as LOGISTICS_ROUTES
  from .integration_warehouse import TOKEN_ROUTES as WAREHOUSE_ROUTES
  from .integration_listing import TOKEN_ROUTES as LISTING_ROUTES
- TOKEN_ROUTES=TOKEN_ROUTES|PLANNING_ROUTES|DOCUMENT_ROUTES|ADVERTISING_ROUTES|PRICING_ROUTES|LOGISTICS_ROUTES|WAREHOUSE_ROUTES|LISTING_ROUTES
+ from .integration_settlements import TOKEN_ROUTES as SETTLEMENT_ROUTES
+ TOKEN_ROUTES=TOKEN_ROUTES|PLANNING_ROUTES|DOCUMENT_ROUTES|ADVERTISING_ROUTES|PRICING_ROUTES|LOGISTICS_ROUTES|WAREHOUSE_ROUTES|LISTING_ROUTES|SETTLEMENT_ROUTES
  if any(method==verb and re.fullmatch(pattern,path) for verb,pattern in TOKEN_ROUTES):return True
  if method=='GET':return bool(re.fullmatch(r'/api/(integration/capabilities|listings(?:/\d+)?|fba/shipments(?:/\d+)?|orders(?:/\d+)?|warehouse/stock)',path))
  return method=='POST' and bool(re.fullmatch(r'/api/listings/\d+/(preview|submit|submissions/[0-9a-f-]+/verify)',path))

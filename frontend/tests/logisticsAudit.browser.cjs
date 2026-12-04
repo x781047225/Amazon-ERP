@@ -1,0 +1,37 @@
+const {chromium,expect}=require('@playwright/test');
+(async()=>{const browser=await chromium.launch({headless:true,channel:'chrome'});try{
+ const page=await browser.newPage({viewport:{width:1500,height:1100}}),errors=[],reads=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ const channel={id:1,revision:2,name:'Test carrier',country:'DE',channel:'铁路',price:'8',currency:'EUR'};
+ const event=(id,action,name,changes,known=true)=>({log_id:id,entity_id:'1',entity_name:name,action,actor:'operator',source:'token',created_at:'2026-12-04T01:00:00Z',before_known:known,changes,status:'succeeded'});
+ const logs=[event(3,'删除渠道','Deleted carrier',[{field:'单价 /kg',before:'5',after:null}]),event(2,'修改渠道','Test carrier',[{field:'单价 /kg',before:'5',after:'8'}]),event(1,'保存渠道','Legacy carrier',[{field:'货代名称',before:null,after:'Legacy carrier'}],false)];
+ await page.route('**/api/**',async route=>{
+  const req=route.request(),u=new URL(req.url()),p=u.pathname;reads.push(u.pathname+u.search);
+  if(req.method()!=='GET')throw Error('Unexpected write');
+  let json;
+  if(p==='/api/logistics/channels')json=[channel];
+  else if(p==='/api/logistics/options')json={countries:{DE:'德国'},channels:['铁路']};
+  else if(p==='/api/logistics/channels/audit/logs')json={rows:u.searchParams.has('entity_id')?[logs[1]]:logs,total:u.searchParams.has('entity_id')?1:3};
+  else if(p==='/api/logistics/settlements')json={rows:[{id:2,shipment_id:'FBA-TEST',store:'DemoStoreA',channel,status:'unsettled',total:'121.75'}],total:1};
+  else if(p==='/api/logistics/settlements/audit/logs')json={rows:[event(4,'修改结算','FBA-TEST',[{field:'其他费用',before:'0',after:'-20.50'},{field:'超品名费',before:'0',after:'30.25'}])],total:1};
+  else throw Error('Unexpected read '+p);
+  await route.fulfill({json});
+ });
+ await page.goto('http://127.0.0.1:5174/tests/logisticsAudit.html');
+ await expect(page.getByRole('button',{name:'编辑',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'日志',exact:true}).click();let dialog=page.getByRole('dialog');
+ await expect(dialog).toContainText('修改渠道 · Test carrier');await expect(dialog).toContainText('operator · MCP / API');
+ await expect(dialog.getByRole('cell',{name:'5',exact:true})).toBeVisible();await expect(dialog.getByRole('cell',{name:'8',exact:true})).toBeVisible();
+ await dialog.getByRole('button',{name:'Close this dialog'}).click();
+ await page.getByRole('button',{name:'操作日志',exact:true}).click();dialog=page.getByRole('dialog');
+ await expect(dialog).toContainText('删除渠道 · Deleted carrier');await expect(dialog).toContainText('历史记录未保存修改前内容');
+ await expect(dialog.locator('.el-loading-mask')).toBeHidden();
+ await page.screenshot({path:'../docs/logistics-channel-audit.png',fullPage:true,animations:'disabled'});
+ await dialog.getByRole('button',{name:'Close this dialog'}).click();
+ await expect(dialog).toBeHidden();await page.getByText('结算中心',{exact:true}).click();
+ await page.getByRole('button',{name:'日志',exact:true}).click();dialog=page.getByRole('dialog');
+ await expect(dialog).toContainText('其他费用');await expect(dialog).toContainText('-20.50');await expect(dialog).toContainText('超品名费');
+ await expect(dialog).toContainText('30.25');
+ expect(reads.some(x=>x.includes('/channels/audit/logs?')&&x.includes('entity_id=1'))).toBeTruthy();
+ expect(errors).toEqual([]);console.log('PASS: row/global channel logs, deleted history, legacy caveat, actor/source/before-after, settlement fees, view-only controls; no writes.');
+}finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

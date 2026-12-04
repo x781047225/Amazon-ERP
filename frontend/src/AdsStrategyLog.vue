@@ -2,6 +2,7 @@
 import {ref,onMounted,onUnmounted} from 'vue'
 import {Refresh} from '@element-plus/icons-vue'
 import {api} from './session'
+import {executionTime,strategyTimeName} from './adsStrategyTime'
 const props=defineProps<{template:any,context?:any}>(),emit=defineEmits<{close:[]}>()
 const rows=ref<any[]>([]),page=ref(1),total=ref(0),busy=ref(false),error=ref(''),status=ref('')
 const statuses:Record<string,string>={sending:'提交中／待核对',succeeded:'成功',failed:'失败',unknown:'结果待核对'}
@@ -9,7 +10,7 @@ const actions:Record<string,string>={apply:'策略调整',rollback:'失效回调
 const fields:Record<string,string>={state:'开关状态',bid:'竞价',dailyBudget:'每日预算'}
 const kinds:Record<string,string>={campaign:'广告活动',keyword:'关键词',target:'商品投放',ad:'广告商品'}
 let generation=0
-function time(log:any){return new Date(log.created_at).toLocaleString('zh-CN',{hour12:false,timeZone:log.timezone||'UTC'})}
+function time(log:any){return executionTime(log.created_at,log.timezone||'UTC')}
 function value(v:any){if(v==null)return '—';return ({ENABLED:'启用',PAUSED:'暂停',ARCHIVED:'归档'} as Record<string,string>)[String(v)]||String(v)}
 async function load(){
  const id=++generation;busy.value=true;error.value='';rows.value=[]
@@ -25,11 +26,11 @@ function filterChanged(){page.value=1;void load()}
 onMounted(load);onUnmounted(()=>{generation++})
 </script>
 <template><el-dialog :model-value="true" :title="'执行日志 · '+template.name" width="min(1250px,96vw)" @close="emit('close')">
-<p class="log-note">执行时间按广告账户当地时间显示。记录实际调整、回调、结果核对及执行异常；无变化的定时检查不重复记录。</p>
+<p class="log-note">执行时间同时显示站点当地时间和北京时间；当地时间按执行日期自动换算夏令时。记录实际调整、回调、结果核对及执行异常；无变化的定时检查不重复记录。</p>
 <div class="log-toolbar"><el-select v-model="status" aria-label="执行结果筛选" placeholder="全部结果" clearable @change="filterChanged"><el-option label="全部结果" value=""/><el-option v-for="(label,key) in statuses" :key="key" :label="label" :value="key"/></el-select><el-button :icon="Refresh" :loading="busy" @click="load">刷新</el-button></div>
 <el-alert v-if="error" :title="error" type="error" :closable="false"/>
 <el-table :data="rows" v-loading="busy" border max-height="520" empty-text="暂无执行日志">
-<el-table-column label="执行时间（账户当地）" width="190"><template #default="{row}">{{time(row)}}<small>{{row.timezone||'UTC'}}</small></template></el-table-column>
+<el-table-column label="执行时间（站点当地）" width="190"><template #default="{row}">{{time(row)}}<small>{{strategyTimeName(row.country,row.timezone)}}</small></template></el-table-column><el-table-column label="北京时间" width="190"><template #default="{row}">{{executionTime(row.created_at,'Asia/Shanghai')}}</template></el-table-column>
 <el-table-column label="店铺 / 站点" width="130"><template #default="{row}">{{row.store}} / {{row.country}}</template></el-table-column>
 <el-table-column label="执行对象" min-width="180"><template #default="{row}">{{row.name}}<small>{{kinds[row.kind]||row.kind}}</small></template></el-table-column>
 <el-table-column label="操作" width="100"><template #default="{row}">{{actions[row.action]||row.action}}</template></el-table-column>
