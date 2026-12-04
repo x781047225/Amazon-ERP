@@ -9,7 +9,7 @@ from pydantic import BaseModel,ConfigDict
 from typing import Literal
 from sqlalchemy import select,text,func,update
 from .db import Session
-from .models import now,SyncJob,FinanceJob,FbaJob,FbaWork,StoreInventory,AdsProfile,AdsSync,AdsEntity
+from .models import Listing,now,SyncJob,FinanceJob,FbaJob,FbaWork,StoreInventory,AdsProfile,AdsSync,AdsEntity
 from .operations_models import ListingSyncJob
 from .data_sync_models import DataSyncConfig as Config,DataSyncRun as Run
 from .auth import require_store,allowed_stores,principal
@@ -87,6 +87,8 @@ def settings(store:str):
   next(row for row in rows if row['kind']=='advertising')['automatic_policy']=ads_schedule.describe(db,configs.get('advertising'),store,now())
   from .order_sync_progress import progress
   next(row for row in rows if row['kind']=='orders')['progress']=progress(db,store)
+  listing_counts=dict(db.execute(select(Listing.store,func.count()).where(Listing.store.in_(allowed_stores())).group_by(Listing.store)).all())
+  next(row for row in rows if row['kind']=='listing')['listing_stats']={'total':sum(listing_counts.values()),'store_total':listing_counts.get(store,0)}
   return {'rows':rows,'days':DAYS,'intervals':INTERVALS}
 @router.post('/{store}/{kind}/schedule')
 def schedule(store:str,kind:Kind,b:Schedule):

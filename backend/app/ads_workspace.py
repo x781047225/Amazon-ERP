@@ -1,4 +1,5 @@
 """Advertising workbench: daily coverage, scoped search and explicit edit confirmation."""
+from .country_filters import country_codes
 import copy,json,hashlib,uuid,re
 from datetime import date,timedelta,datetime
 from zoneinfo import ZoneInfo
@@ -179,7 +180,8 @@ def match_code(value,target=''):
 def normalized_term(value):return ' '.join(str(value or '').split()).casefold()
 
 @router.get('/workspace')
-def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:str='',q:str='',search_type:str='all',state:str='',start:date|None=None,end:date|None=None,page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100),sort:str='cost',direction:str='desc',entity_filter:str='',match_types:str=''):
+def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:str='',q:str='',search_type:str='all',state:str='',start:date|None=None,end:date|None=None,page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100),sort:str='cost',direction:str='desc',entity_filter:str='',match_types:str='',include_tacos:bool=False,tacos_asin:str=''):
+ if not re.fullmatch(r'(?:[A-Z0-9]{10})?',tacos_asin):raise HTTPException(422,'ASIN 必须是10位大写字母或数字')
  state=normalized_state(state)
  match_filter={match_code(x) for x in match_types.split(',') if x.strip()}
  if level not in [*KINDS,'search','logs','placement']:raise HTTPException(422,'无效的广告页面')
@@ -190,6 +192,15 @@ def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:
  start,end=start or defaults()[0],end or defaults()[1];valid_dates(start,end)
  with Session() as db:
   profile=profile_checked(db,profile_id)
+  tacos={}
+  if include_tacos and level in ('campaign','adgroup','ad','target'):
+   from .ads_tacos import overview as tacos_overview
+   # Match the overview's store/market scope: organic sales have no campaign
+   # or keyword attribution. Do not mix filtered entity spend with all sales.
+   country='UK' if profile.country=='GB' else profile.country
+   profiles=list(db.scalars(select(AdsProfile).where(AdsProfile.account==profile.account)))
+   profiles=[p for p in profiles if ('UK' if p.country=='GB' else p.country)==country]
+   tacos=tacos_overview(db,profiles,start,end,tacos_asin)
   if level=='placement':
    from .ads_placements import placement_workspace
    return placement_workspace(db,profile,start,end,campaign_id,q,state,page,page_size,sort,direction)
@@ -351,7 +362,7 @@ def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:
   if ready and not summary_source:
    for day in covered:trend.append({'date':day,**add_metrics([r for r in selected if r.get('date')==day])})
   scope_campaign=bykind['campaign'].get(campaign_id);scope_group=bykind['adgroup'].get(adgroup_id)
-  return {'campaign_targeting':scope_campaign.data.get('targetingType') if scope_campaign else None,'campaign_state':scope_campaign.state if scope_campaign else None,'adgroup_state':scope_group.state if scope_group else None,'raw_columns':sorted(raw_catalog),'report_columns':REPORT_COLUMNS.get(level,[]),'rows':rows[(page-1)*page_size:page*page_size],'total':len(rows),'summary':add_metrics(selected) if ready else None,'metrics_ready':ready,'coverage':{'days':len(covered),'expected':(end-start).days+1,'start':covered[0] if covered else None,'end':covered[-1] if covered else None,'complete':full},'trend':trend,'report_at':fetched,'report_oldest_at':min((d.fetched_at for d in days),default=fetched) if level!='logs' else None,'report_provisional':end>=datetime.now(ZoneInfo(profile.timezone)).date()-timedelta(days=14),'currency':profile.currency,'timezone':profile.timezone,'start':start,'end':end,'product_mapping_available':bool(any(x.get('fnsku') or x.get('product_name') for x in extra.values()))}
+  return {'tacos':tacos,'campaign_targeting':scope_campaign.data.get('targetingType') if scope_campaign else None,'campaign_state':scope_campaign.state if scope_campaign else None,'adgroup_state':scope_group.state if scope_group else None,'raw_columns':sorted(raw_catalog),'report_columns':REPORT_COLUMNS.get(level,[]),'rows':rows[(page-1)*page_size:page*page_size],'total':len(rows),'summary':add_metrics(selected) if ready else None,'metrics_ready':ready,'coverage':{'days':len(covered),'expected':(end-start).days+1,'start':covered[0] if covered else None,'end':covered[-1] if covered else None,'complete':full},'trend':trend,'report_at':fetched,'report_oldest_at':min((d.fetched_at for d in days),default=fetched) if level!='logs' else None,'report_provisional':end>=datetime.now(ZoneInfo(profile.timezone)).date()-timedelta(days=14),'currency':profile.currency,'timezone':profile.timezone,'start':start,'end':end,'product_mapping_available':bool(any(x.get('fnsku') or x.get('product_name') for x in extra.values()))}
 
 
 def combine_metrics(items):
@@ -372,7 +383,7 @@ def workspace_overview(store:str,country:str='',level:str='campaign',q:str='',se
  start,end=start or defaults()[0],end or defaults()[1];valid_dates(start,end)
  with Session() as db:
   profiles=list(db.scalars(select(AdsProfile).where(AdsProfile.account==store).order_by(AdsProfile.country,AdsProfile.id)))
-  if country:profiles=[p for p in profiles if ('UK' if p.country=='GB' else p.country)==('UK' if country=='GB' else country)]
+  if country:profiles=[p for p in profiles if ('UK' if p.country=='GB' else p.country) in country_codes(country)]
   from .ads_tacos import overview as tacos_overview
   tacos=tacos_overview(db,profiles,start,end,tacos_asin)
  rows=[];parts=[];summaries=defaultdict(list);trends=defaultdict(lambda:defaultdict(list))

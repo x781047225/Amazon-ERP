@@ -1,4 +1,5 @@
 """Local purchasing. Receiving and its stock journal commit atomically."""
+from .country_filters import country_codes
 from datetime import date,timedelta
 from zoneinfo import ZoneInfo
 from decimal import Decimal
@@ -105,7 +106,7 @@ def list_plans(grouped:bool=False,q:str='',store:str='',country:str='',channel:s
  cond=plan_scope()
  if q.strip():cond.append(or_(Product.code.ilike(pattern(q),escape='\\'),Product.name.ilike(pattern(q),escape='\\'),Plan.batch_code.ilike(pattern(q),escape='\\')))
  for key,value in [('store',store),('country',country),('channel',channel),('warehouse_id',warehouse_id)]:
-  if value:cond.append(getattr(Plan,key)==value)
+  if value:cond.append(Plan.country.in_(country_codes(value)) if key=='country' else getattr(Plan,key)==value)
  if status:cond.append(and_(Plan.order_id.is_(None),Plan.processed_at.is_(None)) if status=='pending' else or_(Plan.order_id.is_not(None),Plan.processed_at.is_not(None)))
  with Session() as db:
   query=select(Plan,Product,Warehouse.name.label('warehouse_name'),Order).join(Product,Product.id==Plan.product_id).join(Warehouse,Warehouse.id==Plan.warehouse_id).outerjoin(Order,Order.id==Plan.order_id).where(*cond)
@@ -273,11 +274,11 @@ def list_orders(grouped:bool=False,q:str='',store:str='',country:str='',channel:
   planned_qty=text("(SELECT coalesce(sum((a->>'quantity')::int),0) FROM shipping_tasks t CROSS JOIN LATERAL jsonb_array_elements(t.allocations) a WHERE t.status <> 'deleted' AND (a->>'order_id')::int=purchase_orders.id)")
   cond.append(text(str(planned_qty)+(" >= purchase_orders.quantity" if status=='planned' else " > 0 AND "+str(planned_qty)+" < purchase_orders.quantity")))
  elif status:cond.append(Order.status==status)
- plan_filters=[getattr(Plan,k)==v for k,v in [('store',store),('country',country),('channel',channel)] if v]
+ plan_filters=[Plan.country.in_(country_codes(v)) if k=='country' else getattr(Plan,k)==v for k,v in [('store',store),('country',country),('channel',channel)] if v]
  if plan_filters:
   standalone=[Order.store==store] if store else []
   if country or channel:
-   keys=[c+'_'+ch for c in COUNTRIES for ch in CHANNELS if (not country or c==country) and (not channel or ch==channel)]
+   keys=[c+'_'+ch for c in COUNTRIES for ch in CHANNELS if (not country or c in country_codes(country)) and (not channel or ch==channel)]
    standalone.append(or_(*[Order.routes[k].as_integer()>0 for k in keys]))
   cond.append(or_(exists(select(Plan.id).where(Plan.order_id==Order.id,*plan_filters)),~exists(select(Plan.id).where(Plan.order_id==Order.id)) & and_(*standalone)))
  with Session() as db:

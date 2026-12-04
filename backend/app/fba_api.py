@@ -1,3 +1,4 @@
+from .country_filters import country_codes
 from typing import Literal
 from datetime import date
 from fastapi import APIRouter,HTTPException,Query
@@ -48,7 +49,7 @@ def shipments(store:str='',marketplace:str='',status:str='',q:str='',dispatch_st
     if shipment_id:conditions.append(Shipment.shipment_id==shipment_id)
     selected_statuses={value.strip() for value in status.split(',') if value.strip()}
     if selected_statuses:conditions.append(Shipment.status.in_(selected_statuses))
-    if marketplace:conditions.append(exists(select(ShipmentMarket.shipment_pk).where(ShipmentMarket.shipment_pk==Shipment.id,ShipmentMarket.marketplace==marketplace)))
+    if marketplace:conditions.append(exists(select(ShipmentMarket.shipment_pk).where(ShipmentMarket.shipment_pk==Shipment.id,ShipmentMarket.marketplace.in_(country_codes(marketplace)))))
     if remaining_only:conditions.append(Shipment.remaining>0)
     if anomaly_only:conditions.append(or_(Shipment.over_received>0,Shipment.decreased>0,Shipment.sync_error.is_not(None)))
     if logistics_pending:conditions.append(or_(Shipment.logistics_flags['tracking_review'].astext=='required_missing',Shipment.logistics_flags['import_review'].astext=='required_missing'))

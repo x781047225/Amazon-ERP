@@ -556,3 +556,20 @@ def test_shipment_frequency_change_recalculates_next_trigger(monkeypatch):
   c=db.get(Config,('DemoStoreB','shipments'))
   assert c.interval_minutes==60 and c.next_run_at==at+timedelta(hours=1)
   assert c.last_success_at==at-timedelta(hours=3)
+
+
+def test_listing_counts_in_sync_settings_respect_store_access(monkeypatch):
+ from test_listing import seed,payload
+ from app.settings import MARKETS
+ from app import auth
+ seed(store='DemoStoreA');seed(store='DemoStoreB')
+ d=payload();d['summaries'][0]['marketplaceId']=MARKETS['UK'];seed(d,store='DemoStoreA',market='UK')
+ def stats(store):
+  r=client.get(BASE,params={'store':store});assert r.status_code==200,r.text
+  return next(row['listing_stats'] for row in r.json()['rows'] if row['kind']=='listing')
+ assert stats('DemoStoreA')=={'total':3,'store_total':2}
+ assert stats('DemoStoreB')=={'total':3,'store_total':1}
+ assert stats('DemoStoreC')=={'total':3,'store_total':0}
+ monkeypatch.setattr(auth,'resolve_session',lambda r:{'id':1,'username':'reader','is_admin':False,'stores':['DemoStoreB'],'permissions':['settings.view','settings.sync-data.view'],'warehouse_ids':[]})
+ assert stats('DemoStoreB')=={'total':1,'store_total':1}
+ assert client.get(BASE+'?store=DemoStoreA').status_code==403

@@ -1,3 +1,4 @@
+from .country_filters import country_codes
 from datetime import date,datetime,time,timedelta
 from zoneinfo import ZoneInfo
 from uuid import UUID,uuid4,uuid5,NAMESPACE_URL
@@ -457,7 +458,7 @@ def data(db,t,full=False,stock_totals=None):
 def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:int|None=None,status:str='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  cond=[Task.store.in_(allowed_stores()),Task.status!='deleted']
  for k,v in [('store',store),('country',country),('channel',channel),('warehouse_id',warehouse_id)]:
-  if v:cond.append(getattr(Task,k)==v)
+  if v:cond.append(Task.country.in_(country_codes(v)) if k=='country' else getattr(Task,k)==v)
  if q.strip():cond.append(or_(Task.source_refs.cast(Text).ilike(pattern(q),escape='\\'),Task.items.cast(Text).ilike(pattern(q),escape='\\'),Task.note.ilike(pattern(q),escape='\\'),func.concat('PL',func.to_char(Task.created_at,'YYMMDD'),func.lpad(Task.id.cast(Text),6,'0')).ilike(pattern(q),escape='\\')))
  from .sta_models import StaTask
  active_sta=select(StaTask.id).where(StaTask.shipping_id==Task.id,StaTask.status!='cancelled').exists()

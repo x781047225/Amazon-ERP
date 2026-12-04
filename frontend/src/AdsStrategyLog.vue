@@ -29,7 +29,7 @@ onMounted(load);onUnmounted(()=>{generation++})
 <p class="log-note">执行时间同时显示站点当地时间和北京时间；当地时间按执行日期自动换算夏令时。记录实际调整、回调、结果核对及执行异常；无变化的定时检查不重复记录。</p>
 <div class="log-toolbar"><el-select v-model="status" aria-label="执行结果筛选" placeholder="全部结果" clearable @change="filterChanged"><el-option label="全部结果" value=""/><el-option v-for="(label,key) in statuses" :key="key" :label="label" :value="key"/></el-select><el-button :icon="Refresh" :loading="busy" @click="load">刷新</el-button></div>
 <el-alert v-if="error" :title="error" type="error" :closable="false"/>
-<el-table :data="rows" v-loading="busy" border max-height="520" empty-text="暂无执行日志">
+<el-table class="ads-list-table" :data="rows" v-loading="busy" border max-height="520" empty-text="暂无执行日志">
 <el-table-column label="执行时间（站点当地）" width="190"><template #default="{row}">{{time(row)}}<small>{{strategyTimeName(row.country,row.timezone)}}</small></template></el-table-column><el-table-column label="北京时间" width="190"><template #default="{row}">{{executionTime(row.created_at,'Asia/Shanghai')}}</template></el-table-column>
 <el-table-column label="店铺 / 站点" width="130"><template #default="{row}">{{row.store}} / {{row.country}}</template></el-table-column>
 <el-table-column label="执行对象" min-width="180"><template #default="{row}">{{row.name}}<small>{{kinds[row.kind]||row.kind}}</small></template></el-table-column>

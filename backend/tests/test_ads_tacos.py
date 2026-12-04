@@ -3,7 +3,7 @@ from decimal import Decimal
 import uuid
 from app.db import Session
 from app.models import Order, Item, SyncJob, AdsDay
-from app.advertising import save_profile
+from app.advertising import save_profile, save_entities
 from app.ads_workspace import persist_days
 from test_advertising import seed, PID, client
 
@@ -92,15 +92,11 @@ def test_invalid_asin_and_store_permissions(monkeypatch):
     monkeypatch.setattr(auth,'resolve_session',lambda r:{'id':4,'username':'limited','is_admin':False,'stores':['DemoStoreA'],'default_store':'DemoStoreA'})
     assert get().status_code==403
 
-def test_bad_ad_cost_vendor_and_partial_same_currency_reports():
+def test_bad_ad_cost_stays_unavailable():
     setup();order(100)
     with Session.begin() as db:
         db.get(AdsDay,(PID,'campaign',START)).rows=[{'date':str(START),'campaignId':'1','cost':None}]
     assert '花费缺失' in get().json()['tacos']['EUR']['reason']
-    daily()
-    save_profile({'profileId':'vendor','countryCode':'FR','currencyCode':'EUR','timezone':'Europe/Paris','accountInfo':{'type':'vendor'}},'DemoStoreD')
-    r=get().json()['tacos']['EUR']
-    assert r['value'] is None and 'Vendor' in r['reason'] and '广告日报' in r['reason']
 
 def test_missing_order_amount_uses_labelled_local_estimate_then_actual_amount(monkeypatch):
     from sqlalchemy import select
@@ -120,3 +116,83 @@ def test_missing_order_amount_uses_labelled_local_estimate_then_actual_amount(mo
         assert list(db.scalars(select(FeeQuote)))==[]
     r=get().json()['tacos']['EUR'];assert r['value']==40 and not r['estimated']
     r=get(tacos_asin=ASIN).json()['tacos']['EUR'];assert r['value']==20 and not r['estimated']
+
+
+def vendor(pid='vendor', country='FR', currency='EUR'):
+    save_profile({'profileId':pid,'countryCode':country,'currencyCode':currency,'timezone':'Europe/Paris','accountInfo':{'type':'vendor'}},'DemoStoreD')
+
+
+def test_vendor_sibling_does_not_block_seller_or_add_vendor_spend():
+    setup();daily(level='ad',cost=10)
+    order(100,items=[(ASIN,100,1)])
+    vendor()
+    # Missing Vendor reports must not invalidate complete Seller coverage.
+    metric=get().json()['tacos']['EUR']
+    assert metric['value']==20 and metric['complete'] and metric['reason']==''
+    assert '仅卖家账户，不含 Vendor' in metric['scope']
+    save_entities('vendor','campaign',[{'campaignId':'1','name':'Vendor campaign','state':'ENABLED'}])
+    daily('vendor',cost=900);daily('vendor',level='ad',cost=800)
+    response=get().json()
+    assert response['tacos']['EUR']==metric
+    assert Decimal(str(response['summaries']['EUR']['cost']))==920
+    metric=get(tacos_asin=ASIN).json()['tacos']['EUR']
+    assert metric['value']==10 and Decimal(metric['cost'])==10
+    assert Decimal(metric['total_sales'])==100
+    assert ASIN in metric['scope'] and '不含 Vendor' in metric['scope']
+
+
+def test_vendor_only_does_not_claim_zero_sales_or_missing_seller_history():
+    vendor();daily('vendor');order(100)
+    metric=get().json()['tacos']['EUR']
+    assert metric['value'] is None and not metric['complete']
+    assert metric['total_sales'] is None and metric['cost'] is None
+    assert metric['reason']=='仅有 Vendor 广告账户，无法使用卖家订单计算 TACOS'
+
+
+def test_vendor_other_currency_keeps_seller_metric_independent():
+    setup();order(100);vendor('vendor-uk','UK','GBP')
+    response=client.get('/api/advertising/workspace-overview',params={'store':'DemoStoreD','start':str(START),'end':str(END)}).json()['tacos']
+    assert response['EUR']['value']==20 and response['EUR']['scope']=='店铺整体'
+    assert response['GBP']['value'] is None and '仅有 Vendor' in response['GBP']['reason']
+
+
+def child(level='adgroup', **kw):
+    return client.get('/api/advertising/workspace', params={**dict(profile_id=PID,
+        level=level, campaign_id='1', include_tacos='true', start=str(START), end=str(END)), **kw})
+
+
+def test_child_pages_share_store_or_asin_tacos_without_entity_filter_mismatch():
+    setup();daily(level='ad',cost=10);order(100,items=[(ASIN,100,1)])
+    vendor();daily('vendor',cost=900)
+    expected=get().json()['tacos']
+    expected_asin=get(tacos_asin=ASIN).json()['tacos']
+    for level in ('campaign','adgroup','ad','target'):
+        response=child(level)
+        assert response.status_code==200
+        assert response.json()['tacos']==expected
+        response=child(level,tacos_asin=ASIN,adgroup_id='missing',state='ENABLED',q='unmatched')
+        assert response.status_code==200 and response.json()['rows']==[]
+        assert response.json()['tacos']==expected_asin
+
+
+def test_child_tacos_is_opt_in_and_overview_does_not_recompute_per_profile(monkeypatch):
+    from app import ads_tacos
+    setup();order(100)
+    original=ads_tacos.overview
+    calls=[]
+    def tracked(*args, **kw):
+        calls.append(1)
+        return original(*args, **kw)
+    monkeypatch.setattr(ads_tacos,'overview',tracked)
+    response=child(include_tacos='false')
+    assert response.status_code==200 and response.json()['tacos']=={} and not calls
+    assert get().status_code==200 and len(calls)==1
+    assert child().status_code==200 and len(calls)==2
+
+
+def test_child_tacos_validates_asin_and_store_access(monkeypatch):
+    setup()
+    assert child(tacos_asin='invalid').status_code==422
+    from app import auth
+    monkeypatch.setattr(auth,'resolve_session',lambda r:{'id':4,'username':'limited','is_admin':False,'stores':['DemoStoreA'],'default_store':'DemoStoreA'})
+    assert child().status_code==403

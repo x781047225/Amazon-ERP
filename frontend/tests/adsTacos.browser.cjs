@@ -6,7 +6,7 @@ const {chromium,expect}=require('@playwright/test');
   const u=new URL(route.request().url()),p=u.pathname;let d={};
   if(p.endsWith('/profiles'))d={profiles:[{id:'test',account:'Demo',country:'UK',currency:'GBP',timezone:'Europe/London',account_type:'seller'}]};
   else if(p.endsWith('/workspace')||p.endsWith('/workspace-overview')){
-   requests.push(u);d={rows:[],total:0,currency:'GBP',currencies:['GBP'],metrics_ready:true,coverage:{complete:true},summary:{cost:2582.57,acos:22.25,sales:11606.54,purchases:1531,impressions:1024934,clicks:8999},tacos:{GBP:{estimated,value:missing?null:12.91,scope:u.searchParams.has('tacos_asin')?'ASIN B0TEST0003':'店铺整体',cost:2582.57,total_sales:20000,complete:!missing,reason:missing?'订单历史尚未覆盖所选日期':''}},trend:[]};
+   requests.push(u);d={rows:[],total:0,currency:'GBP',currencies:['GBP'],metrics_ready:true,coverage:{complete:true},summary:{cost:2582.57,acos:22.25,sales:11606.54,purchases:1531,impressions:1024934,clicks:8999},tacos:{GBP:{estimated,asin:u.searchParams.get('tacos_asin'),value:missing?null:12.91,scope:u.searchParams.has('tacos_asin')?'ASIN B0TEST0003':'店铺整体',cost:2582.57,total_sales:20000,complete:!missing,reason:missing?'订单历史尚未覆盖所选日期':''}},trend:[]};
   }else if(p.endsWith('/jobs'))d=[];
   else if(p.endsWith('/campaign-refresh'))d={status:'succeeded'};
   await route.fulfill({json:d});
@@ -25,7 +25,30 @@ const {chromium,expect}=require('@playwright/test');
  if(requests.at(-1).searchParams.get('tacos_asin')!=='B0TEST0003')throw Error('ASIN scope not requested');
  estimated=true;await page.reload();await expect(card.locator('b')).toHaveText('12.91% 估算');await expect(card).toHaveAttribute('aria-label',/按当前商品售价估算/);
  missing=true;await page.reload();await expect(card.locator('b')).toHaveText('—');await expect(card).toHaveAttribute('aria-label',/订单历史尚未覆盖/);
- await page.goto(url+'?context');await expect(page.locator('.kpis>div')).toHaveCount(6);await expect(card).toHaveCount(0);
+ missing=false;estimated=false;
+ for(const child of ['context','context&group','context&focused','context&group&focused']){
+  await page.goto(url+'?'+child);await expect(page.locator('.kpis>div')).toHaveCount(7);
+  await expect(card).toContainText('12.91%');
+  for(const section of ['投放','广告组','广告']){
+   console.log('Checking child section',child,section);
+   await Promise.all([page.waitForResponse(r=>r.url().includes('/workspace?'),{timeout:5000}),page.locator('.ads-sections .el-radio-button').filter({hasText:new RegExp('^'+section+'$')}).click()]).catch(async e=>{console.log('Page errors',errors,'Requests',requests.map(u=>u.href),'Selected',await page.locator('.ads-sections').innerText());await page.screenshot({path:'docs/qa/ads-tacos-child-debug.png',fullPage:true});throw e});
+   await expect(card).toContainText('12.91%');
+   const request=requests.at(-1);
+   if(request.searchParams.get('include_tacos')!=='true')throw Error('child TACOS not requested');
+   if(child.includes('focused')){
+    if(request.searchParams.get('tacos_asin')!=='B0TEST0003')throw Error('child ASIN scope lost');
+    await expect(card).toContainText('当前 ASIN');
+   }else{await expect(card).toContainText('店铺整体')}
+  }
+  await expect(card).toHaveAttribute('aria-label',/不随当前活动、广告组/);
+  await page.locator('.breadcrumb-campaign').click();
+  const opened=await page.evaluate(()=>window.__openedAdsContext);
+  if(opened.asin!==(child.includes('focused')?'B0TEST0003':''))throw Error('drill navigation lost ASIN');
+ }
+ await page.screenshot({path:'docs/qa/ads-tacos-child.png',fullPage:true,animations:'disabled'});
+ missing=true;await page.reload();await expect(card.locator('b')).toHaveText('—');
+ await expect(card).toHaveAttribute('aria-label',/订单历史尚未覆盖/);
+
  if(errors.length)throw Error(errors.join('\n'));
- console.log('PASS: seven cards, tooltip, desktop/narrow layouts, ASIN scope, missing data, child page unchanged');
+ console.log('PASS: seven cards, tooltip, desktop/narrow layouts, ASIN scope, missing data, campaign/adgroup/ad/target child cards, preserved ASIN navigation and missing state');
  }finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

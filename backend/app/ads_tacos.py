@@ -54,6 +54,19 @@ def overview(db, profiles, start, end, asin=''):
     jobs = list(db.scalars(select(SyncJob).where(SyncJob.store.in_({p.account for p in profiles}), SyncJob.status == 'succeeded')))
     result = {}
     for currency, ps in groups.items():
+        # Seller orders cannot represent Vendor retail revenue. Exclude Vendor
+        # profiles from both spend and coverage, without blocking sibling sellers.
+        excluded = [p for p in ps if ((p.data or {}).get('accountInfo') or {}).get('type', '').lower() == 'vendor']
+        ps = [p for p in ps if p not in excluded]
+        scope = 'ASIN ' + asin if asin else '店铺整体'
+        if not ps:
+            result[currency] = {'value': None, 'cost': None, 'total_sales': None, 'currency': currency,
+                                'scope': scope, 'asin': asin or None,
+                                'reason': '仅有 Vendor 广告账户，无法使用卖家订单计算 TACOS',
+                                'complete': False, 'estimated': False, 'estimated_count': 0}
+            continue
+        if excluded:
+            scope += '（仅卖家账户，不含 Vendor）'
         reasons = []
         cost, sales = Decimal(0), Decimal(0)
         estimated_count = 0
@@ -75,9 +88,6 @@ def overview(db, profiles, start, end, asin=''):
         for p in ps:
             markets[(p.account, 'UK' if p.country == 'GB' else p.country)].append(p)
         for (store, market), market_profiles in markets.items():
-            if any((p.data.get('accountInfo') or {}).get('type', '').lower() == 'vendor' for p in market_profiles):
-                reasons.append('Vendor 广告账户不能使用卖家订单计算')
-                continue
             if len({p.timezone for p in market_profiles}) != 1:
                 reasons.append('同站点广告账户时区不一致')
                 continue
@@ -106,12 +116,12 @@ def overview(db, profiles, start, end, asin=''):
                 estimated_count += estimated
             if unknown:
                 reasons.append('部分订单金额缺失或币种不一致')
-        if sales <= 0:
+        if sales <= 0 and not reasons:
             reasons.append('同期总销售额为零，无法计算')
         reasons = list(dict.fromkeys(reasons))
         result[currency] = {'value': float(cost / sales * 100) if not reasons else None,
                             'cost': str(cost), 'total_sales': str(sales), 'currency': currency,
-                            'scope': 'ASIN ' + asin if asin else '店铺整体', 'asin': asin or None,
+                            'scope': scope, 'asin': asin or None,
                             'reason': '；'.join(reasons), 'complete': not reasons,
                             'estimated': estimated_count > 0, 'estimated_count': estimated_count}
     return result

@@ -1,3 +1,4 @@
+from .country_filters import country_codes
 from contextlib import asynccontextmanager
 from datetime import datetime, time, timedelta, timezone, date
 from pathlib import Path
@@ -104,7 +105,7 @@ def orders(store:str='',marketplace:str='',status:str='',fulfilled_by:str='',q:s
     if days is not None and days not in [1,3,7,14,30,90,180,365]:raise HTTPException(422,"日期范围无效")
     filters=[]
     if store:filters.append(Order.store==store)
-    if marketplace:filters.append(Order.marketplace==marketplace)
+    if marketplace:filters.append(Order.marketplace.in_(country_codes(marketplace)))
     if status:filters.append(Order.status==status)
     if fulfilled_by:filters.append(Order.fulfilled_by==fulfilled_by)
     tz=timezone(timedelta(hours=8))
@@ -136,10 +137,10 @@ def order_overview(store:str='',marketplace:str='',currency:str='EUR'):
     from .overview_metrics import sales
     from . import exchange_rates
     if currency not in ['GBP','EUR','CNY']:raise HTTPException(422,'币种无效')
-    if marketplace and marketplace not in ORDER_MARKETS:raise HTTPException(422,'站点无效')
+    if any(m not in ORDER_MARKETS for m in country_codes(marketplace)):raise HTTPException(422,'站点无效')
     filters=[Order.status.notin_(['CANCELLED','CANCELED'])]
     if store:filters.append(Order.store==store)
-    if marketplace:filters.append(Order.marketplace==marketplace)
+    if marketplace:filters.append(Order.marketplace.in_(country_codes(marketplace)))
     with Session() as db:
         fx=exchange_rates.snapshot(db,currency)
         return dict(sales(db,filters,now(),'today',fx),fx={k:v for k,v in fx.items() if k!='rates'})

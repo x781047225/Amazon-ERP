@@ -46,7 +46,7 @@ onMounted(async()=>{try{options.suppliers=(await api('/products/options')).suppl
 function unload(e:BeforeUnloadEvent){if(baseline!==state()){e.preventDefault();e.returnValue=''}}
 onMounted(()=>window.addEventListener('beforeunload',unload));onBeforeUnmount(()=>window.removeEventListener('beforeunload',unload))
 </script>
-<template><section class="product-editor"><div class="editor-toolbar"><h2>{{editingId?'编辑产品':copyProductId?'复制产品':'新增产品'}}</h2><div><el-button @click="emit('close')">关闭</el-button><el-button v-if="admin&&!archived" type="primary" :loading="saving" :disabled="initialLoading||!!loadError" @click="save">保存产品</el-button></div></div>  <el-alert v-if="archived" title="此标品在回收站中，恢复后可编辑。" type="info" :closable="false"/>
+<template><section class="product-editor"><div class="editor-toolbar"><h2>{{editingId?(admin?'编辑产品':'产品详情'):copyProductId?'复制产品':'新增产品'}}</h2><div><el-button @click="emit('close')">关闭</el-button><el-button v-if="admin&&!archived" type="primary" :loading="saving" :disabled="initialLoading||!!loadError" @click="save">保存产品</el-button></div></div>  <el-alert v-if="archived" title="此标品在回收站中，恢复后可编辑。" type="info" :closable="false"/>
   <el-alert v-if="loadError" :title="loadError" type="error" :closable="false"/><el-alert v-else-if="copyProductId&&!editingId" title="已带入原产品资料，请填写新的标品编码后保存。" type="info" :closable="false"/><h3>基本信息与采购</h3><el-form label-position="top" :disabled="!admin||archived||saving||initialLoading||!!loadError" class="product-form editor-grid">
    <el-form-item label="标品编码 *"><el-input v-model="form.code" placeholder="内部唯一编码，例如 DEMO-Product-Black-6P" maxlength="255"/></el-form-item>
    <el-form-item label="品名 *"><el-input v-model="form.name" placeholder="便于仓库和采购识别的中文品名" maxlength="500"/></el-form-item>

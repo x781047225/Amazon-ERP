@@ -1,3 +1,4 @@
+from .country_filters import country_codes
 from .listing_audit import record
 from .auth import allowed_stores
 from fastapi import APIRouter,HTTPException,Query
@@ -26,7 +27,7 @@ def listings(q:str='',store:str='',marketplace:str='',sort_period:Literal['today
             pattern='%'+q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
             filters.append(or_(*[col.ilike(pattern,escape='\\') for col in [Listing.sku,Listing.asin,Listing.title]],exists(select(ProductLink.listing_pk).join(LocalProduct,LocalProduct.id==ProductLink.product_id).where(ProductLink.listing_pk==Listing.id,LocalProduct.name.ilike(pattern,escape='\\')))))
         if store:filters.append(Listing.store==store)
-        if marketplace:filters.append(Listing.marketplace==marketplace)
+        if marketplace:filters.append(Listing.marketplace.in_(country_codes(marketplace)))
         if product_type:filters.append(Listing.product_type==product_type)
         if unlinked_only:filters.append(~exists(select(ProductLink.listing_pk).where(ProductLink.listing_pk==Listing.id)))
         if draft_only:filters.append(or_(exists(select(ListingDraft.listing_pk).where(ListingDraft.listing_pk==Listing.id,ListingDraft.changes!={})),exists(select(ListingPriceDraft.listing_pk).where(ListingPriceDraft.listing_pk==Listing.id,ListingPriceDraft.changes!={}))))

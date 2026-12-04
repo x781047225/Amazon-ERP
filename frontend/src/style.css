@@ -140,3 +140,32 @@
 .shell{height:100vh;height:100dvh;min-height:0;overflow:hidden}
 .shell>.main{height:100%;min-width:0;overflow:auto;overscroll-behavior:contain}
 @media(max-width:760px){.sidebar{z-index:1101}.sidebar-backdrop{z-index:1100}}
+
+/* Advertising lists: approximately 50px rows, with room to grow for real content. */
+.el-table.ads-list-table .el-table__body td.el-table__cell{height:50px;padding:6px 0;vertical-align:middle}
+.el-table.ads-list-table .el-table__header th.el-table__cell{height:42px;padding:6px 0;vertical-align:middle}
+.el-table.ads-list-table .el-table__body td.el-table__cell>.cell,
+.el-table.ads-list-table .el-table__header th.el-table__cell>.cell{line-height:18px}
+.el-table.ads-list-table .el-table__body .cell-sub{margin-top:3px}
+
+/* Desktop rail keeps every permitted destination reachable; mobile uses its drawer. */
+.nav-label-short,.compact-store-switch{display:none}
+.sidebar-collapse-toggle{position:sticky;bottom:0;display:flex;align-items:center;justify-content:center;gap:8px;min-height:38px;margin-top:12px;width:100%;border:1px solid #40536a;border-radius:6px;background:#182433;color:#c5d1df;z-index:2}
+.sidebar-collapse-toggle:hover,.compact-store-button:hover{background:#2c4058;color:white}
+.sidebar-collapse-toggle:focus-visible,.compact-store-button:focus-visible{outline:2px solid #94ead4;outline-offset:-2px}
+@media(min-width:761px){
+ .shell.sidebar-collapsed>.sidebar{width:72px;padding:14px 6px 8px;scrollbar-width:none}
+ .shell.sidebar-collapsed>.main{margin-left:72px;width:calc(100% - 72px)}
+ .sidebar-collapsed .sidebar .brand{padding:0;justify-content:center}
+ .sidebar-collapsed .sidebar .brand-copy,.sidebar-collapsed .sidebar .workspace-switch,.sidebar-collapsed .sidebar .nav-label,.sidebar-collapsed .sidebar .nav-label-full,.sidebar-collapsed .sidebar .sidebar-bottom{display:none!important}
+ .sidebar-collapsed .sidebar .nav-label-short{display:block;font-size:12px;line-height:16px}
+ .sidebar-collapsed .sidebar .nav-item{position:relative;flex-direction:column;justify-content:center;gap:4px;height:54px;min-height:54px;padding:6px 2px;margin-bottom:3px;border-radius:5px;text-align:center}
+ .sidebar-collapsed .sidebar .nav-item .el-icon{font-size:20px}
+ .sidebar-collapsed .sidebar .nav-count,.sidebar-collapsed .sidebar .todo-nav-reminder{position:absolute;top:2px;right:2px;margin:0;padding:1px 3px;min-width:16px;height:16px;font-size:9px}
+ .sidebar-collapsed .sidebar .compact-store-switch{display:flex;justify-content:center;margin:10px 0}
+ .compact-store-button{display:flex;flex-direction:column;align-items:center;gap:3px;width:58px;padding:7px 2px;border:1px solid #40536a;border-radius:5px;background:#223247;color:#dbe7ef;font-size:11px}
+ .compact-store-button .el-icon{font-size:17px}
+ .sidebar-collapsed .sidebar-collapse-toggle{margin-top:auto;flex-shrink:0}
+ .sidebar-collapsed .sidebar-collapse-toggle span{display:none}
+}
+@media(max-width:760px){.sidebar-collapse-toggle,.compact-store-switch{display:none}}
