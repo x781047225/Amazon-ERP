@@ -12,7 +12,7 @@ def imported():
  with Session() as db:return list(db.scalars(select(Listing.id).order_by(Listing.id)))
 
 def definition():
- t=template();t['locale']='de_DE';return t
+ t=template();t['locale']='de_DE';t['schema']['x-erp-native-options']=True;return t
 
 def test_missing_template_loads_once_without_overwriting_attributes(monkeypatch):
  ids=imported();before=read(ids[0]);assert before['template'] is None

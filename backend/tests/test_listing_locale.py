@@ -25,7 +25,7 @@ def test_belgian_existing_values_and_blank_metadata():
     data,tpl=belgian();pk=seed(data,tpl,market='BE')
     fields={f['key']:f for f in read(pk)['edit_fields']}
     assert fields['item_name']['value']==[data['attributes']['item_name'][0]]
-    assert fields['title_differentiation']['value'][0]['language_tag']=='fr_BE'
+    assert fields['title_differentiation']['schema']['items']['properties']['language_tag']['default']=='fr_BE'
     row,template=submit.context(pk)
     proposed=editor.compile_changes(row,template,{'item_name':[{'value':'New title'}]})[0]
     assert proposed['item_name'][0]['language_tag']=='fr_BE'
@@ -43,7 +43,7 @@ def test_belgian_preview_preserves_other_languages_and_rejects_old_preview(monke
     monkeypatch.setattr(amazon,'listing',fetch)
     definition=MagicMock(return_value=tpl)
     monkeypatch.setattr(amazon,'definition',definition)
-    transport=MagicMock(side_effect=lambda *a,preview=False:{'status':'VALID' if preview else 'ACCEPTED','issues':[]})
+    transport=MagicMock(side_effect=lambda *a,preview=False,**kw:{'status':'VALID' if preview else 'ACCEPTED','issues':[]})
     monkeypatch.setattr(submit,'patch_listing',transport)
     preview=submit.prepare(pk,body(pk))
     definition.assert_not_called() # presentation locale remains valid
@@ -74,3 +74,30 @@ def test_not_found_diagnostic_is_specific_and_not_retried(monkeypatch,path,label
     with pytest.raises(amazon.AmazonError,match=label+'读取返回 HTTP 404'):
         amazon.get_json('Demo',path)
     assert session.get.call_count==1
+
+
+def test_native_names_survive_nested_units_and_conditional_enums():
+    native={'properties':{'measure':{'items':{'properties':{'unit':{'enum':['centimeters','inches'],'enumNames':['Zentimeter','Zoll'],'description':'Choose a unit'}}}}},'allOf':[{'then':{'properties':{'flag':{'enum':[True,False],'enumNames':['Ja','Nein']}}}}]}
+    zh=deepcopy(native)
+    zh['properties']['measure']['items']['properties']['unit'].update(enumNames=['厘米','英寸'],description='选择尺寸单位')
+    zh['allOf'][0]['then']['properties']['flag']['enumNames']=['是','否']
+    out=amazon.localized_annotations(native,zh)
+    assert out['properties']['measure']['items']['properties']['unit']=={'enum':['centimeters','inches'],'enumNames':['Zentimeter','Zoll'],'description':'选择尺寸单位'}
+    assert out['allOf'][0]['then']['properties']['flag']['enumNames']==['Ja','Nein']
+    assert native['properties']['measure']['items']['properties']['unit']['description']=='Choose a unit'
+
+
+def test_legacy_chinese_option_cache_is_refreshed_once_without_touching_listing(monkeypatch):
+    from app import listing_import
+    from app.db import Session
+    from app.models import Listing,ListingDraft
+    data=payload();tpl=rich();tpl['locale']='de_DE'
+    pk=seed(data,tpl);before=read(pk)
+    refreshed=deepcopy(tpl);refreshed['schema']['x-erp-native-options']=True
+    fetch=MagicMock(return_value=refreshed);monkeypatch.setattr(amazon,'definition',fetch)
+    assert listing_import.ensure_template('DemoStoreA','DE','TEST_TYPE',native_options=True)=='downloaded'
+    assert listing_import.ensure_template('DemoStoreA','DE','TEST_TYPE',native_options=True)=='cached'
+    assert fetch.call_count==1
+    after=read(pk)
+    assert after['attributes']==before['attributes'] and after['version']==before['version']
+    assert after['template']['native_options'] is True

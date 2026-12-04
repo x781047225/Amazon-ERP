@@ -32,7 +32,7 @@ def rich():
 def fixture_remote(monkeypatch,data=None,tpl=None):
     data=data or payload();tpl=tpl or rich();pk=seed(data,tpl);cache=Redis();calls=[]
     monkeypatch.setattr(s,'redis',cache);monkeypatch.setattr(s.listing_amazon,'listing',lambda *a:deepcopy(data));monkeypatch.setattr(s.listing_amazon,'definition',lambda *a:deepcopy(tpl))
-    def transport(*a,preview=False):
+    def transport(*a,preview=False,**kw):
         calls.append((deepcopy(a[4]),preview));return {'sku':data['sku'],'status':'VALID' if preview else 'ACCEPTED','issues':[]}
     monkeypatch.setattr(s,'patch_listing',transport)
     return pk,data,calls,cache
@@ -41,8 +41,8 @@ def body(pk,key='item_name',value='New title'):
     return EditorPreview(expected_version=d['version'],changes={key:v})
 def test_editor_missing_highlight_boolean_and_unsupported():
     pk=seed(tpl=rich());fields={f['key']:f for f in read(pk)['edit_fields']}
-    assert fields['title_differentiation']['editable'] and fields['title_differentiation']['value'][0]['value']==''
-    assert fields['batteries_required']['value'][0]['value'] is None and len(fields['bullet_point']['value'])==5 and not fields['model_name']['editable']
+    assert fields['title_differentiation']['editable'] and fields['title_differentiation']['value']==[]
+    assert fields['batteries_required']['value']==[] and fields['bullet_point']['value']==[] and 'model_name' not in fields
     row,tpl=s.context(pk);assert e.compile_changes(row,tpl,{'batteries_required':[{'value':False}]})[0]['batteries_required'][0]['value'] is False
 @pytest.mark.parametrize('key,value',[('brand','Changed'),('color','Purple'),('item_name',''),('generic_keyword','汉字太长'),('batteries_required','false')])
 def test_invalid_attributes_rejected(key,value):
@@ -50,7 +50,7 @@ def test_invalid_attributes_rejected(key,value):
     with pytest.raises(e.EditError):e.compile_changes(row,tpl,{key:[{'value':value}]})
 def test_metadata_and_five_bullets_validation():
     pk=seed(tpl=rich());row,tpl=s.context(pk)
-    for changes in ({'item_name':[{'value':'New','marketplace_id':MARKETS['UK']}]},{'item_name':[{'value':'New','language_tag':'en_GB'}]},{'bullet_point':[{'value':'Only one'}]},{'bullet_point':[{'value':''} for _ in range(5)]}):
+    for changes in ({'item_name':[{'value':'New','marketplace_id':MARKETS['UK']}]},{'item_name':[{'value':'New','language_tag':'en_GB'}]},{'bullet_point':[{'value':''} for _ in range(5)]}):
         with pytest.raises(e.EditError):e.compile_changes(row,tpl,changes)
     assert e.compile_changes(row,tpl,{'bullet_point':[{'value':'Point '+str(i)} for i in range(5)]})[2]['bullet_point']['characters']==[7]*5
 
@@ -138,7 +138,7 @@ def test_native_locale_schema_keeps_submission_values_and_chinese_help(monkeypat
     zh={'type':'object','properties':{'unit':{'type':'string','title':'单位','enum':['个'],'enumNames':['个'],'maxLength':50},'country':{'enum':['CN','DE'],'enumNames':['中国','德国']}}}
     localized=a.localized_annotations(native,zh)
     assert localized['properties']['unit']=={'type':'string','title':'单位','enum':['stück'],'enumNames':['Stück'],'maxLength':30}
-    assert localized['properties']['country']['enum']==['DE','CN'] and localized['properties']['country']['enumNames']==['德国','中国']
+    assert localized['properties']['country']['enum']==['DE','CN'] and localized['properties']['country']['enumNames']==['Deutschland','China']
     mock=MagicMock(side_effect=[{'locale':'de_DE','schema':native,'groups':{},'version':'v1'},{'locale':'zh_CN','schema':zh,'groups':{}}]);monkeypatch.setattr(a,'definition_document',mock)
     assert a.definition('DemoStoreA','DE','TEST')['locale']=='de_DE'
     assert mock.call_args_list[0].args[-1]=='de_DE'
@@ -193,7 +193,7 @@ def test_product_dimensions_preview_preserves_package_and_other_axes(monkeypatch
 def test_product_weight_missing_unit_and_positive_value(monkeypatch):
     tpl=rich();tpl['schema']['properties']['item_weight']={'type':'array','items':{'type':'object','required':['unit','value'],'properties':{'unit':{'type':'string','enum':['grams','kilograms']},'value':{'type':'number'}}}}
     pk,data,calls,cache=fixture_remote(monkeypatch,tpl=tpl);row,t=s.context(pk)
-    assert next(f for f in read(pk)['edit_fields'] if f['key']=='item_weight')['section']=='basic'
+    assert next(f for f in read(pk)['edit_fields'] if f['key']=='item_weight')['section']=='details'
     for v in ({'value':1},{'value':1,'unit':'centimeters'},{'value':0,'unit':'grams'}):
         with pytest.raises(e.EditError):e.compile_changes(row,t,{'item_weight':[v]})
     p=s.prepare(pk,EditorPreview(expected_version=read(pk)['version'],changes={'item_weight':[{'value':250,'unit':'grams'}]}));assert p['can_submit'] and calls[-1][0][0]['path']=='/attributes/item_weight'

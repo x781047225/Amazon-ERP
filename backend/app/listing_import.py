@@ -130,10 +130,10 @@ def scan_windowed(store,market,cutoff,directory,progress=lambda **kw:None,start=
         state['expected']=latest
     state['scan_done']=True;write_json(path,state);return state
 
-def ensure_template(store,market,pt):
+def ensure_template(store,market,pt,native_options=False):
     with Session() as db:
         cached=db.scalar(select(ListingTemplate).where(ListingTemplate.store==store,ListingTemplate.marketplace==market,ListingTemplate.product_type==pt,ListingTemplate.locale==remote.LOCALES[market]).order_by(ListingTemplate.fetched_at.desc()).limit(1))
-        if cached and timedelta(0)<=now()-cached.fetched_at<timedelta(hours=24):
+        if cached and (not native_options or cached.schema_data.get('x-erp-native-options')) and timedelta(0)<=now()-cached.fetched_at<timedelta(hours=24):
             with Session.begin() as tx:
                 for row in tx.scalars(select(Listing).where(Listing.store==store,Listing.marketplace==market,Listing.product_type==pt)):row.template_id=cached.id;row.template_error=None
             return 'cached'

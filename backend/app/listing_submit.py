@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from datetime import timedelta
 from sqlalchemy import select
 from .db import Session
-from .models import Listing,ListingTemplate,ListingSubmission,ListingEvent,now
+from .models import Listing,ListingTemplate,ListingSubmission,ListingDraft,ListingEvent,now
 from .amazon import redis,AmazonError
 from .settings import MARKETS
 from . import listing_amazon,listing_service,listing_business as business
@@ -69,7 +69,16 @@ def prepare(pk,body,kind='attributes'):
         if selected_attrs(row.attributes,keys)!=selected_attrs(latest['attributes'],keys):raise EditConflict('这些字段已被外部修改，请同步后核对：'+ '、'.join(FIELDS.get(k,k) for k in keys if row.attributes.get(k)!=latest['attributes'].get(k)))
         proposed,diff,counts,warnings=compile_changes(fresh,template,body.changes)
         final={k:[x for x in latest['attributes'].get(k,[]) if not scope(x,row.marketplace)]+v for k,v in proposed.items()}
-        patches=[{'op':'replace','path':'/attributes/'+k,'value':v} for k,v in final.items()]
+        patches=[]
+        for k,v in final.items():
+            if v:patches.append({'op':'replace','path':'/attributes/'+k,'value':v})
+            else:
+                old=[x for x in latest['attributes'].get(k,[]) if scope(x,row.marketplace)]
+                selectors=template.schema_data.get('properties',{}).get(k,{}).get('selectors',[])
+                deletion=[{s:x[s] for s in selectors if s in x} for x in old] if selectors else old
+                if not deletion or any(not entry for entry in deletion):raise EditError('无法确定删除目标，请同步并核对属性选择器。')
+                patches.append({'op':'delete','path':'/attributes/'+k,'value':deletion})
+                final[k]=None
         before=selected_attrs(latest['attributes'],final)
     else:
         p=business.pricing(fresh)
@@ -104,12 +113,16 @@ def prepare(pk,body,kind='attributes'):
     # Amazon rejects merge in VALIDATION_PREVIEW. Validate the resulting ALL offer
     # using replace, but retain narrow merge patches for the user's actual confirmation.
     validation_patches=[{'op':'replace','path':'/attributes/purchasable_offer','value':[copy.deepcopy(target)]}] if kind=='price' else patches
-    validation=patch_listing(row.store,row.marketplace,row.sku,row.product_type,validation_patches,preview=True)
+    validation=patch_listing(row.store,row.marketplace,row.sku,row.product_type,validation_patches,preview=True,**({'validated_attributes':set(proposed)} if kind=='attributes' else {}))
     issues=validation.get('issues') or []
     valid=validation['status']=='VALID' and not any(i.get('severity')=='ERROR' for i in issues)
     uid=str(uuid4());expires=now()+timedelta(minutes=15)
     data={'owner':preview_owner(),'id':uid,'listing_pk':row.id,'kind':kind,'store':row.store,'marketplace':row.marketplace,'sku':row.sku,'asin':row.asin,'product_type':row.product_type,'before':before,'proposed':final,'patches':patches,'expires_at':expires.isoformat(),'valid':valid}
-    if kind=='attributes':data['attribute_language']=listing_amazon.ATTRIBUTE_LANGUAGES[row.marketplace]
+    if kind=='attributes':
+        data['attribute_language']=listing_amazon.ATTRIBUTE_LANGUAGES[row.marketplace]
+        data['template_digest']=digest(template.schema_data)
+        data['scoped_changes']=proposed
+        data['draft_changes']=copy.deepcopy(body.changes)
     if kind=='price':data['price_fingerprint']=p['fingerprint']
     if valid:redis.set(PREFIX+uid,as_json(data),ex=900)
     return {'preview_id':uid if valid else None,'can_submit':valid,'expires_at':expires,'store':row.store,'marketplace':row.marketplace,'sku':row.sku,'diff':diff,'counts':counts,'warnings':warnings,'issues':issues}
@@ -128,7 +141,8 @@ def submit(pk,preview_id):
     p=json.loads(raw)
     if p.get('owner')!=preview_owner():raise EditError('此预览不属于当前用户或 Token，请重新预览。')
     if p['listing_pk']!=pk or not p['valid']:raise EditError('预览与当前商品不一致。')
-    row,_=context(pk)
+    row,current_template=context(pk)
+    if p['kind']=='attributes' and p.get('template_digest') and (not current_template or digest(current_template.schema_data)!=p['template_digest']):raise EditConflict('模板已变化，请重新预览。')
     if p['kind']=='attributes' and row.marketplace=='BE' and p.get('attribute_language')!=listing_amazon.ATTRIBUTE_LANGUAGES['BE']:
         redis.delete(PREFIX+preview_id);raise EditConflict('比利时站文字语言已修正，请刷新编辑页面后重新预览。')
     lock=redis.lock('erp:listing:write:'+str(pk),timeout=600,blocking_timeout=0,thread_local=False)
@@ -149,7 +163,7 @@ def submit(pk,preview_id):
             db.add(ListingSubmission(id=preview_id,listing_pk=pk,kind=p['kind'],status='submitting',product_type=p['product_type'],before=p['before'],proposed=p['proposed'],patches=p['patches'],message='正在等待亚马逊响应。'))
             record(db,pk,'amazon_submit',{'submission_id':preview_id,'status':'submitting','fields':list(p['before'])})
         try:
-            response=patch_listing(row.store,row.marketplace,row.sku,row.product_type,p['patches'],preview=False)
+            response=patch_listing(row.store,row.marketplace,row.sku,row.product_type,p['patches'],preview=False,**({'validated_attributes':set(p['proposed'])} if p['kind']=='attributes' else {}))
             status='accepted' if response['status']=='ACCEPTED' else 'rejected'
             message='亚马逊已受理，正在核对回读；受理不等于详情页已生效。' if status=='accepted' else '亚马逊未接受修改，请查看问题明细。'
         except PatchRejected as e:response=None;status='rejected';message=str(e)
@@ -157,6 +171,11 @@ def submit(pk,preview_id):
             response=None;status='unknown';message=str(e) if isinstance(e,AmazonError) else '提交响应中断，结果待核对；没有自动重试。'
         with Session.begin() as db:
             s=db.get(ListingSubmission,preview_id);s.status=status;s.response=response;s.message=message
+            if status=='accepted' and p['kind']=='attributes':
+                draft=db.get(ListingDraft,pk)
+                if draft:
+                    remaining={k:v for k,v in draft.changes.items() if v!=p.get('draft_changes',p.get('scoped_changes',{})).get(k)}
+                    if remaining!=draft.changes:draft.changes=remaining;draft.revision+=1;draft.saved_at=now()
         redis.delete(PREFIX+preview_id)
         if status=='accepted':return verify(pk,preview_id,locked=True)
         with Session() as db:return result(db.get(ListingSubmission,preview_id))

@@ -83,7 +83,7 @@ def load_template(pk:int):
         if not row:raise HTTPException(404,'Listing 不存在')
         store,market,pt=row.store,row.marketplace,row.product_type
     from .listing_import import ensure_template
-    try:ensure_template(store,market,pt)
+    try:ensure_template(store,market,pt,native_options=True)
     except AmazonError as e:
         with Session.begin() as db:
             row=db.get(Listing,pk)
@@ -194,7 +194,35 @@ def discard_price(pk:int,body:Discard):
 
 class EditorPreview(BaseModel):
     expected_version:int=Field(ge=1)
-    changes:dict[str,list[dict]]=Field(min_length=1,max_length=len(FIELDS))
+    changes:dict[str,list[dict]]=Field(min_length=1,max_length=500)
+class EditorState(BaseModel):
+    changes:dict[str,list[dict]]=Field(default_factory=dict,max_length=500)
+class EditorDraft(EditorState):
+    expected_version:int=Field(ge=1)
+    expected_draft_revision:int=Field(ge=0)
+    rebase_fields:list[str]=Field(default_factory=list,max_length=500)
+
+@router.post('/{pk}/editor/resolve')
+def resolve_editor(pk:int,body:EditorState):
+    from .listing_editor import local_check
+    from .listing_submit import context
+    def run():
+        row,template=context(pk)
+        return local_check(row,template,body.changes)
+    return submit_errors(run)
+
+@router.post('/{pk}/editor/draft')
+def editor_draft(pk:int,body:EditorDraft):
+    from .listing_editor import save_editor_draft
+    from .models import ListingTemplate
+    def run():
+        with Session.begin() as db:
+            row=db.scalar(select(Listing).where(Listing.id==pk).with_for_update())
+            if not row:raise HTTPException(404,'Listing 不存在')
+            template=db.get(ListingTemplate,row.template_id) if row.template_id else None
+            return save_editor_draft(db,row,template,body)
+    return submit_errors(run)
+
 class DirectPricePreview(BaseModel):
     expected_fingerprint:str=Field(min_length=64,max_length=64)
     price:StrictStr
@@ -311,3 +339,13 @@ def price_job(pk:int,sid:UUID):
 def listing_logs(pk:int,page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
     from .listing_audit import page as audit_page
     with Session() as db:return audit_page(db,pk,page,page_size)
+
+@router.get('/{pk}/variations')
+def variation_family(pk:int,sku:str=Query('',max_length=200)):
+    from .listing_variations import family
+    def run():
+        with Session() as db:
+            row=db.get(Listing,pk)
+            if not row:raise HTTPException(404,'Listing 不存在')
+            return family(db,row,sku.strip())
+    return submit_errors(run)

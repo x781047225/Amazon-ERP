@@ -81,10 +81,6 @@ def localized_annotations(native,translated):
     if isinstance(out,dict) and isinstance(translated,dict):
         for key in ('title','description'):
             if isinstance(translated.get(key),str):out[key]=translated[key]
-        if isinstance(out.get('enum'),list) and isinstance(translated.get('enum'),list):
-            names=translated.get('enumNames',translated['enum'])
-            pairs={str(v):names[i] for i,v in enumerate(translated['enum']) if i<len(names)}
-            out['enumNames']=[pairs.get(str(v),(out.get('enumNames') or out['enum'])[i]) for i,v in enumerate(out['enum'])]
         for key,value in list(out.items()):
             if isinstance(value,(dict,list)) and key not in ('enum','enumNames'):
                 out[key]=localized_annotations(value,translated.get(key))
@@ -100,4 +96,5 @@ def definition(store,market,product_type):
         native['schema']=localized_annotations(native['schema'],translated['schema'])
         native['groups']=localized_annotations(native['groups'],translated['groups'])
     except AmazonError:pass
+    native['schema']['x-erp-native-options']=True
     return native

@@ -1,7 +1,7 @@
 """Narrow Listings PATCH transport; called only by preview or confirmed submission.
 No automatic retry after an actual write: a timeout can mean Amazon received it.
 """
-import time
+import time,re
 from urllib.parse import quote
 import requests
 from .amazon import AmazonError,redis,token,STORES,MARKETS,build_request_proxies
@@ -11,13 +11,17 @@ from .listing_amazon import LOCALES
 class PatchRejected(AmazonError):pass
 class PatchUnknown(AmazonError):pass
 
-def patch_listing(store,market,sku,product_type,patches,preview=False):
-    if not patches or len(patches)>len(FIELDS)+1:raise PatchRejected('提交字段数量无效。')
+def patch_listing(store,market,sku,product_type,patches,preview=False,validated_attributes=None):
+    if not patches or len(patches)>500:raise PatchRejected('提交字段数量无效。')
     for p in patches:
+        if validated_attributes is not None:
+            path=p.get('path','');key=path.removeprefix('/attributes/')
+            if not re.fullmatch(r'/attributes/[a-zA-Z0-9_]+',path) or key not in validated_attributes or p.get('op') not in ('replace','delete') or not isinstance(p.get('value'),list) or not p['value'] or not all(isinstance(v,dict) for v in p['value']):raise PatchRejected('提交未通过模板字段范围检查。')
+            continue
         if p.get('path')=='/attributes/purchasable_offer' and (p.get('op')=='merge' or (preview and p.get('op')=='replace')):
             for o in p.get('value',[]):
                 if (p['op']=='merge' and set(o)-{'marketplace_id','currency','audience','our_price','discounted_price'}) or o.get('audience')!='ALL' or o.get('marketplace_id')!=MARKETS[market]:raise PatchRejected('调价只允许修改本站点普通买家售价与促销。')
-        elif p.get('op')!='replace' or p.get('path') not in {'/attributes/'+k for k in FIELDS}:raise PatchRejected('提交包含未开放的属性。')
+        elif p.get('path')=='/attributes/purchasable_offer' or p.get('op')!='replace' or p.get('path') not in {'/attributes/'+k for k in FIELDS}:raise PatchRejected('提交包含未开放的属性。')
     access=token(store);config=STORES[store]
     key='erp:listing:patch:'+store
     while True:

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-const emit=defineEmits(['open-ads'])
+const emit=defineEmits(['open-ads','open-listing','back','listing-updated'])
 import {can} from './session'
 import {useTableWidths} from './tableWidths'
 const tableWidths=useTableWidths('ListingPanel')
 
-const props=defineProps<{initialStore?:string}>()
-import {ref,reactive,computed,onMounted,onBeforeUnmount,onActivated,watch} from 'vue'
+const props=defineProps<{initialStore?:string,listingId?:number}>()
+import {ref,reactive,computed,onMounted,onBeforeUnmount,onActivated,watch,provide} from 'vue'
 import {ElMessage} from 'element-plus'
 import {Search,Refresh,ArrowLeft,Box,InfoFilled,TopRight} from '@element-plus/icons-vue'
 import {pendingPrice,trackPriceJobs} from './priceJobs'
@@ -24,7 +24,8 @@ const feeUnit=(unit:string)=>({centimeters:'cm',millimeters:'mm',meters:'m',inch
 import ListingValue from './ListingValue.vue'
 import ListingLog from './ListingLog.vue'
 const logRow=ref<Listing|null>(null)
-import ListingEditorField from './ListingEditorField.vue'
+import {isolateInput,valueAt,replaceAt,sameValue,normalizeEmptyInputs} from './listingEditorValues'
+import ListingAttributeEditor from './ListingAttributeEditor.vue'
 import ListingSubmitPreview from './ListingSubmitPreview.vue'
 import ListingEditorRead from './ListingEditorRead.vue'
 import CopyValue from './CopyValue.vue'
@@ -49,20 +50,20 @@ const priceRow=ref<Listing|null>(null),arrivalRow=ref<Listing|null>(null),stockB
 let arrivalPoll:ReturnType<typeof setTimeout>|undefined
 const rows=ref<Listing[]>([]),types=ref<string[]>([]),stores=ref<string[]>([]),markets=ref<string[]>([]),sampleCount=ref(0),total=ref(0),loading=ref(false),busy=ref(false),error=ref(''),selected=ref<ListingDetail|null>(null),section=ref('content'),preview=ref<SubmitPreview|null>(null)
 const filters=reactive({q:'',store:props.initialStore||'',marketplace:'',unlinked_only:false,sort_period:'today',sort_order:'desc',page:1,page_size:25}),form=ref<Record<string,any[]>>({}),baseline=ref<Record<string,any[]>>({})
-const checking=ref(false),previewError=ref('')
+const checking=ref(false),previewError=ref(''),submissionRefreshing=ref(false)
 let previewGeneration=0
 const edits=new Map<number,{data:ListingDetail,form:Record<string,any[]>,base:Record<string,any[]>}>()
 const typeNames:Record<string,string>={DISHWARE_PLACE_SETTING:'餐具套装',WATER_FLOTATION_DEVICE:'水上漂浮用品',COSTUME_HEADWEAR:'装扮帽饰',FOOD_STORAGE_BAG:'食品储存袋',SNOW_GLOBE:'雪景装饰品'}
 const marketNames:Record<string,string>={UK:'英国',DE:'德国',FR:'法国',IT:'意大利',ES:'西班牙',BE:'比利时',NL:'荷兰',PL:'波兰',SE:'瑞典',IE:'爱尔兰'}
 const time=(s:string|null)=>s?new Date(s).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'尚未获取'
 const clone=<T,>(x:T):T=>JSON.parse(JSON.stringify(x))
-const changes=computed(()=>Object.fromEntries((selected.value?.edit_fields||[]).filter(f=>f.editable&&JSON.stringify(form.value[f.key])!==JSON.stringify(baseline.value[f.key])).map(f=>[f.key,form.value[f.key]])))
+const changes=computed(()=>Object.fromEntries(Object.keys(form.value).map(k=>[k,normalizeEmptyInputs(form.value[k],baseline.value[k]||[],selected.value?.edit_fields.find(f=>f.key===k)?.schema||{})||[]] as [string,any[]]).filter(([k,value])=>!sameValue(value,baseline.value[k]||[]))))
 const dirty=computed(()=>!!Object.keys(changes.value).length)
 const arrivalRunning=computed(()=>arrivalBusy.value||rows.value.some(r=>['queued','running'].includes(r.arrivals.status)))
 const otherGroups=computed(()=>(selected.value?.groups||[]).filter(g=>!['shipping','safety_and_compliance'].includes(g.key)).map(g=>({...g,fields:g.fields.filter(f=>!selected.value!.edit_fields.some(e=>e.key===f.key))})).filter(g=>g.fields.length))
 const catalogSummary=computed(()=>selected.value?.catalog_data?.summaries?.[0])
 const images=computed(()=>{const all=selected.value?.catalog_data?.images?.flatMap(g=>g.images)||[];const seen=new Set<string>();return all.filter(i=>{if(!i.link?.startsWith('https://')||seen.has(i.variant))return false;seen.add(i.variant);return true}).slice(0,9)})
-async function api(path:string,body?:unknown){const response=await fetch('/api/listings'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-ERP-Client':'web'},body:body===undefined?undefined:JSON.stringify(body)});const data=await response.json();if(response.status===401)window.dispatchEvent(new Event('erp:unauthorized'));if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'操作失败，请检查输入');return data}
+async function api(path:string,body?:unknown){const response=await fetch('/api/listings'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-ERP-Client':'web'},body:body===undefined?undefined:JSON.stringify(body)});const raw=await response.text();let data;try{data=JSON.parse(raw)}catch{throw new Error(`服务器未返回有效数据（HTTP ${response.status}），请稍后重试`)};if(response.status===401)window.dispatchEvent(new Event('erp:unauthorized'));if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'操作失败，请检查输入');return data}
 const salesText=(r:Listing,k:string)=>`${r.sales.values[k]?.units??'—'}${r.sales.values[k]?.complete?'':'*'}`
 const priceText=(v:string|null)=>v===null?'—':Number(v).toFixed(2)
 const saleText=(r:Listing)=>r.pricing.sale_status==='expired'?'—':priceText(r.pricing.sale_price)
@@ -108,9 +109,17 @@ function rating(row:Listing){const r=ratingRows.value[row.id];return r?.asin===r
 function ratingTip(row:Listing){const r=rating(row);return r?.synced_at?`前台评分读取时间：${time(r.synced_at)}。与前台口径一致，可能合并变体评分。${r.error||''}`:r?.error||'正在读取前台评分；未获取的数据不按零计算'}
 onBeforeUnmount(()=>{if(ratingTimer)clearTimeout(ratingTimer)})
 function search(){filters.page=1;load()}
-function hydrate(data:ListingDetail){selected.value=data;baseline.value=Object.fromEntries(data.edit_fields.map(f=>[f.key,clone(f.value)]));form.value=clone(baseline.value)}
+function hydrate(data:ListingDetail){
+ if(selected.value?.id!==data.id)inputFeedback.value={}
+ selected.value=data;baseline.value=Object.fromEntries(data.edit_fields.map(f=>[f.key,clone(f.value)]));form.value=clone(baseline.value)
+ draftConflicts.value=(data.draft?.diff||[]).filter(d=>d.conflict).map(d=>d.key);draftAcknowledged.value=false
+ for(const [key,value] of Object.entries(data.draft?.changes||{}))if(Array.isArray(value))form.value[key]=clone(value)
+ for(const [path,status] of Object.entries(inputFeedback.value)){const [key,...parts]=path.split('.');if(key&&sameValue(valueAt(baseline.value[key],parts),status.value))inputFeedback.value[path]={...status,status:'verified',message:'已核对最新读取值'}}
+ draftStatus.value=data.draft?.saved_at?`草稿保存于 ${time(data.draft.saved_at)}`:'';scheduleResolve()
+}
 function stash(){if(!selected.value)return;if(dirty.value)edits.set(selected.value.id,{data:clone(selected.value),form:clone(form.value),base:clone(baseline.value)});else edits.delete(selected.value.id)}
-async function open(row:Listing){loading.value=true;try{const saved=edits.get(row.id);if(saved){selected.value=clone(saved.data);form.value=clone(saved.form);baseline.value=clone(saved.base)}else hydrate(await api('/'+row.id));section.value='content';error.value='';if(selected.value&&(!selected.value.template||selected.value.template_error)&&can('listing','operate'))await loadTemplate();if(selected.value?.asin&&(selected.value.catalog_error||!selected.value.catalog_notice||!selected.value.catalog_checked_at||Date.now()-new Date(selected.value.catalog_checked_at).getTime()>86400000)&&(!selected.value.catalog_data||selected.value.catalog_error||selected.value.catalog_notice)&&can('listing','operate'))await loadCatalog()}catch(e){ElMessage.error((e as Error).message)}finally{loading.value=false}}
+function open(row:Listing){emit('open-listing',row)}
+async function loadEditor(id:number){loading.value=true;try{hydrate(await api('/'+id));section.value='editor';error.value='';if(selected.value&&(!selected.value.template||!selected.value.template.native_options||selected.value.template_error)&&can('listing','operate'))await loadTemplate();if(selected.value?.asin&&(selected.value.catalog_error||!selected.value.catalog_notice||!selected.value.catalog_checked_at||Date.now()-new Date(selected.value.catalog_checked_at).getTime()>86400000)&&(!selected.value.catalog_data||selected.value.catalog_error||selected.value.catalog_notice)&&can('listing','operate'))await loadCatalog()}catch(e){ElMessage.error((e as Error).message)}finally{loading.value=false}}
 async function loadTemplate(){
  if(!selected.value||busy.value)return
  const id=selected.value.id,pending=clone(changes.value);busy.value=true
@@ -125,28 +134,101 @@ async function loadCatalog(){
  catch(e){if(selected.value?.id===id)selected.value.catalog_error=(e as Error).message;ElMessage.error((e as Error).message)}
  finally{busy.value=false}
 }
-async function canLeave(){if(busy.value||priceBusy.value){ElMessage.info('当前操作尚未结束，请稍候');return false}if(preview.value||priceRow.value||bulkPriceRows.value.length||linkRow.value||incomeRow.value){ElMessage.info('请先关闭提交预览或调价窗口');return false}stash();return true}
-defineExpose({canLeave})
-async function back(){if(await canLeave()){selected.value=null;load()}}
-async function refreshDetail(){if(!selected.value)return;const pending=clone(changes.value);busy.value=true;try{hydrate(await api('/'+selected.value.id+'/refresh',{}));for(const [key,v] of Object.entries(pending))form.value[key]=v;ElMessage.success(Object.keys(pending).length?'最新信息已读取，前端编辑已保留；请在提交预览核对差异':'最新信息已读取')}catch(e){ElMessage.error((e as Error).message)}finally{busy.value=false}}
+async function canLeave(){if(busy.value||draftSaving.value||priceBusy.value){ElMessage.info('当前操作尚未结束，请稍候');return false}if(preview.value||priceRow.value||bulkPriceRows.value.length||linkRow.value||incomeRow.value){ElMessage.info('请先关闭提交预览或调价窗口');return false}if(attributeEditor.value&&!(await attributeEditor.value.saveChildren()))return false;if(dirty.value&&!(await saveEditorDraft()))return false;stash();return true}
+defineExpose({canLeave,refresh:()=>load(true)})
+async function back(){if(props.listingId){emit('back');return}if(await canLeave()){selected.value=null;load()}}
+async function refreshDetail(){if(!selected.value)return;if(dirty.value&&!(await saveEditorDraft()))return;const pending=clone(changes.value);busy.value=true;try{hydrate(await api('/'+selected.value.id+'/refresh',{}));for(const [key,v] of Object.entries(pending))form.value[key]=v;ElMessage.success(Object.keys(pending).length?'最新信息已读取，前端编辑已保留；请在提交预览核对差异':'最新信息已读取')}catch(e){ElMessage.error((e as Error).message)}finally{busy.value=false}}
 function closePreview(){previewGeneration++;preview.value=null;checking.value=false;previewError.value='';busy.value=false}
 async function showPreview(){
  if(!selected.value||!dirty.value)return
+ if(Object.entries(inputFeedback.value).some(([path,s])=>['accepted','unknown','submitting'].includes(s.status)&&path.split('.')[0]! in changes.value)){ElMessage.warning('有单项提交尚待核对，请先刷新商品信息或核对提交记录');return}
+ if(draftConflicts.value.length&&!draftAcknowledged.value){ElMessage.warning('草稿涉及的线上属性已变化，请先核对冲突');return}
+ if(!(await saveEditorDraft()))return
  const generation=++previewGeneration,d=selected.value,pending=clone(changes.value)
  previewError.value='';checking.value=true;busy.value=true
- preview.value={preview_id:null,can_submit:false,expires_at:'',store:d.store,marketplace:d.marketplace,sku:d.sku,counts:{},warnings:[],issues:[],diff:Object.entries(pending).map(([key,value])=>{const f=d.edit_fields.find(f=>f.key===key)!;return {key,label:f.label,before:clone(baseline.value[key]),after:value,schema:f.schema}})}
+ preview.value={preview_id:null,can_submit:false,expires_at:'',store:d.store,marketplace:d.marketplace,sku:d.sku,counts:{},warnings:[],issues:[],diff:Object.entries(pending).map(([key,value])=>{const f=d.edit_fields.find(f=>f.key===key);return {key,label:f?.label||key,before:clone(baseline.value[key]),after:value,schema:f?.schema||null}})}
  try{const result=await api('/'+d.id+'/preview',{expected_version:d.version,changes:pending});if(generation===previewGeneration)preview.value=result}
  catch(e){if(generation===previewGeneration)previewError.value=(e as Error).message}
  finally{if(generation===previewGeneration){checking.value=false;busy.value=false}}
 }
 
-async function submitted(result:Submission){if(!selected.value)return;selected.value.submissions=[result,...selected.value.submissions.filter(s=>s.id!==result.id)];if(['accepted','verified'].includes(result.status)){try{const data=await api('/'+selected.value.id);edits.delete(selected.value.id);hydrate(data);await load()}catch(e){ElMessage.warning('提交已记录，但页面刷新失败；请到提交记录核对。')}}}
+const attributeEditor=ref<InstanceType<typeof ListingAttributeEditor>|null>(null),familyDirty=ref(false)
+const inputFeedback=ref<Record<string,{status:string,message:string,value:any}>>({})
+provide('listing-input-feedback',inputFeedback)
+async function submitInput(path:string){
+ if(!selected.value||busy.value||draftSaving.value)return
+ const d=selected.value,[key,...parts]=path.split('.'),field=d.edit_fields.find(f=>f.key===key)
+ if(!key||!field?.schema||!field.editable)return
+ if(Object.entries(inputFeedback.value).some(([path,s])=>path.split('.')[0]===key&&['accepted','unknown','submitting'].includes(s.status))){ElMessage.warning('此属性已经提交，请先核对提交记录或刷新商品信息');return}
+ if(draftConflicts.value.includes(key)&&!draftAcknowledged.value){ElMessage.warning('请先核对此属性的草稿冲突');return}
+ const pending=clone(changes.value),before=clone(baseline.value[key]||[]),inputValue=valueAt(form.value[key],parts)
+ let sentRequest=false
+ try{
+  const isolated=normalizeEmptyInputs(isolateInput(before,form.value[key],parts,field.schema),before,field.schema)||[]
+  if(!(await saveEditorDraft()))return
+  busy.value=true;inputFeedback.value[path]={status:'submitting',message:'正在校验并提交…',value:inputValue}
+  const p=await api('/'+d.id+'/preview',{expected_version:d.version,changes:{[key]:isolated}})
+  if(!p.can_submit||!p.preview_id)throw new Error(p.issues?.map((i:any)=>i.message).join('；')||'校验未通过；有关联必填项时请使用“预览并提交”')
+  sentRequest=true
+  const result=await api('/'+d.id+'/submit',{preview_id:p.preview_id,confirmed:true})
+  inputFeedback.value[path]={status:result.status,message:result.message||result.status,value:inputValue}
+  d.submissions=[result,...d.submissions.filter(s=>s.id!==result.id)]
+  if(result.status==='verified'){
+   const data=await api('/'+d.id);hydrate(data)
+   // Restore all other edits; only the clicked leaf adopts the verified value.
+   const verified=clone(baseline.value[key]||[])
+   for(const [k,v] of Object.entries(pending))form.value[k]=v
+   form.value[key]=replaceAt(pending[key],parts,valueAt(verified,parts))
+   if(sameValue(form.value[key],verified))form.value[key]=verified
+   await saveEditorDraft(false,[key])
+  }
+ }catch(e){inputFeedback.value[path]={status:sentRequest?'unknown':'rejected',message:sentRequest?'提交或回读中断，请到提交记录核对结果，避免重复提交。':(e as Error).message,value:inputValue}}
+ finally{busy.value=false}
+}
+
+async function submitted(result:Submission){
+ if(!selected.value)return
+ selected.value.submissions=[result,...selected.value.submissions.filter(s=>s.id!==result.id)]
+ if(['accepted','verified'].includes(result.status)){
+  submissionRefreshing.value=true;busy.value=true
+  try{const data=await api('/'+selected.value.id);edits.delete(selected.value.id);hydrate(data)}
+  catch(e){ElMessage.warning('提交已记录，但页面刷新失败；请到提交记录核对。')}
+  finally{submissionRefreshing.value=false;closePreview();ElMessage.success(result.message||'修改已提交');emit('listing-updated')}
+ }
+}
 async function verify(s:Submission){if(!selected.value)return;busy.value=true;try{const result=await api(`/${selected.value.id}/submissions/${s.id}/verify`,{});selected.value.submissions=selected.value.submissions.map(x=>x.id===result.id?result:x);ElMessage.info(result.message)}catch(e){ElMessage.error((e as Error).message)}finally{busy.value=false}}
-function legacy(){if(!selected.value?.draft)return;for(const [k,v] of Object.entries(selected.value.draft.changes)){if(selected.value.edit_fields.some(f=>f.key===k&&f.editable))form.value[k]=clone(v as any[])}ElMessage.info('旧版内容已载入前端，请预览后再决定提交')}
-function beforeUnload(e:BeforeUnloadEvent){if(dirty.value||edits.size||busy.value||priceEditing.value||priceBusy.value||bulkPriceRows.value.length){e.preventDefault();e.returnValue=''}}
+const draftSaving=ref(false),draftStatus=ref(''),draftConflicts=ref<string[]>([]),draftAcknowledged=ref(false)
+const editorIssues=ref<{fields:string[],message:string,path:string}[]>([]),resolving=ref(false)
+let resolveTimer:ReturnType<typeof setTimeout>|undefined,resolveSequence=0
+function scheduleResolve(){
+ if(resolveTimer)clearTimeout(resolveTimer)
+ const seq=++resolveSequence
+ if(!selected.value)return
+ resolveTimer=setTimeout(async()=>{
+  const id=selected.value?.id;if(!id)return
+  const pending=clone(changes.value);resolving.value=true
+  try{const result=await api(`/${id}/editor/resolve`,{changes:pending});if(seq!==resolveSequence||selected.value?.id!==id)return
+   selected.value.edit_fields=result.fields;editorIssues.value=result.issues
+   for(const field of result.fields){if(!(field.key in baseline.value))baseline.value[field.key]=clone(field.value);if(!(field.key in form.value))form.value[field.key]=clone(field.value)}
+  }catch(e){if(seq===resolveSequence)ElMessage.warning('关联检查失败：'+(e as Error).message)}
+  finally{if(seq===resolveSequence)resolving.value=false}
+ },350)
+}
+watch(form,()=>{scheduleResolve();if(selected.value)draftStatus.value=JSON.stringify(changes.value)!==JSON.stringify(selected.value.draft?.changes||{})?'有尚未保存的修改':selected.value.draft?.saved_at?`草稿已保存 ${time(selected.value.draft.saved_at)}`:'暂无未提交修改'},{deep:true})
+async function saveEditorDraft(clear=false,rebase:string[]=[]){
+ if(!selected.value||draftSaving.value)return false
+ const id=selected.value.id;draftSaving.value=true
+ try{
+  const result=await api(`/${id}/editor/draft`,{expected_version:selected.value.version,expected_draft_revision:selected.value.draft?.revision||0,changes:clear?{}:changes.value,rebase_fields:[...new Set([...rebase,...(draftAcknowledged.value?draftConflicts.value:[])])]})
+  if(selected.value?.id===id){selected.value.draft={...result,diff:clear?[]:selected.value.draft?.diff||[]};draftStatus.value=`草稿已保存 ${time(result.saved_at)}`;if(clear){form.value=clone(baseline.value);draftConflicts.value=[];edits.delete(id)}}
+  return true
+ }catch(e){ElMessage.error((e as Error).message);return false}finally{draftSaving.value=false}
+}
+onBeforeUnmount(()=>{if(resolveTimer)clearTimeout(resolveTimer);resolveSequence++})
+function beforeUnload(e:BeforeUnloadEvent){if(familyDirty.value||dirty.value||edits.size||busy.value||priceEditing.value||priceBusy.value||bulkPriceRows.value.length){e.preventDefault();e.returnValue=''}}
 onActivated(()=>{if(props.initialStore&&filters.store!==props.initialStore){filters.store=props.initialStore;filters.page=1;load()}})
 function priceFinished(event:Event){const d=(event as CustomEvent).detail;for(const r of [...rows.value,...(selected.value?[selected.value]:[])]){if(r.id!==d.pk)continue;if(r.pending_price?.id===d.id)r.pending_price=null;if(d.pricing)r.pricing={...r.pricing,...d.pricing}}}
-onMounted(()=>{window.addEventListener('erp:price-finished',priceFinished);load();window.addEventListener('beforeunload',beforeUnload)})
+onMounted(()=>{window.addEventListener('erp:price-finished',priceFinished);if(props.listingId)void loadEditor(props.listingId);else void load();window.addEventListener('beforeunload',beforeUnload)})
 onBeforeUnmount(()=>{disposed=true;listingRequest++;window.removeEventListener('erp:price-finished',priceFinished);window.removeEventListener('beforeunload',beforeUnload);if(arrivalPoll)clearTimeout(arrivalPoll)})
 </script>
 <template>
@@ -156,9 +238,9 @@ onBeforeUnmount(()=>{disposed=true;listingRequest++;window.removeEventListener('
  <ListingArrivalDialog :row="arrivalRow" @close="arrivalRow=null"/>
  <ListingBulkPriceDialog v-if="bulkPriceRows.length" :rows="bulkPriceRows" @close="bulkPriceRows=[]" @saved="load()" @busy="v=>priceBusy=v"/>
  <ListingPriceDialog :row="priceRow" @close="priceRow=null" @saved="load()" @editing="v=>priceEditing=v" @busy="v=>priceBusy=v"/>
- <ListingSubmitPreview :preview="preview" :checking="checking" :validation-error="previewError" :listing-id="selected?.id||0" @close="closePreview" @submitted="submitted" @busy="v=>busy=v"/>
+ <ListingSubmitPreview :preview="preview" :checking="checking" :validation-error="previewError" :listing-id="selected?.id||0" @close="closePreview" @submitted="submitted" @busy="v=>busy=v||submissionRefreshing"/>
  <el-alert v-if="error" :title="error" type="error" class="error-alert" :closable="false"/>
- <template v-if="!selected">
+ <template v-if="!selected&&!listingId">
  
  <div class="listing-stats"><span>已导入 <b>{{sampleCount}}</b> 个 Listing</span><span>当前筛选 <b>{{total}}</b> 个</span></div>
  <section class="panel listing-results" :style="{'--listing-sticky-top':listingHeaderTop+'px'}"><form ref="listingFilters" class="filters listing-filters" @submit.prevent="search"><el-input v-model="filters.q" class="keyword" placeholder="搜索 SKU / ASIN / 标题 / 品名" clearable :prefix-icon="Search"/><el-select v-model="filters.store" :value-on-clear="''" aria-label="店铺筛选" placeholder="全部店铺" clearable style="width:150px" @change="search"><el-option v-for="store in stores" :key="store" :value="store" :label="store"/></el-select><el-select v-model="filters.marketplace" :value-on-clear="''" aria-label="站点筛选" placeholder="全部站点" clearable style="width:130px" @change="search"><el-option v-for="market in markets" :key="market" :value="market" :label="`${marketNames[market]||market} · ${market}`"/></el-select><el-select v-model="filters.sort_period" aria-label="排序指标" style="width:145px" @change="search"><el-option v-for="(label,k) in {today:'今日销量',yesterday:'昨日销量','7':'7天销量','14':'14天销量','30':'30天销量',fba_available:'FBA可售库存'}" :key="k" :value="k" :label="label"/></el-select><el-select v-model="filters.sort_order" aria-label="排序方向" style="width:100px" @change="search"><el-option value="desc" label="降序"/><el-option value="asc" label="升序"/></el-select><el-button type="primary" native-type="submit">查询</el-button><el-checkbox v-model="filters.unlinked_only" @change="search" title="仅展示没有关联标品的 Listing">未关联</el-checkbox><el-button v-if="can('listing','operate')" :disabled="!checked.some(selectablePrice)||loading" @click="openBulkPrice">批量调价{{checked.length?`（${checked.length}）`:''}}</el-button><el-button v-if="can('listing','operate')" :disabled="!checked.length||loading" @click="bulkLinkRows=clone(checked)">批量关联{{checked.length?`（${checked.length}）`:''}}</el-button><el-button @click="Object.assign(filters,{q:'',store:props.initialStore||'',marketplace:'',unlinked_only:false,sort_period:'today',sort_order:'desc',page:1});load()">重置</el-button><el-button :icon="Refresh" @click="load()">刷新列表</el-button><TableReset table-key="ListingPanel/table-1"/></form>
@@ -173,27 +255,26 @@ onBeforeUnmount(()=>{disposed=true;listingRequest++;window.removeEventListener('
 <el-table-column column-key="adsCost" class-name="listing-metric-cell" align="center" label="昨｜7｜14｜30天广告费" :width="columnWidths.adsCost||255"><template #default="{row}"><div class="metric-stack"><el-tooltip :content="row.fees?.advertising?.note||'请先同步广告日报'"><div class="metric-values"><template v-for="(k,i) in ['yesterday','7','14','30']"><i v-if="i">｜</i>{{row.fees?.advertising?.values?.[k]?.amount==null?'—':Number(row.fees.advertising.values[k].amount).toFixed(2)}}</template></div></el-tooltip><div class="metric-notes"><div class="cell-sub">{{row.fees?.advertising?.currency||''}} · SP 商品推广</div><div class="cell-sub" v-if="!row.fees?.advertising?.values?.['30']?.complete">日报待补齐</div></div></div></template></el-table-column>
 <el-table-column column-key="actions" label="操作" :width="Math.max(columnWidths.actions||270,270)" fixed="right"><template #default="{row}"><el-button type="primary" link @click.stop="open(row)">{{can('listing','operate')?'编辑':'查看'}}</el-button><el-button type="primary" link v-if="can('listing','operate')" @click.stop="linkRow=row">关联</el-button><el-button type="primary" link @click.stop="incomeRow=row">计算</el-button><el-button type="primary" link v-if="can('advertising')" @click.stop="emit('open-ads',row)">广告</el-button><el-button type="primary" link @click.stop="logRow=row">日志</el-button></template></el-table-column><template #empty><el-empty description="没有匹配的 Listing"/></template></el-table></template><div class="listing-pagination"><AppPagination v-model:current-page="filters.page" :total="total" @change="load()" v-model:page-size="filters.page_size"/></div></section>
  </template>
- <template v-else>
- <div class="listing-detail-toolbar"><el-button :icon="ArrowLeft" @click="back">返回列表</el-button><div class="ld-actions"><span class="muted">{{dirty?`前端有 ${Object.keys(changes).length} 项未提交编辑`:'当前为亚马逊读取信息'}}</span><el-button type="primary" :loading="busy" :disabled="!dirty||!can('listing','operate')" @click="showPreview">提交预览</el-button></div></div>
+ <template v-else-if="selected">
+ <div class="listing-detail-toolbar"><el-button :icon="ArrowLeft" @click="back">返回列表</el-button><div class="ld-actions"><span class="muted">{{dirty?`有 ${Object.keys(changes).length} 项未提交修改`:'当前为亚马逊读取信息'}}</span><el-button type="primary" :loading="busy" :disabled="!dirty||!can('listing','operate')" @click="showPreview">提交预览</el-button></div></div>
  <div class="listing-hero panel"><el-image :src="selected.image_url" fit="contain" class="hero-image"/><div class="hero-copy"><div class="eyebrow">{{selected.store}} · {{marketNames[selected.marketplace]||selected.marketplace}}</div><div class="identifier-line"><h2>{{selected.sku}}</h2><CopyValue label="SKU" :value="selected.sku"/></div><div class="identifier-line muted"><span>ASIN：{{selected.asin||'未返回'}}</span><CopyValue label="ASIN" :value="selected.asin"/></div><div class="identifier-line muted"><span>FNSKU：{{selected.fnsku||'未返回'}}</span><CopyValue label="FNSKU" :value="selected.fnsku"/></div><p>{{selected.title}}</p><el-tag effect="plain">{{typeNames[selected.product_type]||selected.product_type}}</el-tag></div><div class="hero-meta"><span>最近读取</span><b>{{time(selected.synced_at)}}</b><span>当前属性 {{selected.attribute_count}} 项</span></div></div>
  <p v-if="!selected.template||selected.template_error" class="listing-note">{{busy?'正在加载品类编辑模板…':'品类编辑模板尚未就绪，请重试加载；也可在设置 → 同步数据中重新初始化 Listing。'}} <el-button v-if="can('listing','operate')" :loading="busy" @click="loadTemplate">加载编辑模板</el-button></p>
  <p v-if="selected.catalog_error||(!selected.catalog_data&&!selected.catalog_notice)" class="listing-note">目录资料包括图片、分类等，未就绪时不影响已加载模板的字段编辑。<el-button v-if="can('listing','operate')" :disabled="!selected.asin" :loading="busy" @click="loadCatalog">加载目录信息</el-button></p>
- <p class="listing-note">编辑内容只保留在当前页面会话，刷新或关闭页面会丢失未提交内容。同步后保留你的编辑；预览核对后才会提交。<el-button v-if="selected.draft&&Object.keys(selected.draft.changes).length" link @click="legacy">载入旧版未提交内容</el-button></p>
+ <p class="listing-note">草稿保存在 ERP，重新打开后继续编辑。绿色勾提交单项，多项修改可预览后提交。<el-button :loading="draftSaving" :disabled="busy||!can('listing','operate')" @click="saveEditorDraft()">保存草稿</el-button><el-button :disabled="busy||draftSaving||!can('listing','operate')" @click="saveEditorDraft(true)">放弃草稿</el-button><span>{{draftStatus}}</span></p>
  <p v-if="selected.catalog_notice&&!selected.catalog_error" class="muted">{{selected.catalog_notice}}</p>
  <el-alert v-if="selected.sync_error||selected.template_error||selected.catalog_error" :title="selected.sync_error||selected.template_error||selected.catalog_error||''" type="warning" :closable="false"/>
  <div class="panel listing-detail-body"><el-tabs v-model="section">
- <el-tab-pane label="基本信息" name="content"><div class="listing-tab-content"><el-descriptions :column="1" border><el-descriptions-item label="品牌">{{selected.brand}}</el-descriptions-item><el-descriptions-item label="ASIN 分类">{{catalogSummary?.browseClassification?.displayName||'未返回'}} · {{catalogSummary?.browseClassification?.classificationId||'—'}}</el-descriptions-item></el-descriptions><ListingEditorField v-for="field in selected.edit_fields.filter(f=>f.section==='basic')" :key="field.key" :field="field" :model-value="form[field.key]" :baseline="baseline[field.key]" :disabled="busy||!can('listing','operate')" @update:model-value="v=>form[field.key]=v"/></div></el-tab-pane>
- <el-tab-pane label="安全与合规" name="compliance"><div class="listing-tab-content"><ListingEditorField v-for="field in selected.edit_fields.filter(f=>f.section==='compliance')" :key="field.key" :field="field" :model-value="form[field.key]" :baseline="baseline[field.key]" :disabled="busy||!can('listing','operate')" @update:model-value="v=>form[field.key]=v"/></div></el-tab-pane>
- <el-tab-pane label="其他属性" name="attributes"><div class="listing-tab-content"><p class="muted">第一批开放基本信息及安全合规字段，其余属性暂时只读。</p><el-collapse><el-collapse-item v-for="group in otherGroups" :key="group.key" :title="group.title"><div v-for="field in group.fields" :key="field.key"><h3>{{field.label}}</h3><ListingValue :value="field.raw"/></div></el-collapse-item></el-collapse></div></el-tab-pane>
- <el-tab-pane label="价格与库存" name="offers"><div class="listing-tab-content"><el-button type="primary" v-if="can('listing','operate')" @click="priceRow=selected">调价</el-button><h3>当前报价</h3><ListingValue :value="selected.listing_data.offers"/><h3>可配送数量</h3><ListingValue :value="selected.listing_data.fulfillmentAvailability"/></div></el-tab-pane>
+ <el-tab-pane label="编辑商品信息" name="editor"><el-alert v-if="draftConflicts.length" title="以下草稿属性的线上值已变化，请核对后再提交" type="warning" :closable="false"><p>{{draftConflicts.map(k=>selected!.edit_fields.find(f=>f.key===k)?.label||k).join('、')}}</p><details v-for="key in draftConflicts" :key="key"><summary>{{selected.edit_fields.find(f=>f.key===key)?.label||key}}</summary><p>当前线上值</p><ListingValue :value="selected.attributes[key]"/><p>草稿内容</p><ListingValue :value="form[key]"/></details><el-checkbox v-model="draftAcknowledged">已核对，保留我的草稿修改</el-checkbox></el-alert><ListingAttributeEditor ref="attributeEditor" @busy="v=>busy=v" @dirty="v=>familyDirty=v" :detail="selected" :form="form" :baseline="baseline" :disabled="busy||draftSaving||!can('listing','operate')" :issues="editorIssues" :resolving="resolving" @submit="submitInput" @change="(key,value)=>form[key]=value"/></el-tab-pane>
  <el-tab-pane :label="`问题与状态 (${selected.issue_count})`" name="issues"><div class="listing-tab-content"><template v-if="true"><TableReset table-key="ListingPanel/table-2"/><el-table border data-width-key="ListingPanel/table-2" @header-dragend="(width: number, _old: number, column: any) => tableWidths.resize('table-2', width, column)" @header-contextmenu="(column: any, event: MouseEvent) => tableWidths.resetColumn('table-2', column, event)" :data="selected.listing_data.issues"><el-table-column :column-key="'severity'" prop="severity" label="级别" :width="tableWidths.width('table-2', 'severity', '100')"/><el-table-column :column-key="'code'" prop="code" label="编号" :width="tableWidths.width('table-2', 'code', '110')"/><el-table-column :column-key="'message'" :width="tableWidths.width('table-2', 'message', undefined)" prop="message" label="亚马逊说明"/></el-table></template><h3>父子与变体关系</h3><ListingValue :value="selected.listing_data.relationships"/></div></el-tab-pane>
  <el-tab-pane label="提交记录" name="submissions"><div class="listing-tab-content"><el-empty v-if="!selected.submissions.length" description="还没有正式提交记录"/><div v-for="record in selected.submissions" :key="record.id" class="submission-record"><div><strong>{{({submitting:'提交结果待确认',accepted:'已受理，待回读确认',verified:'回读已确认',rejected:'未接受',unknown:'结果待核对'} as Record<string,string>)[record.status]||record.status}}</strong> · {{time(record.created_at)}} <el-button v-if="record.status!=='rejected'" link :disabled="busy||!can('listing','operate')" @click="verify(record)">核对结果</el-button></div><p>{{record.message}}</p><p v-for="(issue,i) in record.response?.readback_issues||record.response?.issues||[]" :key="i">{{issue.code}} · {{issue.message}}</p><details><summary>查看本次提交内容</summary><div v-for="(v,key) in record.proposed" :key="key"><h3>{{selected.edit_fields.find(f=>f.key===key)?.label||key}}</h3><ListingEditorRead :value="v" :schema="selected.edit_fields.find(f=>f.key===key)?.schema"/></div></details></div></div></el-tab-pane>
  <el-tab-pane label="日志" name="history"><div class="listing-tab-content"><ListingLog v-if="section==='history'" :listing-id="selected.id"/></div></el-tab-pane>
  </el-tabs></div>
+ <div class="editor-footer"><span>{{draftStatus}} · {{Object.keys(changes).length}} 项待提交</span><el-button type="primary" :loading="busy" :disabled="!dirty||draftSaving||resolving||!can('listing','operate')" @click="showPreview">预览并提交</el-button></div>
  </template>
 <el-dialog :model-value="!!logRow" :title="'Listing 日志 · '+(logRow?.sku||'')" width="min(1280px, 96vw)" @close="logRow=null"><ListingLog v-if="logRow" :listing-id="logRow.id"/></el-dialog>
 </template>
-<style scoped>.listing-status-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.listing-rating{font-size:12px;color:#69877a;white-space:nowrap}.listing-public-link{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex-shrink:0;color:#69877a;border-radius:4px}.listing-public-link:hover{color:#217660;background:#edf5f1}
+<style scoped>
+.listing-detail-body{overflow:visible}.listing-detail-body :deep(.el-tabs__content){overflow:visible}.listing-detail-body :deep(.el-tab-pane){overflow:visible}.editor-footer{position:sticky;bottom:0;z-index:900;background:#fff;border-top:1px solid #dfe8e3;padding:14px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}.editor-footer>span{font-size:12px;color:#718679}.listing-status-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.listing-rating{font-size:12px;color:#69877a;white-space:nowrap}.listing-public-link{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex-shrink:0;color:#69877a;border-radius:4px}.listing-public-link:hover{color:#217660;background:#edf5f1}
 .listing-results{overflow:visible}
 .listing-results>.listing-filters{position:sticky;top:46px;z-index:902;background:white}
 .listing-results>.listing-table{overflow:visible}
@@ -206,7 +287,7 @@ onBeforeUnmount(()=>{disposed=true;listingRequest++;window.removeEventListener('
 
 .list-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.list-toolbar .el-button{margin-left:0}.identifier-line{display:flex;align-items:center;gap:3px;flex-wrap:wrap;overflow-wrap:anywhere}.identifier-line .order-link{text-align:left;min-width:0;overflow-wrap:anywhere;white-space:normal}.listing-product-copy{min-width:0;flex:1}.fnsku-line{margin-top:3px}.hero-copy>.identifier-line{margin-bottom:6px}.identity-summary{margin:18px 0}.listing-table :deep(th .cell){border-right:2px solid #d5e1d9}.listing-table :deep(.el-table__cell){border-right-color:#edf2ef}.resize-hint{font-size:11px}
 
-.listing-intro{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 24px;background:#eaf3ee;border:1px solid #dfebe3;border-radius:10px;margin-bottom:18px}.listing-intro b{font-size:15px;color:#315d48}.listing-intro p{font-size:12px;color:#71907c;margin:9px 0 0}.listing-stats{display:flex;gap:30px;font-size:12px;color:#819187;margin:22px 2px}.listing-stats b{font-size:18px;color:#355942;margin:0 5px}.listing-product{display:flex;gap:16px;align-items:center}.listing-thumb{width:68px;height:68px;flex-shrink:0;border:1px solid #edf1ed;border-radius:8px;background:#fff}.listing-title{font-size:12px;line-height:1.6;margin:7px 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.type-code{font-size:9px;overflow-wrap:anywhere;display:block}.listing-detail-toolbar{display:flex;justify-content:space-between;gap:12px;margin-bottom:18px;position:sticky;top:0;z-index:11;background:#f5f7f6;padding:12px 0}.ld-actions{display:flex;align-items:center;gap:10px}.ld-actions .el-button{margin-left:0}.listing-hero{display:flex;align-items:center;gap:22px;padding:24px}.hero-image{width:100px;height:100px;flex-shrink:0}.hero-copy{flex:1;min-width:0}.hero-copy h2{font-size:19px;margin:10px 0;overflow-wrap:anywhere}.hero-copy p{font-size:12px;line-height:1.7;margin:0 0 12px;color:#7a8d80}.hero-tags{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hero-meta{display:grid;gap:9px;font-size:10px;color:#8a9c8f;min-width:170px}.hero-meta b{font-size:12px;color:#536d5b;font-weight:500}.listing-note{font-size:11px;line-height:1.7;color:#88988d;margin:16px 4px}.listing-detail-body{padding:12px 24px}.listing-tab-content{padding:14px 0 24px;max-width:1250px;margin:0 auto}.section-caption{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:9px}.section-caption>span{font-size:11px;color:#92a095}.listing-tab-content h3{font-size:14px;color:#4f6b58;margin:24px 0 16px}.catalog-compare{padding-top:14px}.catalog-images{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}.catalog-images .el-image{height:100px;width:100px;border:1px solid #e9eee9;border-radius:8px}.diff-card{border:1px solid #e3eae5;border-radius:9px;margin-top:18px;overflow:hidden}.diff-title{display:flex;justify-content:space-between;align-items:center;background:#f6f9f7;padding:14px 18px;font-size:13px}.diff-columns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;padding:18px}.diff-columns>div{min-width:0;max-height:360px;overflow:auto}.diff-columns h4{font-size:11px;color:#8a9b90;margin:0 0 12px}.diff-actions{padding:0 18px 18px;text-align:right}@media(max-width:1100px){.hero-meta{display:none}.ld-actions>.muted{display:none}.listing-detail-body{padding:10px 16px}.section-caption{flex-wrap:wrap}}@media(max-width:760px){.listing-intro{align-items:flex-start;flex-direction:column}.listing-stats{gap:12px;flex-wrap:wrap}.listing-detail-toolbar{flex-wrap:wrap}.listing-hero{padding:16px;gap:12px}.hero-image{width:65px;height:65px}.hero-copy h2{font-size:15px}.diff-columns{grid-template-columns:1fr}.hero-tags>.muted{display:none}}
+.listing-intro{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 24px;background:#eaf3ee;border:1px solid #dfebe3;border-radius:10px;margin-bottom:18px}.listing-intro b{font-size:15px;color:#315d48}.listing-intro p{font-size:12px;color:#71907c;margin:9px 0 0}.listing-stats{display:flex;gap:30px;font-size:12px;color:#819187;margin:22px 2px}.listing-stats b{font-size:18px;color:#355942;margin:0 5px}.listing-product{display:flex;gap:16px;align-items:center}.listing-thumb{width:68px;height:68px;flex-shrink:0;border:1px solid #edf1ed;border-radius:8px;background:#fff}.listing-title{font-size:12px;line-height:1.6;margin:7px 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.type-code{font-size:9px;overflow-wrap:anywhere;display:block}.listing-detail-toolbar{display:flex;justify-content:space-between;gap:12px;margin-bottom:18px;position:sticky;top:46px;z-index:902;background:#f5f7f6;padding:12px 0}.ld-actions{display:flex;align-items:center;gap:10px}.ld-actions .el-button{margin-left:0}.listing-hero{display:flex;align-items:center;gap:22px;padding:24px}.hero-image{width:100px;height:100px;flex-shrink:0}.hero-copy{flex:1;min-width:0}.hero-copy h2{font-size:19px;margin:10px 0;overflow-wrap:anywhere}.hero-copy p{font-size:12px;line-height:1.7;margin:0 0 12px;color:#7a8d80}.hero-tags{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hero-meta{display:grid;gap:9px;font-size:10px;color:#8a9c8f;min-width:170px}.hero-meta b{font-size:12px;color:#536d5b;font-weight:500}.listing-note{font-size:11px;line-height:1.7;color:#88988d;margin:16px 4px}.listing-detail-body{padding:12px 24px}.listing-tab-content{padding:14px 0 24px;max-width:1250px;margin:0 auto}.section-caption{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:9px}.section-caption>span{font-size:11px;color:#92a095}.listing-tab-content h3{font-size:14px;color:#4f6b58;margin:24px 0 16px}.catalog-compare{padding-top:14px}.catalog-images{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}.catalog-images .el-image{height:100px;width:100px;border:1px solid #e9eee9;border-radius:8px}.diff-card{border:1px solid #e3eae5;border-radius:9px;margin-top:18px;overflow:hidden}.diff-title{display:flex;justify-content:space-between;align-items:center;background:#f6f9f7;padding:14px 18px;font-size:13px}.diff-columns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;padding:18px}.diff-columns>div{min-width:0;max-height:360px;overflow:auto}.diff-columns h4{font-size:11px;color:#8a9b90;margin:0 0 12px}.diff-actions{padding:0 18px 18px;text-align:right}@media(max-width:1100px){.hero-meta{display:none}.ld-actions>.muted{display:none}.listing-detail-body{padding:10px 16px}.section-caption{flex-wrap:wrap}}@media(max-width:760px){.listing-intro{align-items:flex-start;flex-direction:column}.listing-stats{gap:12px;flex-wrap:wrap}.listing-detail-toolbar{flex-wrap:wrap}.listing-hero{padding:16px;gap:12px}.hero-image{width:65px;height:65px}.hero-copy h2{font-size:15px}.diff-columns{grid-template-columns:1fr}.hero-tags>.muted{display:none}}
 .listing-table .identifier-line{flex-wrap:nowrap;white-space:nowrap;line-height:18px;height:18px}.listing-table .identifier-line .order-link{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;line-height:18px}.listing-table .identifier-line>span{overflow:hidden;text-overflow:ellipsis}.listing-table :deep(.copy-value){height:18px;min-height:18px;width:20px;padding:2px;flex-shrink:0}.listing-table .cell-sub{line-height:15px;margin-top:2px}.listing-table .metric-values{font-size:13px}.arrival-link{border:0;padding:0;background:none;color:#22765f;cursor:pointer;text-align:left}.arrival-link:hover{text-decoration:underline}.arrival-link sup{color:#b77e2a}.arrival-note{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .listing-pagination{padding:18px 22px;display:flex;justify-content:flex-end}.submission-record{border:1px solid #e2ebe5;padding:16px;border-radius:8px;margin-bottom:16px;font-size:12px;line-height:1.8}.submission-record summary{cursor:pointer;color:#237158}
 .listing-table :deep(td.listing-metric-cell .cell){overflow:visible}.metric-stack{position:relative;height:22px;line-height:22px}.metric-stack .metric-values{display:block;line-height:22px;white-space:nowrap}.metric-notes{position:absolute;left:0;right:0;top:100%;line-height:15px}.metric-notes .cell-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
