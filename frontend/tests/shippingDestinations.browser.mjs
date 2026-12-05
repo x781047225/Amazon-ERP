@@ -37,7 +37,7 @@ try{
  await page.addInitScript(()=>sessionStorage.setItem('erp:workspace-tabs:shipping-test',JSON.stringify({tabs:[{key:'shipping'}],active:'shipping'})));
  await page.goto('http://127.0.0.1:5174');
  await expect(combo('国家筛选')).toBeVisible();
- const all=await labels('国家筛选');expect(all.length).toBe(249);expect(all.slice(0,2)).toEqual(['英国','德国']);expect(all).toContain('美国');
+ const all=await labels('国家筛选');expect(all.length).toBe(12);expect(all.slice(0,2)).toEqual(['英国','德国']);expect(all).toContain('阿联酋');expect(all).toContain('沙特阿拉伯');expect(all).not.toContain('美国');expect(all).not.toContain('中国');
  expect(await labels('渠道筛选')).toEqual(['空派','卡航','铁路','海运']);
  expect(await labels('发货仓库筛选')).toEqual(['A一号仓','A二号仓']);
  await pick('国家筛选',['英国','德国']);await pick('渠道筛选',['空派','铁路']);await pick('发货仓库筛选',['A一号仓','A二号仓']);
@@ -52,14 +52,14 @@ try{
  await page.getByRole('button',{name:'新增发货计划',exact:true}).click();
  let dialog=page.getByRole('dialog',{name:'新增发货计划',exact:true});
  await dialog.getByRole('button',{name:'保存',exact:true}).click();await expect(dialog.getByRole('alert')).toContainText('请选择国家');expect(writes.length).toBe(0);
- await pick('发货国家',['美国']);await dialog.getByRole('button',{name:'保存',exact:true}).click();await expect(dialog.getByRole('alert')).toContainText('请选择渠道');
+ await pick('发货国家',['阿联酋']);await dialog.getByRole('button',{name:'保存',exact:true}).click();await expect(dialog.getByRole('alert')).toContainText('请选择渠道');
  await pick('发货渠道',['铁路']);expect(await labels('发货仓库')).toEqual(['A一号仓','A二号仓']);await pick('发货仓库',['A一号仓']);
  await pick('发货店铺',['DemoStoreB']);await expect(combo('发货仓库')).toHaveValue('');expect(await labels('发货仓库')).toEqual(['B仓']);
  await pick('发货店铺',['DemoStoreA']);await pick('发货仓库',['A一号仓']);await page.locator('.el-checkbox').filter({has:page.getByRole('checkbox',{name:'选择GM-DEMO',exact:true})}).click();
  await expect(dialog.getByRole('button',{name:'保存',exact:true})).toBeEnabled();
  await page.screenshot({path:'docs/qa/shipping-required-destinations.png'});
  await dialog.getByRole('button',{name:'保存',exact:true}).click();await expect(dialog).not.toBeVisible();
- expect(writes.find(w=>w.path==='/api/shipping').body).toMatchObject({country:'US',channel:'rail',warehouse_id:1,store:'DemoStoreA'});
+ expect(writes.find(w=>w.path==='/api/shipping').body).toMatchObject({country:'AE',channel:'rail',warehouse_id:1,store:'DemoStoreA'});
  await page.getByRole('button',{name:'上传发货计划',exact:true}).click();dialog=page.getByRole('dialog',{name:'上传发货计划',exact:true});
  await expect(combo('上传国家')).toHaveValue('');await expect(combo('上传渠道')).toHaveValue('');
  expect(await labels('上传发货仓库')).toEqual(['A一号仓','A二号仓']);await pick('上传发货仓库',['A一号仓']);await pick('上传店铺',['DemoStoreB']);await expect(combo('上传发货仓库')).toHaveValue('');expect(await labels('上传发货仓库')).toEqual(['B仓']);
@@ -72,5 +72,5 @@ try{
  await expect.poll(()=>writes.filter(w=>w.path==='/api/settings/warehouses/3').at(-1)?.body.store).toBe('DemoStoreA');
  await page.locator('.nav-item').filter({hasText:'发货计划'}).click();expect(await labels('发货仓库筛选')).toEqual(['A一号仓','A二号仓','公共仓']);
  await page.screenshot({path:'docs/qa/shipping-multiselect-filters.png'});
- expect(errors).toEqual([]);console.log('PASS: 249 countries, required destinations, rail, three multi-select filters, warehouse/store linkage, upload and warehouse binding; no real business writes.');
+ expect(errors).toEqual([]);console.log('PASS: 12 operated marketplaces, required destinations, rail, three multi-select filters, warehouse/store linkage, upload and warehouse binding; no real business writes.');
 }finally{await browser.close();}

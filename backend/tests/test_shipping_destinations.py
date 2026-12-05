@@ -9,6 +9,7 @@ from app.db import Session,engine
 from app import auth
 from app.shipping import region
 from app.shipping_destinations import COUNTRIES,CHANNELS
+from app.settings import ORDER_MARKETS
 from app.shipping_models import ShippingTask
 from app.warehouse_models import Warehouse
 from test_shipping import setup,body,post,get,client,listing
@@ -19,8 +20,9 @@ def test_catalogue_order_and_warehouse_bindings():
  w,p=setup()
  with Session.begin() as db:db.get(Warehouse,w).store='DemoStoreA'
  d=client.get('/api/shipping/options').json()
- assert list(d['countries'])[:2]==['UK','DE'] and len(d['countries'])==249
- assert all(c in d['countries'] for c in ['US','CN','JP','AU','ZA','BR'])
+ assert list(d['countries'])[:2]==['UK','DE'] and set(d['countries'])==set(ORDER_MARKETS)
+ assert list(d['countries'].values())==['英国','德国','法国','意大利','西班牙','荷兰','比利时','波兰','瑞典','爱尔兰','阿联酋','沙特阿拉伯']
+ assert not {'US','CN','JP','AU','ZA','BR'}&set(d['countries'])
  assert list(d['channels'].values())==['空派','卡航','铁路','海运']
  assert next(v for v in d['warehouses'] if v['id']==w)['store']=='DemoStoreA'
  assert region('UK')=='UK' and region('DE')=='EU'
@@ -30,7 +32,7 @@ def test_catalogue_order_and_warehouse_bindings():
 def test_required_destination_create_edit_and_import():
  w,p=setup();l=listing(p)
  for field in ['country','channel']:
-  for value in ['', ' ', 'invalid', None]:
+  for value in ['', ' ', 'invalid', None]+(['US','CN'] if field=='country' else []):
    b=body(w,p,l,lock_inventory=False);b[field]=value
    assert post('',b).status_code==422
    b=upload_body(w);b[field]=value
@@ -48,10 +50,10 @@ def test_required_destination_create_edit_and_import():
 
 def test_rail_create_edit_import_and_foreign_country():
  w,p=setup();l=listing(p)
- r=post('',body(w,p,country='US',channel='rail',lock_inventory=False));assert r.status_code==200,r.text
- pk=r.json()['id'];assert '美国-铁路' in get(pk)['title']
- r=post(f'/{pk}/change',body(w,p,revision=get(pk)['revision'],country='CN',channel='truck',lock_inventory=False));assert r.status_code==200,r.text
- assert '中国-卡航' in get(pk)['title']
+ r=post('',body(w,p,country='AE',channel='rail',lock_inventory=False));assert r.status_code==200,r.text
+ pk=r.json()['id'];assert '阿联酋-铁路' in get(pk)['title']
+ r=post(f'/{pk}/change',body(w,p,revision=get(pk)['revision'],country='SA',channel='truck',lock_inventory=False));assert r.status_code==200,r.text
+ assert '沙特阿拉伯-卡航' in get(pk)['title']
  b=upload_body(w,channel='rail');d=preview(b);r=commit(b,d);assert r.status_code==200,r.text
  assert get(r.json()['id'])['channel']=='rail'
 
@@ -60,7 +62,7 @@ def test_filter_unions_counts_pagination_and_scope(monkeypatch):
  w,p=setup()
  with Session.begin() as db:
   other=Warehouse(name='Other',manager='Test',store='DemoStoreA');db.add(other);db.flush();w2=other.id
- for country,channel,wid,store in [('UK','air',w,'DemoStoreA'),('DE','rail',w2,'DemoStoreA'),('US','sea',w,'DemoStoreA'),('DE','truck',w2,'DemoStoreB')]:
+ for country,channel,wid,store in [('UK','air',w,'DemoStoreA'),('DE','rail',w2,'DemoStoreA'),('AE','sea',w,'DemoStoreA'),('DE','truck',w2,'DemoStoreB')]:
   r=post('',body(wid,p,country=country,channel=channel,store=store,lock_inventory=False));assert r.status_code==200,r.text
  params={'store':'DemoStoreA','country':'GB,DE','channel':'air,rail,rail','warehouse_id':f'{w},{w2}','page_size':1}
  r=client.get('/api/shipping',params=params);assert r.status_code==200,r.text
