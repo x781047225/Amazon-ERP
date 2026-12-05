@@ -83,20 +83,23 @@ def discover_store_ads(store:str):
    return {'count':len(rows)}
   finally:c.close()
  except AdsError as e:raise HTTPException(400,str(e))
-class WarehouseEdit(Body):
- name:str=Field(min_length=1,max_length=120)
- manager:str=Field(min_length=1,max_length=120)
- address:str=Field(default='',max_length=1000)
+from .warehouse import WarehouseBody
+class WarehouseEdit(WarehouseBody):pass
 @router.post('/warehouses/{pk}')
 def warehouse_edit(pk:int,b:WarehouseEdit):
  require_admin()
+ values=b.model_dump()
+ if 'store' not in b.model_fields_set:values.pop('store')
+ else:
+  values['store']=b.store or None
+  if values['store']:require_store(values['store'])
  from sqlalchemy.exc import IntegrityError
  try:
   with Session.begin() as db:
    w=db.get(Warehouse,pk)
    if not w:raise HTTPException(404,'仓库不存在')
-   for k,v in b.model_dump().items():setattr(w,k,v)
-   audit(db,'warehouse_edit',pk,b.model_dump())
+   for k,v in values.items():setattr(w,k,v)
+   audit(db,'warehouse_edit',pk,values)
  except IntegrityError:raise HTTPException(409,'仓库名称已存在') from None
  return {'ok':True}
 @router.post('/warehouses/{pk}/delete')

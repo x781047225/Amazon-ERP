@@ -9,6 +9,7 @@ class Warehouse(Base):
  name=Column(String(120),nullable=False,unique=True)
  manager=Column(String(120),nullable=False)
  address=Column(Text,nullable=False,default='')
+ store=Column(String(120),nullable=True,index=True)
  created_at=Column(DateTime(timezone=True),nullable=False,default=now)
 class StockLot(Base):
  __tablename__='local_stock_lots'

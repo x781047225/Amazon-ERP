@@ -61,9 +61,9 @@ def parse(raw):
  finally:w.close()
 
 def run(b):
- from .shipping import COUNTRIES,CHANNELS,actor,shipping_lock,fnsku,item_snapshot,merge_items,reserve_task,audit,number
+ from .shipping import validate_destination,actor,shipping_lock,fnsku,item_snapshot,merge_items,reserve_task,audit,number
  require_store(b.store);require_warehouse(b.warehouse_id)
- if b.country not in COUNTRIES or b.channel not in CHANNELS:raise HTTPException(422,'国家或渠道无效')
+ validate_destination(b.country,b.channel)
  try:raw=base64.b64decode(b.content,validate=True)
  except Exception:raise HTTPException(422,'文件内容无效')
  if len(raw)>10000000 or not b.filename.lower().endswith('.xlsx'):raise HTTPException(422,'请上传10MB以内的xlsx发货计划')

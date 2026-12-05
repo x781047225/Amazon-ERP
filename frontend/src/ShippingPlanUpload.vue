@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import {ref,reactive,watch} from 'vue'
+import {ref,reactive,watch,computed} from 'vue'
 import {ElMessage} from 'element-plus'
 import {api} from './session'
+import {warehousesForStore,singleFilter} from './shippingOptions'
 const props=defineProps<{options:any,initial:any}>()
 const emit=defineEmits(['close','saved'])
 function uuid(){if(crypto.randomUUID)return crypto.randomUUID();const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;const s=Array.from(b,v=>v.toString(16).padStart(2,'0')).join('');return `${s.slice(0,8)}-${s.slice(8,12)}-${s.slice(12,16)}-${s.slice(16,20)}-${s.slice(20)}`}
-const form=reactive({store:props.initial.store||props.options.stores[0]||'',country:props.initial.country||'UK',channel:props.initial.channel||'sea',warehouse_id:props.initial.warehouse_id||null,ship_date:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai'}).format(new Date()),lock_inventory:false})
+const form=reactive({store:props.initial.store||props.options.stores[0]||'',country:singleFilter(props.initial.country),channel:singleFilter(props.initial.channel),warehouse_id:singleFilter(props.initial.warehouse_id)?Number(singleFilter(props.initial.warehouse_id)):null,ship_date:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai'}).format(new Date()),lock_inventory:false})
+const warehouses=computed(()=>warehousesForStore(props.options.warehouses,form.store))
+if(!warehouses.value.some(w=>w.id===form.warehouse_id))form.warehouse_id=null
+watch(()=>form.store,()=>{form.warehouse_id=null},{flush:'sync'})
 const busy=ref(false),downloading=ref(false),error=ref(''),file=ref<{filename:string,content:string}|null>(null),preview=ref<any>(null),requestId=ref(uuid())
 watch(form,()=>{preview.value=null;error.value='';requestId.value=uuid()})
 async function downloadTemplate(){downloading.value=true;error.value='';try{const r=await fetch('/api/shipping/import-template');if(!r.ok){const d=await r.json();throw new Error(d.detail||'模板下载失败')}const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download='发货计划上传模板.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)}catch(e){error.value=(e as Error).message}finally{downloading.value=false}}
@@ -28,9 +32,9 @@ async function save(){if(busy.value||!preview.value?.can_import||!ready())return
  <el-alert v-if="error" :title="error" type="error" :closable="false"/>
  <el-form label-position="top" :disabled="busy"><div class="upload-fields">
  <el-form-item label="店铺" required><el-select v-model="form.store" aria-label="上传店铺"><el-option v-for="s in options.stores" :key="s" :value="s" :label="s"/></el-select></el-form-item>
- <el-form-item label="国家" required><el-select v-model="form.country" aria-label="上传国家"><el-option v-for="(v,k) in options.countries" :key="k" :value="k" :label="String(v)"/></el-select></el-form-item>
- <el-form-item label="渠道" required><el-select v-model="form.channel" aria-label="上传渠道"><el-option v-for="(v,k) in options.channels" :key="k" :value="k" :label="String(v)"/></el-select></el-form-item>
- <el-form-item label="发货仓库" required><el-select v-model="form.warehouse_id" aria-label="上传发货仓库"><el-option v-for="w in options.warehouses" :key="w.id" :value="w.id" :label="w.name"/></el-select></el-form-item>
+ <el-form-item label="国家" required><el-select v-model="form.country" filterable placeholder="请选择国家" aria-label="上传国家"><el-option v-for="(v,k) in options.countries" :key="k" :value="k" :label="String(v)"/></el-select></el-form-item>
+ <el-form-item label="渠道" required><el-select v-model="form.channel" placeholder="请选择渠道" aria-label="上传渠道"><el-option v-for="(v,k) in options.channels" :key="k" :value="k" :label="String(v)"/></el-select></el-form-item>
+ <el-form-item label="发货仓库" required><el-select v-model="form.warehouse_id" filterable placeholder="请选择发货仓库" aria-label="上传发货仓库"><el-option v-for="w in warehouses" :key="w.id" :value="w.id" :label="w.name"/></el-select></el-form-item>
  <el-form-item label="计划发货日期" required><el-date-picker v-model="form.ship_date" type="date" value-format="YYYY-MM-DD" aria-label="上传计划发货日期"/></el-form-item>
  </div><el-form-item label="是否锁定库存"><el-radio-group v-model="form.lock_inventory"><el-radio :value="false">否，不锁定库存</el-radio><el-radio :value="true">是，校验并锁定库存</el-radio></el-radio-group></el-form-item></el-form>
  <div class="upload-actions"><el-button :loading="downloading" :disabled="busy" @click="downloadTemplate">下载模板</el-button><input type="file" accept=".xlsx" aria-label="选择发货计划文件" :disabled="busy" @change="pickFile"/><el-button :disabled="!file||busy" @click="validate">校验预览</el-button></div>

@@ -1,6 +1,7 @@
 const {chromium,expect}=require('@playwright/test');
 (async()=>{const browser=await chromium.launch({headless:true,channel:'chrome'});try{
- const page=await browser.newPage({viewport:{width:1800,height:1000}}),errors=[],requests=[];
+ const page=await browser.newPage({viewport:{width:1800,height:1000},timezoneId:'Asia/Shanghai'}),errors=[],requests=[];
+ await page.clock.setFixedTime(new Date('2026-12-04T17:00:00Z'));
  page.on('pageerror',e=>errors.push(e.message));let missing=false,estimated=false;
  await page.route('**/api/**',async route=>{
   const u=new URL(route.request().url()),p=u.pathname;let d={};
@@ -13,6 +14,7 @@ const {chromium,expect}=require('@playwright/test');
  });
  const url='http://127.0.0.1:5174/tests/adsTacos.html';
  await page.goto(url);const card=page.getByTestId('tacos-kpi');await expect(card).toContainText('12.91%');
+ expect(requests.at(-1).searchParams.get('start')).toBe('2026-11-27');expect(requests.at(-1).searchParams.get('end')).toBe('2026-12-03');
  await expect(page.locator('.kpis>div')).toHaveCount(7);await expect(page.locator('.kpis>div').nth(2)).toContainText('TACOS');
  await card.hover();await expect(page.getByRole('tooltip').filter({hasText:'TACOS ='})).toContainText('包含自然订单');
  await page.mouse.move(0,0);await expect(page.getByRole('tooltip').filter({hasText:'TACOS ='})).toBeHidden();await page.screenshot({path:'docs/qa/ads-tacos-desktop.png',fullPage:true,animations:'disabled'});
@@ -49,6 +51,10 @@ const {chromium,expect}=require('@playwright/test');
  missing=true;await page.reload();await expect(card.locator('b')).toHaveText('—');
  await expect(card).toHaveAttribute('aria-label',/订单历史尚未覆盖/);
 
+ await page.getByPlaceholder('开始日期',{exact:true}).fill('2026-10-01');await page.getByPlaceholder('结束日期',{exact:true}).fill('2026-10-07');await page.getByPlaceholder('结束日期',{exact:true}).press('Enter');
+ await expect.poll(()=>requests.at(-1).searchParams.get('start')).toBe('2026-10-01');await expect.poll(()=>requests.at(-1).searchParams.get('end')).toBe('2026-10-07');
+ await page.clock.setFixedTime(new Date('2026-12-06T17:00:00Z'));await page.getByRole('button',{name:'查询',exact:true}).click();await expect(card).toBeVisible();
+ expect(requests.at(-1).searchParams.get('start')).toBe('2026-10-01');expect(requests.at(-1).searchParams.get('end')).toBe('2026-10-07');
  if(errors.length)throw Error(errors.join('\n'));
- console.log('PASS: seven cards, tooltip, desktop/narrow layouts, ASIN scope, missing data, campaign/adgroup/ad/target child cards, preserved ASIN navigation and missing state');
+ console.log('PASS: account-local default dates despite Beijing browser, custom dates preserved across day change; seven cards, tooltip, desktop/narrow layouts, ASIN scope, missing data, campaign/adgroup/ad/target child cards, preserved ASIN navigation and missing state');
  }finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

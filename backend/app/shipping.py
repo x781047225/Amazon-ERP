@@ -20,13 +20,12 @@ from .warehouse_models import Warehouse,StockLot,StockMovement
 from .procurement_models import PurchasePlan,PurchaseOrder,PurchaseEvent
 from .shipping_models import ShippingTask as Task,ShippingReceipt,ShippingOrderAllocation,ShippingPacking as Packing,ShippingLabelProfile as Profile
 router=APIRouter(prefix='/api/shipping')
-COUNTRIES={'UK':'英国','DE':'德国','FR':'法国','IT':'意大利','ES':'西班牙','NL':'荷兰','BE':'比利时','PL':'波兰','SE':'瑞典','IE':'爱尔兰'}
-CHANNELS={'air':'空派','truck':'卡航','sea':'海运'}
+from .shipping_destinations import COUNTRIES,CHANNELS,EU_LABEL_COUNTRIES,validate_destination,channel_codes,warehouse_ids
 STATES={'pending':'待装箱','packing':'部分装箱','packed':'已装箱','deleted':'已删除'}
 def actor():return (principal.get() or {}).get('username','系统')
 def today():return now().astimezone(ZoneInfo('Asia/Shanghai')).date()
 def number(t):return f'PL{t.created_at:%y%m%d}{t.id:06d}'
-def heading(t):return f"{t.store}-{COUNTRIES[t.country]}-{CHANNELS[t.channel]}-{t.ship_date.isoformat()}"
+def heading(t):return f"{t.store}-{COUNTRIES.get(t.country,t.country or '未填写')}-{CHANNELS.get(t.channel,t.channel or '未填写')}-{t.ship_date.isoformat()}"
 def get_task(db,pk,lock=False,allow_sta=False,allow_outbound=False):
  q=select(Task).where(Task.id==pk,Task.store.in_(allowed_stores()),Task.status!='deleted')
  t=db.scalar(q.with_for_update() if lock else q)
@@ -253,7 +252,7 @@ def dispatch_purchase_orders(db,orders,lock_inventory=True):
     key=(wid,i['product_id']);demands[key]=demands.get(key,0)+i['quantity']
   require_stock(db,demands,'生成并锁定发货计划')
  ids=[]
- for (store,country,channel,warehouse_id),g in sorted(groups.items(),key=lambda kv:({'air':0,'truck':1,'sea':2}[kv[0][2]],kv[0])):
+ for (store,country,channel,warehouse_id),g in sorted(groups.items(),key=lambda kv:(list(CHANNELS).index(kv[0][2]),kv[0])):
   t=Task(store=store,country=country,channel=channel,warehouse_id=warehouse_id,ship_date=today(),items=merge_items(g['items']),allocations=g['allocations'],reservations=[],source='purchase',actor=actor(),lock_inventory=lock_inventory,note='采购单合并生成发货批次')
   t.source_refs={'order_numbers':list(dict.fromkeys(order_number(db.get(PurchaseOrder,a['order_id'])) for a in g['allocations'])),'plan_numbers':list(dict.fromkeys(db.get(PurchasePlan,a['plan_id']).batch_code for a in g['allocations']))}
   db.add(t);db.flush();reserve_task(db,t);ids.append(t.id);audit(db,'shipping_create',t.id,{'quantity':sum(i['quantity'] for i in t.items),'source':'purchase','lock_inventory':lock_inventory})
@@ -269,7 +268,7 @@ def backfill():
  return {'ids':[],'count':0,'message':'到货自动生成已停用，请从采购单选择生成发货批次'}
 @router.get('/options')
 def options():
- with Session() as db:return {'stores':allowed_stores(),'countries':COUNTRIES,'channels':CHANNELS,'states':STATES,'warehouses':[{'id':w.id,'name':w.name} for w in db.scalars(select(Warehouse).order_by(Warehouse.id))]}
+ with Session() as db:return {'stores':allowed_stores(),'countries':COUNTRIES,'channels':CHANNELS,'states':STATES,'warehouses':[{'id':w.id,'name':w.name,'store':w.store} for w in db.scalars(select(Warehouse).order_by(Warehouse.id))]}
 @router.get('/candidates')
 def candidates(store:str,country:str,product_id:int):
  require_store(store)
@@ -294,7 +293,7 @@ class TaskBody(Body):
 
 def save_body(db,b):
  require_store(b.store)
- if b.country not in COUNTRIES or b.channel not in CHANNELS:raise HTTPException(422,'国家或渠道无效')
+ validate_destination(b.country,b.channel)
  if not db.get(Warehouse,b.warehouse_id):raise HTTPException(422,'仓库无效')
  keys=[(i.product_id,i.listing_id) for i in b.items]
  if len(set(keys))!=len(keys):raise HTTPException(422,'同一标品/SKU请合并数量')
@@ -455,10 +454,11 @@ def data(db,t,full=False,stock_totals=None):
  if full:d['packing']=p.detail if p else None;d['packing_history']=[{'id':h.id,'filename':h.filename,'actor':h.actor,'created_at':h.created_at} for h in db.scalars(select(Packing).where(Packing.task_id==t.id).order_by(Packing.id.desc()))]
  return d
 @router.get('')
-def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:int|None=None,status:str='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,status:str='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  cond=[Task.store.in_(allowed_stores()),Task.status!='deleted']
- for k,v in [('store',store),('country',country),('channel',channel),('warehouse_id',warehouse_id)]:
-  if v:cond.append(Task.country.in_(country_codes(v)) if k=='country' else getattr(Task,k)==v)
+ if store:cond.append(Task.store==store)
+ for column,values in [(Task.country,country_codes(country,max_count=len(COUNTRIES))),(Task.channel,channel_codes(channel)),(Task.warehouse_id,warehouse_ids(warehouse_id))]:
+  if values:cond.append(column.in_(values))
  if q.strip():cond.append(or_(Task.source_refs.cast(Text).ilike(pattern(q),escape='\\'),Task.items.cast(Text).ilike(pattern(q),escape='\\'),Task.note.ilike(pattern(q),escape='\\'),func.concat('PL',func.to_char(Task.created_at,'YYMMDD'),func.lpad(Task.id.cast(Text),6,'0')).ilike(pattern(q),escape='\\')))
  from .sta_models import StaTask
  active_sta=select(StaTask.id).where(StaTask.shipping_id==Task.id,StaTask.status!='cancelled').exists()
@@ -493,7 +493,7 @@ def logs(pk:int,page:int=Query(1,ge=1),page_size:int=Query(100,ge=1,le=100)):
 PROFILE_FIELDS={'representative_company':'英代/欧代名称','representative_email':'英代/欧代邮箱','representative_address':'英代/欧代地址','manufacturer_company':'制造商名称','manufacturer_email':'制造商邮箱','manufacturer_address':'制造商地址'}
 def region(country):
  if country=='UK':return 'UK'
- if country=='EU' or country in COUNTRIES:return 'EU'
+ if country=='EU' or country in EU_LABEL_COUNTRIES:return 'EU'
  raise HTTPException(422,'请选择英代或欧代')
 def missing_profile(detail):return [v for k,v in PROFILE_FIELDS.items() if not (detail.get(k) or '').strip()]
 @router.get('/profiles')

@@ -38,7 +38,7 @@ class ShippingTask(Base):
  label_prints=Column(Integer,nullable=False,default=0)
  created_at=Column(DateTime(timezone=True),nullable=False,default=now)
  updated_at=Column(DateTime(timezone=True),nullable=False,default=now)
- __table_args__=(CheckConstraint("channel IN ('air','truck','sea') AND status IN ('pending','packing','packed','deleted')",name='ck_shipping_task_state'),)
+ __table_args__=(CheckConstraint("channel IN ('air','truck','rail','sea') AND status IN ('pending','packing','packed','deleted')",name='ck_shipping_task_state'),)
 class ShippingReceipt(Base):
  __tablename__='shipping_receipts'
  event_id=Column(Integer,ForeignKey('purchase_events.id'),primary_key=True)

@@ -127,7 +127,9 @@ def sales(db,row,jobs,at,totals=None):
     return {'values':{key:{'units':int(sums[i]),'complete':covered(a,min(b,through) if key=='today' else b) if through and through>=a else False} for i,(key,(a,b)) in enumerate(periods.items())},'timezone':str(tz),'as_of':through,'stale':not through or at-through>timedelta(minutes=30),'note':'按站点当地日期与下单件数统计，排除取消订单；7/14/30 天不含今天，非净退款销量。'}
 
 def inventory_info(db,row):
-    inv=db.get(ListingInventory,row.id)
+    return inventory_values(row,db.get(ListingInventory,row.id))
+
+def inventory_values(row,inv):
     if not inv:return {'available':None,'inbound':None,'working':None,'receiving':None,'transfer':None,'processing':None,'shipped':None,'synced_at':None,'error':None,'stale':True}
     data=inv.data or {};d=data.get('inventoryDetails',{})
     # A refreshed listing with another ASIN/FNSKU must not display old stock.
@@ -157,6 +159,8 @@ def enrich(db,rows,results):
         result['has_draft']=result['has_draft'] or bool(result['pricing']['draft'] and result['pricing']['draft']['changes'])
     from .listing_metrics import enrich as enrich_metrics
     enrich_metrics(db,rows,results)
+    from .listing_local_inventory import enrich as enrich_local_inventory
+    enrich_local_inventory(db,rows,results)
     return results
 
 def fetch_inventory(store,market,skus):

@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from .db import Session
 from .models import LocalProduct as Product
 from .warehouse_models import Warehouse,StockLot as Lot,StockMovement as Movement
-from .auth import require_admin,principal
+from .auth import require_admin,require_store,principal
 from .products import pattern,product_images,audit
 router=APIRouter(prefix='/api/warehouse')
 class WarehouseBody(BaseModel):
@@ -19,12 +19,15 @@ class WarehouseBody(BaseModel):
  name:str=Field(min_length=1,max_length=120)
  manager:str=Field(min_length=1,max_length=120)
  address:str=Field(default='',max_length=1000)
+ store:str|None=Field(default=None,max_length=120)
 @router.get('/options')
 def options():
- with Session() as db:return {'warehouses':[{'id':w.id,'name':w.name,'manager':w.manager,'address':w.address} for w in db.scalars(select(Warehouse).order_by(Warehouse.id))]}
+ with Session() as db:return {'warehouses':[{'id':w.id,'name':w.name,'manager':w.manager,'address':w.address,'store':w.store} for w in db.scalars(select(Warehouse).order_by(Warehouse.id))]}
 @router.post('/warehouses')
 def create(body:WarehouseBody):
  require_admin()
+ body.store=body.store or None
+ if body.store:require_store(body.store)
  try:
   with Session.begin() as db:
    w=Warehouse(**body.model_dump());db.add(w);db.flush();audit(db,'warehouse_create',w.id,body.model_dump());pk=w.id
@@ -40,7 +43,7 @@ def stock(q:str='',warehouse_id:int|None=None,merge:bool=True,hide_zero:bool=Fal
   if q.strip():conditions.append(or_(Product.code.ilike(pattern(q),escape='\\'),Product.name.ilike(pattern(q),escape='\\')))
   # Hide only truly empty records; reserved or incoming units stay visible.
   if hide_zero:conditions.append(grouped.c.quantity+grouped.c.pending>0)
-  query=select(grouped,Product,Warehouse.name.label('warehouse_name')).join(Product,Product.id==grouped.c.product_id).join(Warehouse,Warehouse.id==grouped.c.warehouse_id).where(*conditions)
+  query=select(grouped,Product,Warehouse.name.label('warehouse_name'),Warehouse.store.label('store')).join(Product,Product.id==grouped.c.product_id).join(Warehouse,Warehouse.id==grouped.c.warehouse_id).where(*conditions)
   filtered=query.subquery()
   totals=db.execute(select(func.count(),func.coalesce(func.sum(filtered.c.available),0),func.coalesce(func.sum(filtered.c.locked),0),func.coalesce(func.sum(filtered.c.pending),0),func.coalesce(func.sum(filtered.c.value),0))).one()
   records=db.execute(query.order_by((getattr(grouped.c,sort_by).asc() if sort_order=='asc' else getattr(grouped.c,sort_by).desc()),grouped.c.warehouse_id,grouped.c.product_id,*([grouped.c.id] if not merge else [])).offset((page-1)*page_size).limit(page_size)).mappings().all()
@@ -49,7 +52,7 @@ def stock(q:str='',warehouse_id:int|None=None,merge:bool=True,hide_zero:bool=Fal
    p=r['LocalProduct'];qty=r['quantity'];lot_id=r.get('id') if not merge else None
    # Empty batches retain their historical price; a merged empty row has no stock cost.
    price=r['value']/qty if qty else (r['pending_value']/r['pending'] if r['pending'] else (db.get(Lot,lot_id).unit_cost if lot_id else None))
-   rows.append({k:r[k] for k in ['warehouse_id','product_id','warehouse_name','available','locked','pending','value','batches','created_at']}|{'lot_id':lot_id,'source':r['source'] if lot_id else None,'reference':r['reference'] if lot_id else None,'code':p.code,'name':p.name,'archived':bool(p.archived),'image_url':images.get(p.id),'unit_cost':price})
+   rows.append({k:r[k] for k in ['warehouse_id','product_id','warehouse_name','store','available','locked','pending','value','batches','created_at']}|{'lot_id':lot_id,'source':r['source'] if lot_id else None,'reference':r['reference'] if lot_id else None,'code':p.code,'name':p.name,'archived':bool(p.archived),'image_url':images.get(p.id),'unit_cost':price})
   return {'rows':rows,'total':totals[0],'summary':dict(zip(['available','locked','pending','value'],totals[1:]))}
 class MovementBody(BaseModel):
  model_config=ConfigDict(extra='forbid',str_strip_whitespace=True)

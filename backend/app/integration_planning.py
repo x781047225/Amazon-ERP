@@ -36,7 +36,7 @@ tool('purchase_orders_receive','登记采购单到货，支持单条或批量，
 tool('purchase_order_delete','删除整张采购单。先读详情，items 须传全部明细 id/revision；已有到货或发货计划则拒绝。删除后撤销待到货库存并恢复来源采购计划。'+LOCAL,ORDER,'operate','POST','/api/procurement/flow/orders/{id}/delete',args(body_schema(DeleteDocument),True))
 tool('purchase_order_logs','查看采购单操作人、时间及业务日志。',ORDER,'view','GET','/api/procurement/orders/{id}/logs',obj({'id':ID,**PAGE},['id']))
 tool('shipping_plan_options','查询授权店铺、仓库、国家和发货渠道。',SHIP,'view','GET','/api/shipping/options',obj({}))
-tool('shipping_plans_query','分页查询发货计划，返回明细、来源及 revision。',SHIP,'view','GET','/api/shipping',obj(FILTER))
+tool('shipping_plans_query','分页查询发货计划，返回明细、来源及 revision。国家、渠道、仓库支持逗号分隔多选。',SHIP,'view','GET','/api/shipping',obj({**FILTER,'warehouse_id':{'anyOf':[ID,S]}}))
 tool('shipping_plan_detail','查询发货计划详情和当前 revision。',SHIP,'view','GET','/api/shipping/{id}/detail',args(identified=True))
 tool('shipping_plan_create','新增发货计划；lock_inventory 默认 true 会校验并锁定本地库存，false 可先建立计划。request_id 保证同请求重试不重复创建。'+LOCAL,SHIP,'operate','POST','/api/shipping',args(body_schema(TaskBody)))
 tool('shipping_plan_update','编辑发货计划，传当前 revision 和完整 items；库存已锁定或已装箱时拒绝，先在 ERP 处理。'+LOCAL,SHIP,'operate','POST','/api/shipping/{id}/change',args(body_schema(TaskBody,True),True))

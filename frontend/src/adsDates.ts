@@ -1,9 +1,12 @@
-// Quick filters use the operator's business day; report dates retain their original meaning.
-export const adsToday = (at = new Date()) => new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+// Relative ranges use report-account calendars, not the operator's browser day.
+// With multiple zones, stop at the latest day completed in every selected account.
+export const adsToday = (at = new Date(), timeZone = 'UTC') => new Intl.DateTimeFormat('sv-SE', {
+  timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(at)
-export function adsPeriodDates(value: string, at = new Date()): string[] {
-  const end = new Date(adsToday(at) + 'T12:00:00Z')
+export function adsPeriodDates(value: string, at = new Date(), zones: string | string[] = 'UTC'): string[] {
+  const selected = typeof zones === 'string' ? [zones] : zones
+  const today = (selected.length ? selected : ['UTC']).map(zone => adsToday(at, zone)).sort()[0]!
+  const end = new Date(today + 'T12:00:00Z')
   if (value !== 'today' && value !== 'custom') end.setUTCDate(end.getUTCDate() - 1)
   const start = new Date(end)
   if (['3', '7', '14', '30'].includes(value)) start.setUTCDate(start.getUTCDate() - Number(value) + 1)

@@ -7,7 +7,8 @@ import {keywordError} from './adsKeywordValidation'
 import {submitBulkEdits,pendingBulkItem} from './adsSearchJobs'
 import {pendingAdEdits as pendingBids} from './adsPendingEdits'
 import {adDisplayData,internalAdId} from './adDisplay'
-import {adsPeriodDates as periodDates} from './adsDates'
+import {adsPeriodDates} from './adsDates'
+import {strategyZone} from './adsStrategyTime'
 import {useTableWidths} from './tableWidths'
 const tableWidths=useTableWidths('AdvertisingPanel')
 
@@ -93,6 +94,11 @@ const percent=(v:any)=>v==null?'—':Number(v).toFixed(2)+'%'
 const time=(v:any)=>v?new Date(v).toLocaleString('zh-CN',{hour12:false}):'未同步'
 const fieldValue=(key:string,v:any)=>v==null?'未设置':internalAdId(key)?(campaignSettings.value?.portfolios?.find((p:any)=>String(p.portfolioId)===String(v))?.name||'已设置'):['bid','defaultBid','dailyBudget'].includes(key)?money(v,editCurrency.value):key==='state'?(states[v]||v):key==='matchType'?(matchNames[v]||v):typeof v==='object'?JSON.stringify(adDisplayData(v)):String(v)
 const iso=(d:Date)=>d.toISOString().slice(0,10)
+const reportZones=computed(()=>{
+ const selected=profiles.value.filter(p=>props.context?String(p.id)===String(profile.value):p.account===store.value&&(!country.value||country.value.split(',').includes(p.country==='GB'?'UK':p.country)))
+ return [...new Set(selected.length?selected.map(p=>p.timezone||strategyZone(p.country)):country.value.split(',').filter(Boolean).map(c=>strategyZone(c)))]
+})
+function periodDates(value:string){return adsPeriodDates(value,new Date(),reportZones.value)}
 let datesReady=false,datesNeedReload=false
 function dateRange(){return {preset:preset.value,dates:[...dates.value]}}
 function shareDates(){if(props.context&&dates.value.length===2)emit('date-range',dateRange())}
@@ -504,7 +510,7 @@ const {translationState,retryTranslations,retrying,failedCount}=useAdsTranslatio
    <el-select v-model="searchType" aria-label="搜索类型"><el-option v-if="currentLevel==='search'" label="用户搜索词" value="search_term"/><el-option label="综合搜索" value="all"/><el-option label="SKU" value="sku"/><el-option label="ASIN" value="asin"/><el-option label="FNSKU" value="fnsku"/><el-option label="品名" value="product_name"/><el-option :label="currentLevel==='search'?'搜索词 / 活动 / 广告组名称':'活动 / 广告组名称'" value="name"/></el-select>
    <el-input v-model="q" :prefix-icon="Search" clearable :placeholder="searchType==='search_term'?'输入搜索词，例如 red':currentLevel==='search'?'搜索用户搜索词 / SKU / ASIN / 活动名称':'SKU / ASIN / FNSKU / 品名 / 活动或组名称'" aria-label="广告搜索"/>
    <el-select v-model="preset" aria-label="时间范围" @change="choosePeriod"><el-option v-for="p in periodOptions" :key="p[0]" :value="p[0]" :label="p[1]"/></el-select>
-   <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" :shortcuts="shortcuts" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" @change="changeDates"/>
+   <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" :shortcuts="shortcuts" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" @change="changeDates"/><span class="muted" title="最近若干天截止广告账户当地的昨天；选择多个时区时截止所有账户都已结束的日期。自定义日期保持所选范围。">按广告账户当地日期</span>
    <el-select v-if="currentLevel==='search'" v-model="matchTypes" multiple collapse-tags collapse-tags-tooltip clearable placeholder="匹配类型（多选）" aria-label="匹配类型多选" style="width:210px"><el-option v-for="k in ['EXACT','PHRASE','BROAD','CLOSE','LOOSE','SUBSTITUTES','COMPLEMENTS','AUTO','MANUAL','UNKNOWN']" :key="k" :value="k" :label="matchNames[k]"/></el-select>
    <el-select v-if="!['logs','search'].includes(currentLevel)" v-model="state" clearable :value-on-clear="''" placeholder="全部状态" aria-label="状态"><el-option label="除归档外" value="NOT_ARCHIVED"/><el-option label="全部状态" value=""/><el-option v-for="k in ['ENABLED','PAUSED','ARCHIVED']" :key="k" :label="states[k]" :value="k"/></el-select><el-button native-type="submit" type="primary">查询</el-button>
   <el-select v-if="data.currencies?.length>1" v-model="performanceCurrency" aria-label="走势币种" :placeholder="currency"><el-option v-for="c in data.currencies" :key="c" :value="c" :label="c"/></el-select><el-button :disabled="!profile" @click="resetWidths">重置列宽</el-button><el-button :icon="Refresh" @click="refreshPage">刷新页面</el-button><span class="budget-status muted" :title="budgetStatusDetail">{{budgetStatusText}}</span><el-button v-if="canEditAds && ['campaign','adgroup'].includes(section)" type="primary" plain :disabled="!profile||(!props.context&&!country)" @click="openCreate">{{section==='campaign'?'创建广告活动':'创建广告组'}}</el-button><el-button v-if="canEditAds&&canAddManualTarget" type="primary" :disabled="!profile||loading||data.campaign_state==='ARCHIVED'||data.adgroup_state==='ARCHIVED'" @click="openManualTarget">新增投放</el-button><template v-if="['campaign','adgroup','ad','target','negative'].includes(currentLevel)&&canEditAds"><span class="selection-count">已选 {{selectedCampaigns.length}} 项</span><el-button :disabled="!selectedCampaigns.length||loading" @click="openBulk('state')">批量调整状态</el-button><el-button v-if="['campaign','target'].includes(currentLevel)" :disabled="!selectedCampaigns.length||loading" @click="openBulk(currentLevel==='target'?'bid':'budget')">{{currentLevel==='target'?'批量调整竞价':'批量调整预算'}}</el-button></template><template v-if="currentLevel==='search'&&canEditAds"><span>已选 {{selectedCampaigns.length}} 项</span><el-button :disabled="!selectedCampaigns.length||loading" @click="openSearchAction('keyword')">批量添加关键词</el-button><el-button :disabled="!selectedCampaigns.length||loading" @click="openSearchAction('negative')">批量否定</el-button></template><el-button v-if="canEditAds && currentLevel==='negative'" type="primary" @click="startNegative()">新增否定投放</el-button><el-button v-if="section==='ad'&&canEditAds" :disabled="!profile||(!props.context&&!country)" @click="addAdsOpen=true">添加广告</el-button><el-button v-if="currentLevel!=='logs'&&!specialView" :disabled="!profile" @click="openColumns">自定义列</el-button></form>

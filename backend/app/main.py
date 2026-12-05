@@ -80,8 +80,12 @@ async def authenticate(request:Request,call_next):
         if path!='/mcp':permissions.operation_grant.set(permissions.enforce(request,p,body if isinstance(body,dict) else {}))
         if request.query_params.get('store'):auth.require_store(request.query_params['store'])
         if request.query_params.get('warehouse_id'):
-            try:auth.require_warehouse(int(request.query_params['warehouse_id']))
-            except ValueError:raise HTTPException(422,'仓库编号无效')
+            if path=='/api/shipping':
+                from .shipping_destinations import warehouse_ids
+                for wid in warehouse_ids(request.query_params['warehouse_id']):auth.require_warehouse(wid)
+            else:
+                try:auth.require_warehouse(int(request.query_params['warehouse_id']))
+                except ValueError:raise HTTPException(422,'仓库编号无效')
         if isinstance(body,dict) and not path.startswith('/api/users'):
             if 'stores' in body and not isinstance(body['stores'],list):raise HTTPException(422,'店铺必须为列表')
             for store in body.get('stores',[]):auth.require_store(store)

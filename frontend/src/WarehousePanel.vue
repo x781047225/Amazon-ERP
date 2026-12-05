@@ -20,8 +20,8 @@ function search(){page.value=1;load()}
 function reset(){Object.assign(filters,{q:'',sort_by:'available',sort_order:'desc',warehouse_id:'',merge:true,hide_zero:false});search()}
 async function options(){warehouses.value=(await api('/warehouse/options')).warehouses}
 const warehouseDialog=ref(false),warehouseBusy=ref(false),warehouseError=ref('')
-const warehouseForm=reactive({name:'',manager:'',address:''})
-function newWarehouse(){Object.assign(warehouseForm,{name:'',manager:'',address:''});warehouseError.value='';warehouseDialog.value=true}
+const warehouseForm=reactive({name:'',manager:'',address:'',store:''})
+function newWarehouse(){Object.assign(warehouseForm,{name:'',manager:'',address:'',store:''});warehouseError.value='';warehouseDialog.value=true}
 async function saveWarehouse(){if(warehouseBusy.value)return;if(!warehouseForm.name.trim()||!warehouseForm.manager.trim()){warehouseError.value='请填写仓库名称和负责人';return}warehouseBusy.value=true;warehouseError.value='';try{const d=await api('/warehouse/warehouses',warehouseForm);await options();filters.warehouse_id=d.id;warehouseDialog.value=false;search();ElMessage.success('本地仓库已新增')}catch(e){warehouseError.value=(e as Error).message}finally{warehouseBusy.value=false}}
 const movementDialog=ref(false),movementBusy=ref(false),movementError=ref(''),context=ref<any>(null),productOptions=ref<any[]>([]),productLoading=ref(false)
 const movement=reactive({request_id:'',warehouse_id:null as number|null,product_id:null as number|null,lot_id:null as number|null,kind:'in',quantity:1,unit_cost:null as number|null,note:''})
@@ -49,6 +49,7 @@ onMounted(async()=>{try{await options();await load()}catch(e){error.value=(e as 
  <el-table-column :column-key="'column-1'" label="图片" :width="tableWidths.width('table-1', 'column-1', '85')"><template #default="{row}"><el-image v-if="row.image_url" :src="row.image_url" fit="contain" class="stock-image"><template #error><span class="muted">暂无图片</span></template></el-image><span v-else class="muted">暂无图片</span></template></el-table-column>
  <el-table-column :column-key="'column-2'" :width="tableWidths.width('table-1', 'column-2', undefined)" label="标品编码 / 品名" min-width="280"><template #default="{row}"><strong>{{row.code}}</strong><div>{{row.name}}</div><small class="muted">{{row.lot_id?(row.source==='purchase_pending'?'采购待到货':`入库批次 #${row.lot_id}`):`合并 ${row.batches} 条库存记录`}}<span v-if="row.reference"> · {{row.reference}}</span><span v-if="row.archived"> · 标品已归档</span></small></template></el-table-column>
  <el-table-column :column-key="'warehouse_name'" :width="tableWidths.width('table-1', 'warehouse_name', undefined)" prop="warehouse_name" label="仓库" min-width="140"/>
+ <el-table-column column-key="store" label="店铺" :width="tableWidths.width('table-1','store',140)"><template #default="{row}">{{row.store||'—'}}</template></el-table-column>
  <el-table-column :column-key="'available'" prop="available" label="可用量" :width="tableWidths.width('table-1', 'available', '115')" align="center"/>
  <el-table-column :column-key="'locked'" prop="locked" label="可用锁定量" :width="tableWidths.width('table-1', 'locked', '120')" align="center"/>
  <el-table-column :column-key="'pending'" prop="pending" label="待到货量" :width="tableWidths.width('table-1', 'pending', '115')" align="center"/>
@@ -62,7 +63,7 @@ onMounted(async()=>{try{await options();await load()}catch(e){error.value=(e as 
 
  <el-dialog v-model="warehouseDialog" title="新增本地仓库" width="520px" :close-on-click-modal="false" :show-close="!warehouseBusy" :close-on-press-escape="!warehouseBusy">
  <el-alert v-if="warehouseError" :title="warehouseError" type="error" :closable="false"/>
- <el-form label-position="top" :disabled="warehouseBusy"><el-form-item label="仓库名称" required><el-input v-model="warehouseForm.name" placeholder="例如：深圳仓" maxlength="120"/></el-form-item><el-form-item label="负责人" required><el-input v-model="warehouseForm.manager" placeholder="填写负责人姓名" maxlength="120"/></el-form-item><el-form-item label="仓库地址（选填）"><el-input v-model="warehouseForm.address" type="textarea" :rows="3" maxlength="1000"/></el-form-item></el-form>
+ <el-form label-position="top" :disabled="warehouseBusy"><el-form-item label="店铺（选填）"><el-select v-model="warehouseForm.store" aria-label="仓库绑定店铺" clearable :value-on-clear="''" placeholder="不绑定店铺"><el-option v-for="s in session?.stores||[]" :key="s" :value="s" :label="s"/></el-select></el-form-item><el-form-item label="仓库名称" required><el-input v-model="warehouseForm.name" placeholder="例如：深圳仓" maxlength="120"/></el-form-item><el-form-item label="负责人" required><el-input v-model="warehouseForm.manager" placeholder="填写负责人姓名" maxlength="120"/></el-form-item><el-form-item label="仓库地址（选填）"><el-input v-model="warehouseForm.address" type="textarea" :rows="3" maxlength="1000"/></el-form-item></el-form>
  <template #footer><el-button :disabled="warehouseBusy" @click="warehouseDialog=false">取消</el-button><el-button type="primary" :loading="warehouseBusy" @click="saveWarehouse">保存仓库</el-button></template></el-dialog>
  <el-dialog v-model="movementDialog" :title="movement.kind==='in'?'入库登记':'出库登记'" width="600px" :close-on-click-modal="false" :show-close="!movementBusy" :close-on-press-escape="!movementBusy">
  <el-alert v-if="movementError" :title="movementError" type="error" :closable="false"/>

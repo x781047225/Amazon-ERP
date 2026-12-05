@@ -65,6 +65,7 @@
 .content.compact-content .shipping-filters{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:10px 12px;overflow-x:auto}
 .content.compact-content .shipping-filters>.el-input{width:260px;min-width:260px;flex:0 0 260px}
 .content.compact-content .shipping-filters>.el-select{width:115px;min-width:115px;flex-shrink:0}
+.content.compact-content .shipping-filters>.shipping-multi{width:170px;min-width:170px}
 .content.compact-content .shipping-filters>.el-button{flex-shrink:0;margin-left:0}
 .order-lines-wrap{padding:10px 16px;background:#f5f8f6}
 .purchase-order-details small{display:block}
@@ -169,3 +170,7 @@
  .sidebar-collapsed .sidebar-collapse-toggle span{display:none}
 }
 @media(max-width:760px){.sidebar-collapse-toggle,.compact-store-switch{display:none}}
+
+/* Consistent text size across list search controls, including checkbox labels. */
+:is(.filters,.ads-filters,.apply-filters,.summary-filters,.purchase-filters,.shipping-filters,.todo-filters,.catalog-filters,.sta-list-filters,.replenish-filters,.label-filters,.warehouse-filters,.best-filters,.settings-tools,.product-tools,.hub-tools,.mail-tools,.code-tools,.compliance-tools,.customs-tools,.access-tools,.log-toolbar,.queue-toolbar,.warehouse-toolbar,.finance-toolbar,.fba-toolbar,.procurement-toolbar,.picker-toolbar,.tools){--el-font-size-base:12px;--el-font-size-small:12px;font-size:12px}
+:is(.filters,.ads-filters,.apply-filters,.summary-filters,.purchase-filters,.shipping-filters,.todo-filters,.catalog-filters,.sta-list-filters,.replenish-filters,.label-filters,.warehouse-filters,.best-filters,.settings-tools,.product-tools,.hub-tools,.mail-tools,.code-tools,.compliance-tools,.customs-tools,.access-tools,.log-toolbar,.queue-toolbar,.warehouse-toolbar,.finance-toolbar,.fba-toolbar,.procurement-toolbar,.picker-toolbar,.tools) :is(.el-input__inner,.el-select__wrapper,.el-select__placeholder,.el-select__selected-item,.el-button,.el-checkbox__label,.el-radio__label,.el-radio-button__inner,.el-date-editor,.el-range-input,.el-range-separator,.el-tag,.table-width-reset){font-size:12px!important}

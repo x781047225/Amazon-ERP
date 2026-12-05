@@ -14,6 +14,25 @@ from . import listing_service,listing_business
 from .amazon import AmazonError
 from .listing_editor import FIELDS
 router=APIRouter(prefix='/api/listings')
+def listing_filters(q='',store='',marketplace='',product_type='',draft_only=False,unlinked_only=False):
+    from .models import ListingPriceDraft,ProductLink,LocalProduct
+    q=re.sub(r'^[\s\u200b\ufeff]+|[\s\u200b\ufeff]+$', '', q)
+    filters=[]
+    if q:
+        pattern='%'+q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
+        filters.append(or_(*[col.ilike(pattern,escape='\\') for col in [Listing.sku,Listing.asin,Listing.title]],exists(select(ProductLink.listing_pk).join(LocalProduct,LocalProduct.id==ProductLink.product_id).where(ProductLink.listing_pk==Listing.id,LocalProduct.name.ilike(pattern,escape='\\')).correlate(Listing))))
+    if store:filters.append(Listing.store==store)
+    if marketplace:filters.append(Listing.marketplace.in_(country_codes(marketplace)))
+    if product_type:filters.append(Listing.product_type==product_type)
+    if unlinked_only:filters.append(~exists(select(ProductLink.listing_pk).where(ProductLink.listing_pk==Listing.id).correlate(Listing)))
+    if draft_only:filters.append(or_(exists(select(ListingDraft.listing_pk).where(ListingDraft.listing_pk==Listing.id,ListingDraft.changes!={})),exists(select(ListingPriceDraft.listing_pk).where(ListingPriceDraft.listing_pk==Listing.id,ListingPriceDraft.changes!={}))))
+    return filters
+
+@router.get('/summary')
+def listing_summary(q:str='',store:str='',marketplace:str='',product_type:str='',draft_only:bool=False,unlinked_only:bool=False):
+    from .listing_summary import summarize
+    with Session() as db:return summarize(db,listing_filters(q,store,marketplace,product_type,draft_only,unlinked_only))
+
 @router.get('')
 def listings(q:str='',store:str='',marketplace:str='',sort_period:Literal['today','yesterday','7','14','30','fba_available']='today',sort_order:Literal['asc','desc']='desc',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100),product_type:str='',draft_only:bool=False,unlinked_only:bool=False):
     from .listing_query import sort_totals
@@ -22,15 +41,7 @@ def listings(q:str='',store:str='',marketplace:str='',sort_period:Literal['today
     # Ignore whitespace and invisible boundary characters introduced by copy/paste.
     q=re.sub(r'^[\s\u200b\ufeff]+|[\s\u200b\ufeff]+$', '', q)
     with Session() as db:
-        filters=[]
-        if q:
-            pattern='%'+q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
-            filters.append(or_(*[col.ilike(pattern,escape='\\') for col in [Listing.sku,Listing.asin,Listing.title]],exists(select(ProductLink.listing_pk).join(LocalProduct,LocalProduct.id==ProductLink.product_id).where(ProductLink.listing_pk==Listing.id,LocalProduct.name.ilike(pattern,escape='\\')))))
-        if store:filters.append(Listing.store==store)
-        if marketplace:filters.append(Listing.marketplace.in_(country_codes(marketplace)))
-        if product_type:filters.append(Listing.product_type==product_type)
-        if unlinked_only:filters.append(~exists(select(ProductLink.listing_pk).where(ProductLink.listing_pk==Listing.id)))
-        if draft_only:filters.append(or_(exists(select(ListingDraft.listing_pk).where(ListingDraft.listing_pk==Listing.id,ListingDraft.changes!={})),exists(select(ListingPriceDraft.listing_pk).where(ListingPriceDraft.listing_pk==Listing.id,ListingPriceDraft.changes!={}))))
+        filters=listing_filters(q,store,marketplace,product_type,draft_only,unlinked_only)
         total=db.scalar(select(func.count()).select_from(Listing).where(*filters));count=db.scalar(select(func.count()).select_from(Listing))
         if sort_period=='fba_available':
             from sqlalchemy import case
