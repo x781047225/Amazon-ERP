@@ -73,6 +73,23 @@ try{
  const fba=table.locator('.el-table__row').first().locator('.listing-compact-cell').filter({hasText:'本地配送预估'});
  expect(await fba.innerText()).not.toContain('本地配送预估');await fba.hover();await expect(page.locator('.listing-full-cell-tooltip:visible')).toContainText('本地配送预估');
  await page.mouse.move(1000,400);await expect(page.locator('.listing-full-cell-tooltip:visible')).toHaveCount(0);await page.screenshot({path:'docs/qa/listing-compact-fees.png'});
+
+ // Long measurements and multiple fee-report records must not be clipped vertically.
+ listing.fees.fba[0].measurements.push(...['1499.98','790.02','1.15',0].map(weight=>({'longest-side':'41.29','median-side':'23.7','shortest-side':'16','unit-of-dimension':'centimeters','item-volume':'0.7345','volume-units':'cubic_feet','item-package-weight':weight,'unit-of-weight':'grams'})));
+ await page.reload();await expect(table.locator('.el-table__row')).toHaveCount(2);
+ const fullFees=table.locator('.el-table__row').first().locator('.listing-compact-cell-expanded');
+ for(const weight of ['420.0 g','1500.0 g','790.0 g','1.2 g','0.0 g'])await expect(fullFees).toContainText(weight);
+ const checkMeasurements=async()=>{
+  const bounds=await fullFees.locator("xpath=ancestor::td").boundingBox();
+  for(const measurement of await fullFees.locator('.listing-fba-measurement').all()){
+   const box=await measurement.boundingBox();expect(box.y).toBeGreaterThanOrEqual(bounds.y);expect(box.y+box.height).toBeLessThanOrEqual(bounds.y+bounds.height+1);
+  }
+  expect(await fullFees.evaluate(el=>el.scrollHeight<=el.clientHeight+1)).toBeTruthy();
+ };
+ await checkMeasurements();await page.setViewportSize({width:1100,height:850});await checkMeasurements();
+ await fullFees.scrollIntoViewIfNeeded();await page.screenshot({path:'docs/qa/listing-fba-measurements.png'});
+ await fullFees.hover();await expect(page.locator('.listing-full-cell-tooltip:visible')).toContainText('1500.0 g');
+ await page.setViewportSize({width:1700,height:900});
  // Each page sends a country union to its API, then clears it back to all.
  const check=async(nav,label,path,key,option1,option2,auto=false)=>{
   await page.locator('.nav-item').filter({hasText:nav}).click();
