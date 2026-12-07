@@ -207,7 +207,7 @@ def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:
   needle=q.strip().casefold()
   needed={'campaign','adgroup',*KINDS.get(level,[])}
   if level=='logs':needed.update(IDS)
-  if level=='search':needed.add('keyword')
+  if level=='search':needed.update(['keyword','negative_target'])
   if level in ('target','search'):needed.add('negative_keyword')
   if needle and search_type not in ('name','search_term'):needed.add('ad')
   scopes=[]
@@ -216,7 +216,7 @@ def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:
    if campaign_id:terms.append((AdsEntity.entity_id if kind=='campaign' else AdsEntity.campaign_id)==campaign_id)
    if adgroup_id and kind!='campaign':
     group_scope=(AdsEntity.entity_id if kind=='adgroup' else AdsEntity.adgroup_id)==adgroup_id
-    if kind=='negative_keyword' and level in ('target','search'):group_scope=or_(group_scope,AdsEntity.adgroup_id.is_(None),AdsEntity.adgroup_id=='')
+    if kind in ('negative_keyword','negative_target') and level in ('target','search'):group_scope=or_(group_scope,AdsEntity.adgroup_id.is_(None),AdsEntity.adgroup_id=='')
     terms.append(group_scope)
    scopes.append(and_(*terms))
   all_entities=list(db.scalars(select(AdsEntity).where(AdsEntity.profile_id==profile_id,or_(*scopes))))
@@ -272,10 +272,18 @@ def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:
     match=e.data.get('matchType');word=normalized_term(e.data.get('keywordText'))
     if e.state=='ENABLED' and word and match in ('NEGATIVE_EXACT','NEGATIVE_PHRASE'):
      negative_rules[(e.campaign_id,e.adgroup_id or None)][match].add(word)
+  if level=='search':
+   for e in bykind['negative_target'].values():
+    if e.state!='ENABLED':continue
+    for expression in e.data.get('expression') or []:
+     word=normalized_term(expression.get('value'))
+     if expression.get('type')=='ASIN_SAME_AS' and word:
+      negative_rules[(e.campaign_id,e.adgroup_id or None)]['NEGATIVE_PRODUCT'].add(word)
   def negative_matches(cid,gid,value):
    word=normalized_term(value);found=set()
    for scope in {(cid,None),(cid,gid)}:
     rules=negative_rules.get(scope,{})
+    if word in rules.get('NEGATIVE_PRODUCT',()):found.add('NEGATIVE_PRODUCT')
     if word in rules.get('NEGATIVE_EXACT',()):found.add('NEGATIVE_EXACT')
     if any((' '+phrase+' ') in (' '+word+' ') for phrase in rules.get('NEGATIVE_PHRASE',())):found.add('NEGATIVE_PHRASE')
    return sorted(found)

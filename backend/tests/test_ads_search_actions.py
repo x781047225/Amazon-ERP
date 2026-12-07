@@ -229,3 +229,34 @@ def test_negative_markers_scope_state_and_phrase_boundaries():
  assert next(r for r in rows if r['name']=='IVORY  ribbon')['negative_matches']==['NEGATIVE_EXACT','NEGATIVE_PHRASE']
  assert next(r for r in rows if r['adgroup_id']=='4')['negative_matches']==['NEGATIVE_PHRASE']
  assert next(r for r in rows if r['name']=='ribbons')['negative_matches']==[]
+
+
+@pytest.mark.parametrize('scoped',[False,True])
+def test_negative_product_markers_case_scope_state_and_overview(scoped):
+ setup()
+ other_pid='9876543210123456'
+ save_profile({'profileId':other_pid,'countryCode':'DE','currencyCode':'EUR','timezone':'Europe/Berlin','accountInfo':{'name':'Other'}},'DemoStoreD')
+ rules=[('B0DEMO9001','3','ENABLED','1',PID),('B0DEMO9002','3','PAUSED','1',PID),('B0DEMO9003','3','ARCHIVED','1',PID),('B0DEMO9004','other','ENABLED','1',PID),('B0DEMO9005','3','ENABLED','other',PID),('B0DEMO9006','3','ENABLED','1',other_pid),('B0DEMO9007',None,'ENABLED','1',PID)]
+ with Session.begin() as db:
+  for asin,gid,state,cid,pid in rules:
+   db.add(AdsEntity(profile_id=pid,kind='negative_target',entity_id=asin,campaign_id=cid,adgroup_id=gid,state=state,name=asin,data={'expression':[{'type':'ASIN_SAME_AS','value':asin}]}))
+ terms=[asin.lower() for asin,*_ in rules]+['b0demo90010']
+ persist_days(PID,'search',date(2026,10,24),date(2026,10,24),[{'date':'2026-10-24','campaignId':'1','adGroupId':g,'keywordId':'auto','searchTerm':term,'cost':1} for g in ['3','4'] for term in terms])
+ result=query(level='search',**({'campaign_id':'1','adgroup_id':'3'} if scoped else {}))
+ assert result.status_code==200,result.text
+ for row in result.json()['rows']:
+  expected=row['name']=='b0demo9007' or (row['name']=='b0demo9001' and row['adgroup_id']=='3')
+  assert row['negative_matches']==(['NEGATIVE_PRODUCT'] if expected else [])
+ overview=client.get('/api/advertising/workspace-overview',params={'store':'DemoStoreD','country':'FR','level':'search','start':'2026-10-24','end':'2026-10-30'}).json()
+ assert next(r for r in overview['rows'] if r['name']=='b0demo9001' and r['adgroup_id']=='3')['negative_matches']==['NEGATIVE_PRODUCT']
+
+
+@pytest.mark.parametrize('failure',['','unknown'])
+def test_negative_product_marker_after_confirmed_submit_only(monkeypatch,failure):
+ setup();fake(monkeypatch,automatic=True,fail=failure)
+ persist_days(PID,'search',date(2026,10,24),date(2026,10,24),[{'date':'2026-10-24','campaignId':'1','adGroupId':'3','keywordId':'auto','searchTerm':'b0demo9001','cost':1}])
+ assert query(level='search').json()['rows'][0]['negative_matches']==[]
+ response=submit(mode='negative',items=[{'text':'b0demo9001','match':'ASIN'}])
+ assert response.status_code==200,response.text
+ assert status(response.json()['id'])['status']==('unknown' if failure else 'succeeded')
+ assert query(level='search').json()['rows'][0]['negative_matches']==([] if failure else ['NEGATIVE_PRODUCT'])
