@@ -17,7 +17,10 @@ from .integration_warehouse import TOOLS as WAREHOUSE_TOOLS, DESTRUCTIVE as WARE
 DESTRUCTIVE=DESTRUCTIVE|PLANNING_DESTRUCTIVE|PRICING_DESTRUCTIVE|LOGISTICS_DESTRUCTIVE|WAREHOUSE_DESTRUCTIVE
 from .integration_listing import TOOLS as LISTING_TOOLS, DESTRUCTIVE as LISTING_DESTRUCTIVE, router as listing_router
 DESTRUCTIVE=DESTRUCTIVE|LISTING_DESTRUCTIVE
+from .integration_document_tags import TOOLS as TAG_TOOLS
+from .document_tags import router as tags_router
 router=APIRouter()
+router.include_router(tags_router)
 router.include_router(listing_router)
 from .integration_settlements import TOOLS as SETTLEMENT_TOOLS,DESTRUCTIVE as SETTLEMENT_DESTRUCTIVE,router as settlement_router
 DESTRUCTIVE=DESTRUCTIVE|SETTLEMENT_DESTRUCTIVE
@@ -31,7 +34,7 @@ S={'type':'string'}
 PAGE={'type':'integer','minimum':1}
 ID={'type':'integer','minimum':1}
 QUERY=obj({'q':S,'store':S,'marketplace':S,'page':PAGE,'page_size':{'type':'integer','minimum':1,'maximum':100}})
-TOOLS=[
+TOOLS=TAG_TOOLS+[
  ('listings_query','查询 Listing（按用户授权店铺）；inventory.transfer 为待调仓数量（亚马逊仓间调拨），独立于 processing 入库中，null 表示尚未获取；listing_status 为中文状态（在售/停售/已删除/缺货/未知），listing_status_detail 提供判断依据和时间，仅 can_update=true 时可据此更新外部表格，false 应保留原状态。不可购买不等于缺货或删除；目前无删除通知接入，无明确 DELETED 证据时不判已删除。','listing','view','GET','/api/listings',QUERY),
  ('listing_detail','查看 Listing 的最新本地 version 与完整 edit_fields，支持当前产品类型模板中所有 editable=true 的属性，不以固定字段名单限制；schema 为填写结构，名称中文、选项保留站点语言。attributes 为卖家原值，reference 为目录参考值；inventory.transfer 为待调仓数量，null 表示尚未获取；listing_status 为中文状态（在售/停售/已删除/缺货/未知），listing_status_detail 提供判断依据和时间，仅 can_update=true 时可据此更新外部表格，false 应保留原状态。不可购买不等于缺货或删除；目前无删除通知接入，无明确 DELETED 证据时不判已删除。','listing','view','GET','/api/listings/{id}',obj({'id':ID},['id'])),
  ('listing_verify','核对已提交的 Listing 修改','listing','operate','POST','/api/listings/{id}/submissions/{submission_id}/verify',obj({'id':ID,'submission_id':{'type':'string','format':'uuid'}},['id','submission_id'])),

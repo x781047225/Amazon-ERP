@@ -83,6 +83,11 @@ def route_keys(path,query,body,method):
  if path.startswith('/api/warehouse/warehouses'):return ['settings.warehouses']
  if path=='/api/warehouse/options':return ['warehouse','settings.warehouses','shipping','procurement.plans','procurement.orders','replenishment']
  if path.startswith('/api/warehouse/'):return ['warehouse']
+ if path.startswith('/api/document-tags/'):
+  from .document_tags import KINDS
+  kind=path.split('/')[3]
+  if kind not in KINDS:raise HTTPException(422,'单据类型无效')
+  return [KINDS[kind]]
  if path.startswith('/api/shipping/profiles'):return ['settings.profiles'] if not read else ['settings.profiles','shipping','warehouse']
  if path.startswith('/api/shipping'):return ['shipping']
  if path.startswith('/api/sta/addresses'):return ['settings.addresses'] if not read else ['settings.addresses','fba.sta','shipping']
@@ -182,7 +187,8 @@ def token_route(method,path):
  from .integration_warehouse import TOKEN_ROUTES as WAREHOUSE_ROUTES
  from .integration_listing import TOKEN_ROUTES as LISTING_ROUTES
  from .integration_settlements import TOKEN_ROUTES as SETTLEMENT_ROUTES
- TOKEN_ROUTES=TOKEN_ROUTES|PLANNING_ROUTES|DOCUMENT_ROUTES|ADVERTISING_ROUTES|PRICING_ROUTES|LOGISTICS_ROUTES|WAREHOUSE_ROUTES|LISTING_ROUTES|SETTLEMENT_ROUTES
+ from .integration_document_tags import TOKEN_ROUTES as TAG_ROUTES
+ TOKEN_ROUTES=TOKEN_ROUTES|TAG_ROUTES|PLANNING_ROUTES|DOCUMENT_ROUTES|ADVERTISING_ROUTES|PRICING_ROUTES|LOGISTICS_ROUTES|WAREHOUSE_ROUTES|LISTING_ROUTES|SETTLEMENT_ROUTES
  if any(method==verb and re.fullmatch(pattern,path) for verb,pattern in TOKEN_ROUTES):return True
  if method=='GET':return bool(re.fullmatch(r'/api/(integration/capabilities|listings(?:/\d+)?|fba/shipments(?:/\d+)?|orders(?:/\d+)?|warehouse/stock)',path))
  return method=='POST' and bool(re.fullmatch(r'/api/listings/\d+/(preview|submit|submissions/[0-9a-f-]+/verify)',path))
