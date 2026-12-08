@@ -5,14 +5,14 @@ import {resource,refreshFirstPage,query,money,num,countries,can,status} from './
 import Icon from './Icon.vue'
 import LivePriceEditor from './LivePriceEditor.vue'
 const props=defineProps({scope:Object,user:Object,detailId:Number,searchQuery:String});const emit=defineEmits(['update:detailId','ads','back'])
-const q=computed(()=>props.searchQuery||''),page=ref(1),editing=ref(null),form=ref({}),busy=ref(false),error=ref(''),job=ref(null),requestId=ref('')
+const q=computed(()=>props.searchQuery||''),page=ref(1),editing=ref(null),editingField=ref('price'),form=ref({}),busy=ref(false),error=ref(''),job=ref(null),requestId=ref('')
 watch(()=>[props.scope,q.value],()=>page.value=1,{deep:true})
 const {data:list,error:listError,busy:loading,reload,settled}=resource(()=>!props.detailId&&props.scope.stores.length&&props.scope.markets.length?'/mobile/products?'+query({...props.scope,q:q.value,page:page.value}):null)
 const {data:detail,error:detailError,busy:detailBusy,reload:reloadDetail}=resource(()=>props.detailId?`/listings/${props.detailId}`:null)
 const rows=computed(()=>props.detailId?(detail.value?[detail.value]:[]):list.value?.rows||[])
 const logPage=ref(1)
 const {data:logs,error:logError,reload:reloadLogs}=resource(()=>props.detailId?`/listings/${props.detailId}/logs?`+query({page:logPage.value,page_size:10}):null)
-function edit(row,mode){editing.value=row}
+function edit(row,mode){editingField.value=mode==='promotion'?'sale_price':'price';editing.value=row}
 const canGoBack=computed(()=>!!props.detailId)
 function back(){emit('back')}
 const refresh=()=>refreshFirstPage(page,{reload,settled,error:listError})
@@ -23,4 +23,4 @@ defineExpose({back,canGoBack,refresh,busy:loading})
 <template v-if="detailId"><button v-if="can(user,'advertising')" class="live-link" @click="$emit('ads',r)">查看此商品广告 ›</button><h3>库存详情</h3><div class="live-inventory" v-for="[label,key] in [['FBA可售','available'],['待调仓','transfer'],['入库中','receiving'],['标发在途','shipped']]" :key="key"><span>{{label}}</span><b>{{num(r.inventory?.[key])}}</b></div><div class="live-three live-tint"><div v-for="d in ['15','30','60']" :key="d"><small>{{d}}天内到达</small><b>{{num(r.arrivals?.values?.[d])}}</b></div></div><div class="live-inventory"><span>本地可用</span><b>{{num(r.local_inventory?.available)}}</b></div><p class="live-muted">库存更新于 {{r.inventory?.synced_at?new Date(r.inventory.synced_at).toLocaleString('zh-CN'):'尚未同步'}}</p><p v-if="r.inventory?.error" class="live-error">{{r.inventory.error}}</p></template></article>
 <div v-if="!detailId&&list?.total>20" class="live-pagination"><button :disabled="page===1" @click="page--">上一页</button><span>{{page}} / {{Math.ceil(list.total/20)}}</span><button :disabled="page*20>=list.total" @click="page++">下一页</button></div>
 <section v-if="detailId" class="live-card"><div class="live-row"><h3>商品修改记录</h3><button @click="reloadLogs">刷新</button></div><p v-if="logError" class="live-error">{{logError}}</p><p v-if="logs&&!logs.rows.length" class="live-muted">暂无记录</p><div v-for="r in logs?.rows" :key="r.id" class="live-log"><b>{{r.action}} · {{status(r.status)}}</b><p>{{r.actor}} · {{r.source==='mobile'?'移动端':r.source==='web'?'网页端':r.source}}</p><small>{{new Date(r.created_at).toLocaleString('zh-CN')}}</small><p>{{r.message}}</p><details v-if="r.changes?.length"><summary>修改明细</summary><div v-for="(c,i) in r.changes" :key="i">{{c.field}}：{{c.before}} → {{c.after}}</div></details></div><div v-if="logs?.total>10" class="live-pagination"><button :disabled="logPage===1" @click="logPage--">上一页</button><button :disabled="logPage*10>=logs.total" @click="logPage++">下一页</button></div></section>
-<LivePriceEditor v-if="editing" :listing="editing" @close="editing=null" @changed="reload();reloadDetail();reloadLogs()"/></template>
+<LivePriceEditor v-if="editing" :listing="editing" :initial-field="editingField" @close="editing=null" @changed="reload();reloadDetail();reloadLogs()"/></template>

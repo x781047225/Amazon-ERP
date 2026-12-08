@@ -13,3 +13,9 @@ export function priceChange(pricing,form,requestId){
  if(!Number.isFinite(start)||!Number.isFinite(end)||!form.start||!form.end||start>=end||end<=Date.now())throw new Error('请选择有效促销日期，结束时间需晚于开始时间和当前时间')
  return {endpoint:'promotion',body:{...base,price,sale_price:sale,sale_start:new Date(start).toISOString(),sale_end:new Date(end).toISOString()}}
 }
+
+// Separate blank drafts mean "keep the original", never remove a promotion.
+export function priceChangeFromDraft(pricing,draft,requestId){
+ const keep=(value,original)=>String(value??'').trim()===''?(original??''):value
+ return priceChange(pricing,{...draft,price:keep(draft.price,pricing.price),sale_price:keep(draft.sale_price,pricing.sale_price)},requestId)
+}
