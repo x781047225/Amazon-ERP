@@ -100,7 +100,7 @@ def snapshot(client,pid,gid,mode):
             if str(e.get('adGroupId'))==gid and e.get('state')!='ARCHIVED':existing.add(identity(kind,e))
     return cid,g,existing
 
-def result(a):return {'id':a.id,'status':a.status,'message':a.error,'items':a.before.get('items',[])}
+def result(a):return {'id':a.id,'created_at':a.created_at,'status':a.status,'message':a.error,'items':a.before.get('items',[])}
 
 @router.post('/search-actions/preview')
 def preview(body:Batch,actor=Depends(require_admin)):

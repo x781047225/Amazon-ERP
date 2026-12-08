@@ -209,8 +209,8 @@ def test_scoped_group_enrichment_and_target_counts(monkeypatch):
   db.add(AdsEntity(profile_id=PID,kind='ad',entity_id='other-ad',campaign_id='1',adgroup_id='other',name='Other',state='ENABLED',data={'sku':'OTHER','asin':'OTHER'}))
  save_entities(PID,'keyword',[{'keywordId':'k','campaignId':'1','adGroupId':'3','keywordText':'K','state':'ENABLED'},{'keywordId':'archived','campaignId':'1','adGroupId':'3','state':'ARCHIVED'}])
  captured=[];original=w.enrich
- def scoped(db,p,ads):
-  ads=list(ads);captured.append([a.entity_id for a in ads]);return original(db,p,ads)
+ def scoped(db,p,ads,**kwargs):
+  ads=list(ads);captured.append([a.entity_id for a in ads]);return original(db,p,ads,**kwargs)
  monkeypatch.setattr(w,'enrich',scoped)
  assert query(level='ad',adgroup_id='3').status_code==200
  assert captured==[['4']]

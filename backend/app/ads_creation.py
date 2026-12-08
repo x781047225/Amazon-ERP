@@ -282,7 +282,7 @@ class Confirm(Strict):
     id:str
 
 def status_result(a):
-    result={'id':a.id,'status':a.status,'message':a.error or ('创建成功' if a.status=='succeeded' else '正在创建，请稍候'),'campaign_id':a.campaign_id,'adgroup_id':a.adgroup_id,'steps':a.before.get('steps',[]),'current':a.before.get('current')}
+    result={'id':a.id,'created_at':a.created_at,'status':a.status,'message':a.error or ('创建成功' if a.status=='succeeded' else '正在创建，请稍候'),'campaign_id':a.campaign_id,'adgroup_id':a.adgroup_id,'steps':a.before.get('steps',[]),'current':a.before.get('current')}
     if a.before.get('direct'):
         completed={s['label'] for s in a.before.get('steps',[]) if s['kind']=='ad'}
         result['items']=[]

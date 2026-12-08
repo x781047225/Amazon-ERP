@@ -1,6 +1,7 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
 import uuid
+import pytest
 from app.db import Session
 from app.models import Order, Item, SyncJob, AdsDay
 from app.advertising import save_profile, save_entities
@@ -22,7 +23,7 @@ def order(amount, at='2026-10-25T12:00:00+00:00', store='DemoStoreD', market='FR
         for index,(asin,value,qty) in enumerate(items or []):db.add(Item(order_pk=row.id,item_id=str(index),sku='sku-'+str(index),asin=asin,quantity=qty,amount=value,currency=currency))
 
 def daily(pid=PID, level='campaign', cost=20, asin=ASIN):
-    row={'date':str(START),'cost':cost,'sales7d':50,'campaignId':'1','adId':'4','advertisedAsin':asin}
+    row={'date':str(START),'cost':cost,'sales7d':50,'campaignId':'1','adGroupId':'3','adId':'4','advertisedAsin':asin}
     persist_days(pid,level,START,END,[row])
 
 def get(**kw):
@@ -161,18 +162,49 @@ def child(level='adgroup', **kw):
         level=level, campaign_id='1', include_tacos='true', start=str(START), end=str(END)), **kw})
 
 
-def test_child_pages_share_store_or_asin_tacos_without_entity_filter_mismatch():
-    setup();daily(level='ad',cost=10);order(100,items=[(ASIN,100,1)])
-    vendor();daily('vendor',cost=900)
-    expected=get().json()['tacos']
-    expected_asin=get(tacos_asin=ASIN).json()['tacos']
+def test_child_pages_use_campaign_group_and_asin_scope_without_duplicate_sales():
+    setup()
+    other='B0TEST0004'
+    order(300,items=[(ASIN,100,2),(other,50,1),('B0TEST0005',150,1)])
+    rows=[{'date':str(START),'campaignId':c,'adGroupId':g,'adId':a,'advertisedAsin':asin,'cost':cost}
+          for c,g,a,asin,cost in [('1','3','4',ASIN,10),('1','3','5',ASIN,5),
+                                ('1','9','6',ASIN,5),('1','9','7',other,6),('2','8','8','B0TEST0005',900)]]
+    persist_days(PID,'ad',START,END,rows)
+    sibling='other-seller'
+    save_profile({'profileId':sibling,'countryCode':'FR','currencyCode':'EUR','timezone':'Europe/Paris'},'DemoStoreD')
+    daily(sibling,level='ad',cost=800)
     for level in ('campaign','adgroup','ad','target'):
-        response=child(level)
-        assert response.status_code==200
-        assert response.json()['tacos']==expected
-        response=child(level,tacos_asin=ASIN,adgroup_id='missing',state='ENABLED',q='unmatched')
-        assert response.status_code==200 and response.json()['rows']==[]
-        assert response.json()['tacos']==expected_asin
+        metric=child(level).json()['tacos']['EUR']
+        assert metric['scope']=='当前广告活动' and Decimal(metric['cost'])==26
+        assert Decimal(metric['total_sales'])==150 and metric['value']==pytest.approx(26/150*100)
+        metric=child(level,adgroup_id='3').json()['tacos']['EUR']
+        assert metric['scope']=='当前广告组' and metric['value']==15
+        assert Decimal(metric['total_sales'])==100
+        # An ASIN shared across groups has shared organic sales but scoped spend.
+        metric=child(level,adgroup_id='9',tacos_asin=ASIN).json()['tacos']['EUR']
+        assert metric['scope']=='当前广告组 · ASIN '+ASIN and metric['value']==5
+        metric=child(level,tacos_asin=ASIN,state='ENABLED',q='unmatched').json()['tacos']['EUR']
+        assert metric['value']==20 and Decimal(metric['total_sales'])==100
+    missing=child(adgroup_id='missing').json()['tacos']['EUR']
+    assert missing['value'] is None and '没有可匹配' in missing['reason']
+
+
+def test_child_missing_product_reports_or_items_never_falls_back_to_store_sales():
+    setup();order(100,items=[(ASIN,100,1)])
+    metric=child().json()['tacos']['EUR']
+    assert metric['value'] is None and '广告日报' in metric['reason']
+    daily(level='ad',cost=10)
+    order(500)  # Unknown item composition cannot be silently assigned to this campaign.
+    metric=child(adgroup_id='3').json()['tacos']['EUR']
+    assert metric['value'] is None and '商品明细' in metric['reason']
+    metric=child(tacos_asin='B0TEST0009').json()['tacos']['EUR']
+    assert metric['value'] is None and '没有可匹配' in metric['reason']
+
+
+def test_child_vendor_profile_does_not_borrow_sibling_seller_metrics():
+    setup();daily(level='ad');order(100,items=[(ASIN,100,1)]);vendor()
+    metric=child(profile_id='vendor').json()['tacos']['EUR']
+    assert metric['value'] is None and '仅有 Vendor' in metric['reason']
 
 
 def test_child_tacos_is_opt_in_and_overview_does_not_recompute_per_profile(monkeypatch):
@@ -196,3 +228,27 @@ def test_child_tacos_validates_asin_and_store_access(monkeypatch):
     from app import auth
     monkeypatch.setattr(auth,'resolve_session',lambda r:{'id':4,'username':'limited','is_admin':False,'stores':['DemoStoreA'],'default_store':'DemoStoreA'})
     assert child().status_code==403
+
+
+def test_child_empty_spend_with_known_products_and_missing_asin_mapping():
+    setup();daily(level='ad',cost=0);order(100,items=[(ASIN,100,1)])
+    assert child(adgroup_id='3').json()['tacos']['EUR']['value']==0
+    persist_days(PID,'ad',START,END,[{'date':str(START),'campaignId':'1','adGroupId':'3','adId':'bad','cost':5}])
+    metric=child(adgroup_id='3').json()['tacos']['EUR']
+    assert metric['value'] is None and 'ASIN 缺失' in metric['reason']
+
+
+def test_child_estimates_only_each_promoted_order_line_once(monkeypatch):
+    from app.models import Listing
+    from app.settings import MARKETS
+    from app import order_estimates
+    monkeypatch.setattr(order_estimates,'ensure_quote',lambda *a:(_ for _ in ()).throw(AssertionError('read must not enqueue quotes')))
+    setup();other='B0TEST0004'
+    persist_days(PID,'ad',START,END,[{'date':str(START),'campaignId':'1','adGroupId':'3','adId':str(i),'advertisedAsin':a,'cost':5} for i,a in enumerate([ASIN,ASIN,other])])
+    with Session.begin() as db:
+        for i,a in enumerate([ASIN,other]):
+            db.add(Listing(store='DemoStoreD',marketplace='FR',sku='sku-'+str(i),asin=a,product_type='TOY',attributes={'purchasable_offer':[{'marketplace_id':MARKETS['FR'],'currency':'EUR','our_price':[{'schedule':[{'value_with_tax':10}]}]}]},listing_data={},fingerprint='tacos'))
+    order(None,items=[(ASIN,None,2),(other,None,1),('B0TEST0005',900,1)])
+    metric=child(adgroup_id='3').json()['tacos']['EUR']
+    assert metric['value']==50 and Decimal(metric['total_sales'])==30
+    assert metric['estimated'] and metric['estimated_count']==2

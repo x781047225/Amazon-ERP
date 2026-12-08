@@ -2,12 +2,12 @@ const {chromium,expect}=require('@playwright/test');
 (async()=>{const browser=await chromium.launch({headless:true,channel:'chrome'});try{
  const page=await browser.newPage({viewport:{width:1800,height:1000},timezoneId:'Asia/Shanghai'}),errors=[],requests=[];
  await page.clock.setFixedTime(new Date('2026-12-04T17:00:00Z'));
- page.on('pageerror',e=>errors.push(e.message));let missing=false,estimated=false;
+ page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));let missing=false,estimated=false;
  await page.route('**/api/**',async route=>{
   const u=new URL(route.request().url()),p=u.pathname;let d={};
   if(p.endsWith('/profiles'))d={profiles:[{id:'test',account:'Demo',country:'UK',currency:'GBP',timezone:'Europe/London',account_type:'seller'}]};
   else if(p.endsWith('/workspace')||p.endsWith('/workspace-overview')){
-   requests.push(u);d={rows:[],total:0,currency:'GBP',currencies:['GBP'],metrics_ready:true,coverage:{complete:true},summary:{cost:2582.57,acos:22.25,sales:11606.54,purchases:1531,impressions:1024934,clicks:8999},tacos:{GBP:{estimated,asin:u.searchParams.get('tacos_asin'),value:missing?null:12.91,scope:u.searchParams.has('tacos_asin')?'ASIN B0TEST0003':'店铺整体',cost:2582.57,total_sales:20000,complete:!missing,reason:missing?'订单历史尚未覆盖所选日期':''}},trend:[]};
+   requests.push(u);d={rows:[],total:0,currency:'GBP',currencies:['GBP'],metrics_ready:true,coverage:{complete:true},summary:{cost:2582.57,acos:22.25,sales:11606.54,purchases:1531,impressions:1024934,clicks:8999},tacos:{GBP:{estimated,asin:u.searchParams.get('tacos_asin'),value:missing?null:12.91,scope:(u.searchParams.get('adgroup_id')?'当前广告组':u.searchParams.get('campaign_id')?'当前广告活动':'店铺整体')+(u.searchParams.has('tacos_asin')?' · ASIN B0TEST0003':''),cost:2582.57,total_sales:20000,complete:!missing,reason:missing?'订单历史尚未覆盖所选日期':''}},trend:[]};
   }else if(p.endsWith('/jobs'))d=[];
   else if(p.endsWith('/campaign-refresh'))d={status:'succeeded'};
   await route.fulfill({json:d});
@@ -39,10 +39,13 @@ const {chromium,expect}=require('@playwright/test');
    if(request.searchParams.get('include_tacos')!=='true')throw Error('child TACOS not requested');
    if(child.includes('focused')){
     if(request.searchParams.get('tacos_asin')!=='B0TEST0003')throw Error('child ASIN scope lost');
-    await expect(card).toContainText('当前 ASIN');
-   }else{await expect(card).toContainText('店铺整体')}
+    await expect(card).toContainText('ASIN B0TEST0003');
+   }
+   expect(request.searchParams.get('campaign_id')).toBe('c1');
+   expect(request.searchParams.get('adgroup_id')||'').toBe(child.includes('group')?'g1':'');
+   await expect(card).toContainText(child.includes('group')?'当前广告组':'当前广告活动');
   }
-  await expect(card).toHaveAttribute('aria-label',/不随当前活动、广告组/);
+  await expect(card).toHaveAttribute('aria-label',/花费限定当前活动\/广告组/);
   await page.locator('.breadcrumb-campaign').click();
   const opened=await page.evaluate(()=>window.__openedAdsContext);
   if(opened.asin!==(child.includes('focused')?'B0TEST0003':''))throw Error('drill navigation lost ASIN');

@@ -1,14 +1,18 @@
 import {ref} from 'vue'
 import {ElNotification} from 'element-plus'
 import {api,session} from './session'
-export type SearchJob={id:string,label:string,profile_id:string,status:string,message?:string,items:any[],notified?:boolean,type?:'bulk'|'products'|'negative'}
+export type SearchJob={id:string,label:string,profile_id:string,status:string,created_at?:string,message?:string,items:any[],notified?:boolean,type?:'bulk'|'products'|'negative'}
 export const searchJobs=ref<SearchJob[]>([])
 const owner=()=>session.value?`erp-keyword-jobs:${session.value.id}`:''
 const pending=(j:SearchJob)=>['sending','unconfirmed'].includes(j.status)
+export const unresolvedSearchJob=(j:SearchJob)=>pending(j)||j.status==='unknown'||j.items.some(i=>i.status==='unknown')
+const operationTime=(j:SearchJob)=>Date.parse(j.created_at||'')||0
+export function recentSearchJobs(jobs:SearchJob[]){return jobs.map((job,index)=>({job,index})).sort((a,b)=>operationTime(b.job)-operationTime(a.job)||b.index-a.index).map(({job})=>job)}
 function read(key:string):SearchJob[]{try{const value=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(value)?value.filter(j=>j&&typeof j.id==='string'&&Array.isArray(j.items)):[]}catch{return []}}
-function save(key:string,jobs:SearchJob[]){const kept=jobs.filter(pending).concat(jobs.filter(j=>!pending(j)).slice(-15));try{localStorage.setItem(key,JSON.stringify(kept))}catch{}if(owner()===key)searchJobs.value=kept}
+function save(key:string,jobs:SearchJob[]){const recent=recentSearchJobs(jobs),history=new Set(recent.filter(j=>!unresolvedSearchJob(j)).slice(0,15).map(j=>j.id));const kept=jobs.filter(j=>unresolvedSearchJob(j)||history.has(j.id));try{localStorage.setItem(key,JSON.stringify(kept))}catch{}if(owner()===key)searchJobs.value=kept}
 export function restoreSearchJobs(){searchJobs.value=owner()?read(owner()):[]}
 export function dismissSearchJob(id:string){save(owner(),searchJobs.value.filter(j=>j.id!==id||j.status==='sending'))}
+export function clearSearchJobHistory(){save(owner(),searchJobs.value.filter(unresolvedSearchJob))}
 function patch(key:string,id:string,data:Partial<SearchJob>){const jobs=owner()===key?searchJobs.value:read(key);const job=jobs.find(j=>j.id===id);if(!job)return;if(data.items&&job.type==='bulk')data.items=data.items.map(i=>({...job.items.find(old=>old.id===i.id||(old.profile_id===i.profile_id&&old.kind===i.kind&&old.entity_id===i.entity_id)),...i}));if(data.items&&job.type==='products')data.items=data.items.map(i=>({...job.items.find(old=>old.text===i.text),...i}));Object.assign(job,data);save(key,[...jobs]);return job}
 export function searchJobSummary(job:SearchJob){const n=(status:string)=>job.items.filter(i=>i.status===status).length;return `成功 ${n('succeeded')} · 已存在 ${n('exists')} · 失败 ${n('failed')} · 待核对 ${n('unknown')} · 待处理 ${n('queued')+n('ready')+n('sending')}`}
 function finished(key:string,job:SearchJob){
@@ -20,7 +24,7 @@ function finished(key:string,job:SearchJob){
 const submitting=new Set<string>()
 export function submitSearchKeywords(body:any,label:string){
  const key=owner();if(!key)return
- const id=crypto.randomUUID(),job:SearchJob={id,label,type:body.mode==='negative'?'negative':undefined,profile_id:body.profile_id,status:'sending',items:body.items.map((i:any)=>({...i,status:'ready',payload:{bid:i.bid}}))}
+ const id=crypto.randomUUID(),job:SearchJob={id,label,type:body.mode==='negative'?'negative':undefined,profile_id:body.profile_id,created_at:new Date().toISOString(),status:'sending',items:body.items.map((i:any)=>({...i,status:'ready',payload:{bid:i.bid}}))}
  save(key,[...searchJobs.value,job]);submitting.add(id)
  ElNotification({title:body.mode==='negative'?'正在后台添加否定投放':'正在后台添加关键词',message:label+'，可继续操作；右上角“广告任务”可查看结果。',type:'info',duration:4000,position:'top-right'})
  void (async()=>{
@@ -34,11 +38,13 @@ export function submitSearchKeywords(body:any,label:string){
  })()
 }
 let checking=false
+const timeLookups=new Set<string>()
 export async function checkSearchJobs(){
  if(checking||!owner())return;checking=true;const key=owner()
- try{for(const job of [...searchJobs.value].filter(pending)){
+ try{for(const job of [...searchJobs.value].filter(j=>pending(j)||(!operationTime(j)&&!timeLookups.has(key+':'+j.id)))){
   if(submitting.has(job.id))continue
-  try{const result=await api((job.type==='products'?'/advertising/create/status/':job.type==='bulk'?'/advertising/edit/bulk-status/':'/advertising/search-actions/status/')+job.id);if(owner()!==key)return;const saved=patch(key,job.id,result);if(saved)finished(key,saved)}catch{/* Retain the ID across temporary outages. */}
+  const wasPending=pending(job);timeLookups.add(key+':'+job.id)
+  try{const result=await api((job.type==='products'?'/advertising/create/status/':job.type==='bulk'?'/advertising/edit/bulk-status/':'/advertising/search-actions/status/')+job.id);if(owner()!==key)return;const saved=patch(key,job.id,result);if(saved&&wasPending)finished(key,saved)}catch{/* Retain the ID across temporary outages. */}
  }}finally{checking=false}
 }
 
@@ -47,7 +53,7 @@ export function pendingBulkItem(profile:string,kind:string,id:string){
 }
 export function submitBulkEdits(rows:any[],label:string,archiving:boolean,directItems?:any[]){
  const key=owner();if(!key)return false
- const id=crypto.randomUUID(),job:SearchJob={id,label,type:'bulk',profile_id:rows[0].profile_id,status:'sending',items:rows.map((r,index)=>({id:r.previewId||id+':'+index,profile_id:r.profile_id,kind:r.kind||'campaign',entity_id:r.id,key:r.key,field:r.field,text:r.name,currency:r.currency,before_value:r.before,after_value:r.after,status:'queued'}))}
+ const id=crypto.randomUUID(),job:SearchJob={id,label,type:'bulk',profile_id:rows[0].profile_id,created_at:new Date().toISOString(),status:'sending',items:rows.map((r,index)=>({id:r.previewId||id+':'+index,profile_id:r.profile_id,kind:r.kind||'campaign',entity_id:r.id,key:r.key,field:r.field,text:r.name,currency:r.currency,before_value:r.before,after_value:r.after,status:'queued'}))}
  save(key,[...searchJobs.value,job]);submitting.add(id)
  ElNotification({title:'正在提交后台任务',message:label+'，可继续操作；右上角“广告任务”可查看结果。',type:'info',duration:4000,position:'top-right'})
  void (async()=>{
@@ -67,7 +73,7 @@ export function submitAdProducts(body:any,label:string){
  if(searchJobs.value.some(j=>j.type==='products'&&['sending','unconfirmed','unknown'].includes(j.status)&&j.profile_id===body.profile_id&&j.items.some(i=>i.adgroup_id===body.adgroup_id&&skus.has(i.text)))){
   ElNotification({title:'商品已有待处理任务',message:'请先查看广告任务结果，勿重复添加。',type:'warning'});return false
  }
- const id=crypto.randomUUID(),job:SearchJob={id,label,type:'products',profile_id:body.profile_id,status:'sending',items:body.products.map((p:any)=>({text:p.sku,asin:p.asin,adgroup_id:body.adgroup_id,status:'queued'}))}
+ const id=crypto.randomUUID(),job:SearchJob={id,label,type:'products',profile_id:body.profile_id,created_at:new Date().toISOString(),status:'sending',items:body.products.map((p:any)=>({text:p.sku,asin:p.asin,adgroup_id:body.adgroup_id,status:'queued'}))}
  save(key,[...searchJobs.value,job]);submitting.add(id)
  ElNotification({title:'正在后台添加广告商品',message:'可继续操作；右上角“广告任务”可查看结果。',type:'info',duration:4000})
  void (async()=>{

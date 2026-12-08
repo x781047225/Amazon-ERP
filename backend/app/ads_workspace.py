@@ -33,6 +33,12 @@ def state_matches(actual,wanted):
 
 def title(d):
  return d.get('keywordText') or ' / '.join(AUTO.get(e.get('type'),e.get('value') or e.get('type','')) for e in d.get('expression',[]))
+def product_target_asin(data):
+ # Category IDs can also be ten digits; only an ASIN expression identifies a product.
+ values={str(e.get('value') or '').strip().upper() for e in data.get('expression') or [] if e.get('type') in ('ASIN_SAME_AS','ASIN_EXPANDED_FROM')}
+ values={value for value in values if re.fullmatch(r'[A-Z0-9]{10}',value)}
+ return next(iter(values)) if len(values)==1 else None
+
 def daily_body(level,start,end):
  if level=='placement':
   return {'name':'ERP daily placement','startDate':str(start),'endDate':str(end),'configuration':{'adProduct':'SPONSORED_PRODUCTS','reportTypeId':'spCampaigns','groupBy':['campaignPlacement'],'columns':['date','campaignId','placementClassification','impressions','clicks','cost','purchases7d','sales7d'],'timeUnit':'DAILY','format':'GZIP_JSON'}}
@@ -121,9 +127,20 @@ def fnskus(value):
   for v in value:out+=fnskus(v)
  return out
 
-def enrich(db,profile,ads):
+def enrich(db,profile,ads,*,resolve_asin_only=False):
  from .models import ListingInventory
  ads=list(ads);skus={a.data.get('sku') for a in ads if a.data.get('sku')};result={}
+ # ASIN-only ads have no seller SKU. Resolve only a unique listing identity in
+ # this account and marketplace; never guess across stores, countries or SKUs.
+ missing_asins={a.data.get('asin') for a in ads if not a.data.get('sku') and a.data.get('asin')}
+ resolved_skus={}
+ if resolve_asin_only and missing_asins:
+  local_markets=['UK','GB'] if profile.country in ['UK','GB'] else [profile.country]
+  asin_skus=defaultdict(set)
+  for asin,sku in db.execute(select(Listing.asin,Listing.sku).where(Listing.store==profile.account,Listing.marketplace.in_(local_markets),Listing.asin.in_(missing_asins))):
+   if sku:asin_skus[asin].add(sku)
+  resolved_skus={asin:next(iter(values)) for asin,values in asin_skus.items() if len(values)==1}
+  skus.update(resolved_skus.values())
  # Country inventory snapshots describe overlapping European pools: select one, never sum them.
  europe=['DE','FR','IT','ES','NL','BE','PL','SE','IE']
  markets=['UK','GB'] if profile.country in ['UK','GB'] else europe if profile.country in europe else [profile.country]
@@ -141,7 +158,7 @@ def enrich(db,profile,ads):
   inventory_rows=db.execute(text("SELECT m.key AS market,item,m.value->>'synced_at' AS at FROM store_inventory, LATERAL jsonb_each(data) m, LATERAL jsonb_array_elements(m.value->'rows') item WHERE store=:store AND m.key=ANY(:markets) AND item->>'sellerSku'=ANY(:skus)"),{'store':profile.account,'markets':markets,'skus':list(skus)})
   for market,item,at in inventory_rows:stock[item['sellerSku']].append((market,item,at))
  for a in ads:
-  sku=a.data.get('sku');asin=a.data.get('asin');candidates=[x for x in bysku[sku] if x[0].asin==asin]
+  asin=a.data.get('asin');sku=a.data.get('sku') or resolved_skus.get(asin);candidates=[x for x in bysku[sku] if x[0].asin==asin]
   candidates.sort(key=lambda x:(x[0].marketplace!=profile.country,markets.index(x[0].marketplace)))
   linked={p.id:p for l,p,inv in candidates if p}
   product=next(iter(linked.values())) if len(linked)==1 else next(iter(aliases[sku].values())) if not linked and len(aliases[sku])==1 else None
@@ -164,7 +181,7 @@ def enrich(db,profile,ads):
   stock_parts=[inv.get('fulfillableQuantity'),inv.get('inboundReceivingQuantity'),processing]
   stock_total=sum(stock_parts) if all(type(v)==int and v>=0 for v in stock_parts) else None
   # 'inbound' is the persisted strategy key labelled 入库中; it excludes shipped units.
-  result[a.entity_id]={'fnsku':', '.join(sorted(known_fns)) or (chosen[1].get('fnSku','') if chosen else ''),'product_name':product.name if product else '','stock_total':stock_total,'receiving':inv.get('inboundReceivingQuantity'),'inbound':processing,'processing':processing,'shipped':inv.get('inboundShippedQuantity'), 'image':l.image_url if l else None,'available':chosen[1]['inventoryDetails']['fulfillableQuantity'] if chosen else None,'inventory_synced_at':chosen[2] if chosen else None,'inventory_market':chosen[0] if chosen else None,'inventory_region':'英国' if profile.country in ['UK','GB'] else '欧洲共享' if profile.country in europe else profile.country}
+  result[a.entity_id]={'sku':sku,'fnsku':', '.join(sorted(known_fns)) or (chosen[1].get('fnSku','') if chosen else ''),'product_name':product.name if product else '','stock_total':stock_total,'receiving':inv.get('inboundReceivingQuantity'),'inbound':processing,'processing':processing,'shipped':inv.get('inboundShippedQuantity'), 'image':l.image_url if l else None,'available':chosen[1]['inventoryDetails']['fulfillableQuantity'] if chosen else None,'inventory_synced_at':chosen[2] if chosen else None,'inventory_market':chosen[0] if chosen else None,'inventory_region':'英国' if profile.country in ['UK','GB'] else '欧洲共享' if profile.country in europe else profile.country}
  return result
 
 
@@ -195,12 +212,8 @@ def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:
   tacos={}
   if include_tacos and level in ('campaign','adgroup','ad','target'):
    from .ads_tacos import overview as tacos_overview
-   # Match the overview's store/market scope: organic sales have no campaign
-   # or keyword attribution. Do not mix filtered entity spend with all sales.
-   country='UK' if profile.country=='GB' else profile.country
-   profiles=list(db.scalars(select(AdsProfile).where(AdsProfile.account==profile.account)))
-   profiles=[p for p in profiles if ('UK' if p.country=='GB' else p.country)==country]
-   tacos=tacos_overview(db,profiles,start,end,tacos_asin)
+   # Child pages use only this account and the opened campaign/ad group.
+   tacos=tacos_overview(db,[profile],start,end,tacos_asin,campaign_id,adgroup_id)
   if level=='placement':
    from .ads_placements import placement_workspace
    return placement_workspace(db,profile,start,end,campaign_id,q,state,page,page_size,sort,direction)
@@ -222,7 +235,7 @@ def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:
   all_entities=list(db.scalars(select(AdsEntity).where(AdsEntity.profile_id==profile_id,or_(*scopes))))
   bykind={k:{} for k in IDS}
   for e in all_entities:bykind.setdefault(e.kind,{})[e.entity_id]=e
-  extra=enrich(db,profile,bykind['ad'].values()) if level=='ad' or (needle and search_type in ('all','fnsku','product_name')) else {}
+  extra=enrich(db,profile,bykind['ad'].values(),resolve_asin_only=True) if level=='ad' or (needle and search_type in ('all','sku','fnsku','product_name')) else {}
   suggestions_cache=cached_suggestions(db,profile_id) if level=='target' else {}
   matching_groups=set();matching_campaigns=set();matching_ads=set()
   for a in bykind['ad'].values():
@@ -308,6 +321,7 @@ def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:
      if kind=='keyword':row['negative_matches']=negative_matches(e.campaign_id,e.adgroup_id,row['name'])
      if level!='negative':row.update(delivery(e,parent,group))
      if level=='target':
+      if kind=='target':row['asin']=product_target_asin(d)
       row['suggestion']=for_entity(suggestions_cache,e)
       row['configured_bid']=d.get('bid');row['bid_inherited']=d.get('bid') is None and group is not None and group.data.get('defaultBid') is not None
       if row['bid_inherited']:row['bid']=group.data['defaultBid']
@@ -598,7 +612,7 @@ def bulk_result(db,job):
   a=db.get(AdsChange,identifier)
   if not a:continue
   items.append({'id':a.id,'profile_id':a.profile_id,'kind':a.kind,'entity_id':a.entity_id,'text':a.before.get('_name',''),'status':a.status,'message':a.error,'before':{k:a.before.get(k) for k in a.changes},'changes':a.changes,**({'before_value':a.before.get('_calculated_from',a.before.get('bid')),'after_value':a.changes.get('bid')} if a.before.get('_direct_bid') else {})})
- return {'id':job.id,'status':job.status,'message':job.error,'items':items}
+ return {'id':job.id,'created_at':job.created_at,'status':job.status,'message':job.error,'items':items}
 
 @router.post('/edit/bulk-submit')
 def submit_bulk(body:BulkConfirmBody,tasks:BackgroundTasks,actor=Depends(require_admin)):

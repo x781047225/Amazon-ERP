@@ -1,10 +1,11 @@
-"""Local SP TACOS: whole shop or one ASIN, independent of ad table filters."""
+"""Local SP TACOS: shop, campaign, ad group or advertised ASIN scope."""
 from collections import defaultdict
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 from sqlalchemy import select, func, case, or_, text, bindparam
-from .models import AdsDay, Order, Item, SyncJob
+from .models import AdsDay, AdsEntity, Order, Item, SyncJob
+import re
 
 
 def order_coverage(jobs, market, start, end):
@@ -21,13 +22,13 @@ def order_coverage(jobs, market, start, end):
     return cursor >= end
 
 
-def missing_revenue(db, conditions, currency, asin):
+def missing_revenue(db, conditions, currency, asins):
     """Reuse order-center estimates without queuing quotes or changing stored amounts."""
     from types import SimpleNamespace
     from .order_estimates import enrich
     items = defaultdict(list)
-    if asin:
-        pairs = list(db.execute(select(Order, Item).join(Item).where(*conditions, Item.asin == asin, Item.amount.is_(None), or_(Item.currency == currency, Item.currency.is_(None)))))
+    if asins is not None:
+        pairs = list(db.execute(select(Order, Item).join(Item).where(*conditions, Item.asin.in_(asins), Item.amount.is_(None), or_(Item.currency == currency, Item.currency.is_(None)))))
         orders = []
         for order, item in pairs:
             # Estimate only this order line; never assign a multi-product order total to an ASIN.
@@ -47,7 +48,8 @@ def missing_revenue(db, conditions, currency, asin):
     return sum((Decimal(v['display_amount']) for v in resolved), Decimal(0)), len(resolved), sum(v['amount_estimated'] for v in resolved)
 
 
-def overview(db, profiles, start, end, asin=''):
+def overview(db, profiles, start, end, asin='', campaign_id='', adgroup_id=''):
+    scoped = bool(campaign_id or adgroup_id)
     groups = defaultdict(list)
     for p in profiles:
         groups[p.currency].append(p)
@@ -58,7 +60,9 @@ def overview(db, profiles, start, end, asin=''):
         # profiles from both spend and coverage, without blocking sibling sellers.
         excluded = [p for p in ps if ((p.data or {}).get('accountInfo') or {}).get('type', '').lower() == 'vendor']
         ps = [p for p in ps if p not in excluded]
-        scope = 'ASIN ' + asin if asin else '店铺整体'
+        scope = '当前广告组' if adgroup_id else '当前广告活动' if campaign_id else '店铺整体'
+        if asin:
+            scope = scope + ' · ASIN ' + asin if scoped else 'ASIN ' + asin
         if not ps:
             result[currency] = {'value': None, 'cost': None, 'total_sales': None, 'currency': currency,
                                 'scope': scope, 'asin': asin or None,
@@ -70,7 +74,7 @@ def overview(db, profiles, start, end, asin=''):
         reasons = []
         cost, sales = Decimal(0), Decimal(0)
         estimated_count = 0
-        level = 'ad' if asin else 'campaign'
+        level = 'ad' if asin or scoped else 'campaign'
         pids = [p.id for p in ps]
         covered = set(db.execute(select(AdsDay.profile_id, AdsDay.day).where(AdsDay.profile_id.in_(pids), AdsDay.level == level, AdsDay.day >= start, AdsDay.day <= end)).all())
         if len(covered) != len(ps) * ((end - start).days + 1):
@@ -80,14 +84,37 @@ def overview(db, profiles, start, end, asin=''):
             COALESCE(bool_or(r->>'cost' IS NULL OR NOT (r->>'cost' ~ '^[0-9]+(\\.[0-9]+)?$')), false)
             FROM ads_days d CROSS JOIN LATERAL jsonb_array_elements(d.rows) r
             WHERE d.profile_id IN :pids AND d.level=:level AND d.day>=:start AND d.day<=:end
-            AND (:asin='' OR upper(r->>'advertisedAsin')=:asin)""").bindparams(bindparam('pids', expanding=True))
-        cost, invalid = db.execute(statement, dict(pids=pids, level=level, start=start, end=end, asin=asin)).one()
+            AND (:asin='' OR upper(r->>'advertisedAsin')=:asin)
+            AND (:campaign_id='' OR r->>'campaignId'=:campaign_id)
+            AND (:adgroup_id='' OR r->>'adGroupId'=:adgroup_id)""").bindparams(bindparam('pids', expanding=True))
+        cost, invalid = db.execute(statement, dict(pids=pids, level=level, start=start, end=end, asin=asin, campaign_id=campaign_id, adgroup_id=adgroup_id)).one()
         if invalid:
             reasons.append('部分广告花费缺失')
         markets = defaultdict(list)
         for p in ps:
             markets[(p.account, 'UK' if p.country == 'GB' else p.country)].append(p)
         for (store, market), market_profiles in markets.items():
+            revenue_asins = {asin} if asin else None
+            if scoped:
+                # Union historical advertised products with current entities, including
+                # paused/archived ads. Never use competitor product-target ASINs.
+                market_pids = [p.id for p in market_profiles]
+                terms = [AdsEntity.profile_id.in_(market_pids), AdsEntity.kind == 'ad']
+                if campaign_id: terms.append(AdsEntity.campaign_id == campaign_id)
+                if adgroup_id: terms.append(AdsEntity.adgroup_id == adgroup_id)
+                product_asins = {str((a.data or {}).get('asin') or '').upper() for a in db.scalars(select(AdsEntity).where(*terms))}
+                historical = text("""SELECT DISTINCT upper(r->>'advertisedAsin')
+                    FROM ads_days d CROSS JOIN LATERAL jsonb_array_elements(d.rows) r
+                    WHERE d.profile_id IN :pids AND d.level='ad' AND d.day>=:start AND d.day<=:end
+                    AND (:campaign_id='' OR r->>'campaignId'=:campaign_id)
+                    AND (:adgroup_id='' OR r->>'adGroupId'=:adgroup_id)""").bindparams(bindparam('pids', expanding=True))
+                product_asins.update(db.scalars(historical, dict(pids=market_pids, start=start, end=end, campaign_id=campaign_id, adgroup_id=adgroup_id)))
+                if any(not re.fullmatch(r'[A-Z0-9]{10}', a or '') for a in product_asins):
+                    reasons.append('部分推广商品 ASIN 缺失，无法确定销售额范围')
+                revenue_asins = {a for a in product_asins if re.fullmatch(r'[A-Z0-9]{10}', a or '')}
+                if asin: revenue_asins &= {asin}
+                if not revenue_asins:
+                    reasons.append('当前范围没有可匹配的推广商品')
             if len({p.timezone for p in market_profiles}) != 1:
                 reasons.append('同站点广告账户时区不一致')
                 continue
@@ -97,11 +124,11 @@ def overview(db, profiles, start, end, asin=''):
             if not order_coverage([j for j in jobs if j.store == store], market, left, right):
                 reasons.append('订单历史尚未覆盖所选日期')
             conditions = [Order.store == store, Order.marketplace == market, Order.status.notin_(['CANCELLED', 'CANCELED']), Order.purchased_at >= left, Order.purchased_at < right]
-            amount, ccy = (Item.amount, Item.currency) if asin else (Order.amount, Order.currency)
+            amount, ccy = (Item.amount, Item.currency) if revenue_asins is not None else (Order.amount, Order.currency)
             missing = or_(amount.is_(None), ccy.is_(None), ccy != currency)
             query = select(func.coalesce(func.sum(amount), 0), func.sum(case((missing, 1), else_=0))).select_from(Order)
-            if asin:
-                query = query.join(Item).where(Item.asin == asin)
+            if revenue_asins is not None:
+                query = query.join(Item).where(Item.asin.in_(revenue_asins))
                 # Missing order items could hide this ASIN; don't silently treat those orders as zero.
                 quantity = select(func.coalesce(func.sum(Item.quantity), 0)).where(Item.order_pk == Order.id).correlate(Order).scalar_subquery()
                 incomplete = db.scalar(select(func.count()).select_from(Order).where(*conditions, quantity != Order.quantity))
@@ -110,7 +137,7 @@ def overview(db, profiles, start, end, asin=''):
             total, unknown = db.execute(query.where(*conditions)).one()
             sales += total
             if unknown:
-                fallback, resolved, estimated = missing_revenue(db, conditions, currency, asin)
+                fallback, resolved, estimated = missing_revenue(db, conditions, currency, revenue_asins)
                 sales += fallback
                 unknown -= resolved
                 estimated_count += estimated

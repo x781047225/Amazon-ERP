@@ -139,7 +139,7 @@ def route_keys(path,query,body,method):
   if path.endswith('/search-actions/submit'):return ['advertising.search','advertising.negative'] if body.get('mode')=='negative' else ['advertising.search','advertising.target']
   if '/search-actions/status/' in path:return ['advertising.search','advertising.target','advertising.negative']
   if any(path.endswith('/search-actions/'+action) for action in ['context','suggestions']):return ['advertising.search','advertising.target']
-  if '/search-actions/' in path:return ['advertising.search','advertising.negative'] if path.endswith('/product-image') else ['advertising.search']
+  if '/search-actions/' in path:return ['advertising.search','advertising.negative','advertising.target'] if path.endswith('/product-image') else ['advertising.search']
   kind=query.get('level') or body.get('level') or body.get('kind')
   if path.endswith('/edit/confirm') or path.endswith('/create/confirm'):
    from .models import AdsChange
