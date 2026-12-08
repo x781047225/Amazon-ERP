@@ -79,3 +79,7 @@ coverage/
 /docs/reference/*
 !/docs/reference/fulfillmentInbound_2024-03-20.json
 !/docs/reference/orders_2026-01-01.json
+
+# Local prototype and private generated exports
+/mobile-demo/
+/outputs/

@@ -64,7 +64,7 @@ def enrich(db,orders,items_by_order,queue=True):
     for order in orders:
         currency=order.currency or CURRENCIES.get(order.marketplace,'EUR');items=items_by_order.get(order.id,[])
         result[order.id]={'display_amount':str(order.amount) if order.amount is not None else None,'display_currency':currency,'amount_estimated':False,'gross_profit':None,'gross_margin':None,'notes':[],'pending':False,'fee_updated_at':None}
-        out=result[order.id];reasons=[];cost_notes=[];revenue=Decimal(0);fees_total=Decimal(0);purchase=Decimal(0);shipping=Decimal(0);missing_price=False
+        out=result[order.id];reasons=[];cost_notes=[];revenue=Decimal(0);fees_total=Decimal(0);purchase=Decimal(0);shipping=Decimal(0);referral_total=Decimal(0);fba_total=Decimal(0);other_total=Decimal(0);missing_price=False
         if order.status in ('CANCELLED','CANCELED'):out['notes']=['已取消，不计算'];continue
         complete_items=bool(items) and sum(i['quantity'] for i in items)==order.quantity
         if not complete_items:out['notes']=['商品数量未齐，无法完整预估'];continue
@@ -100,11 +100,14 @@ def enrich(db,orders,items_by_order,queue=True):
             if quote.get('synced_at'):out['fee_updated_at']=min(out['fee_updated_at'],quote['synced_at']) if out['fee_updated_at'] else quote['synced_at']
             if not quote['estimate']:
                 out['pending']|=quote['status'] in ('queued','running');reasons.append('费用待获取' if quote['status'] in ('queued','running') else '费用读取失败');continue
-            try:total,*_=parse_fees(quote['estimate'],ccy)
+            try:total,referral,fba,other=parse_fees(quote['estimate'],ccy)
             except AmazonError:reasons.append('费用数据不完整');continue
             fee=convert([{'amount':str(total*qty),'currency':ccy}],fx)
             if fee['amount'] is None:reasons.append('费用汇率待补齐');continue
             fees_total+=Decimal(fee['amount'])
+            referral_total+=Decimal(convert([{'amount':str(referral*qty),'currency':ccy}],fx)['amount'])
+            fba_total+=Decimal(convert([{'amount':str(fba*qty),'currency':ccy}],fx)['amount'])
+            other_total+=Decimal(convert([{'amount':str(other*qty),'currency':ccy}],fx)['amount'])
             cost=p.cost_cny if p else None;freight_cost=freight(p,order.marketplace)
             if cost is None:cost_notes.append('采购成本未记录，按0')
             if freight_cost is None:cost_notes.append('头程运费未记录，按0')
@@ -118,6 +121,6 @@ def enrich(db,orders,items_by_order,queue=True):
         effective=Decimal(out['display_amount']) if out['display_amount'] is not None else None
         if effective is not None and not reasons:
             vat=included_vat(effective);gross=effective-fees_total-vat-purchase-shipping
-            out.update(gross_profit=money(gross),gross_margin=money(gross/effective*100) if effective else None,amazon_fees=money(fees_total),vat=money(vat),purchase_cost=money(purchase),freight_cost=money(shipping),fx_date=fx['date'])
+            out.update(gross_profit=money(gross),gross_margin=money(gross/effective*100) if effective else None,amazon_fees=money(fees_total),referral_fee=money(referral_total),fba_fee=money(fba_total),other_amazon_fees=money(other_total),vat=money(vat),purchase_cost=money(purchase),freight_cost=money(shipping),fx_date=fx['date'])
         out['notes']=list(dict.fromkeys(reasons+cost_notes));out['method']='按订单商品金额（缺失时用当前售价）及费用估算；增值税按含税销售额÷(1＋20%)×20%预估，未含广告、仓储及退款。不是实际结算毛利。'
     return result

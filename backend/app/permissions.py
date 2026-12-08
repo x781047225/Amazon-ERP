@@ -48,6 +48,9 @@ def route_keys(path,query,body,method):
  # Shared lookups return only data needed by the relevant modules.
  read=method in ('GET','HEAD','OPTIONS')
  if path.startswith('/api/auth/') or path=='/api/options':return []
+ if path=='/api/mobile/orders' or path.startswith('/api/mobile/orders/'):return ['orders']
+ if path.startswith('/api/mobile/'):
+  return {'image':['home','orders','listing','advertising'],'options':['home','orders','listing','advertising'],'advertising-summary':['home','advertising'],'financials':['home'],'inventory':['home'],'sales':['home','orders'],'ranking':['home','orders'],'statistics':['orders'],'statistics-detail':['orders'],'products':['listing']}.get(path.rsplit('/',1)[-1],['__denied__'])
  if path.startswith('/api/access/'):
   leaf=path.split('/')[3]
   if leaf=='roles' and path.endswith('/permissions'):return ['users.roles']

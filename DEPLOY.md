@@ -2,6 +2,8 @@
 
 当前一键安装已在 **macOS Apple Silicon** 验证。Linux 生产环境的独立 PostgreSQL、Redis、HTTPS 和进程配置见 [README 的生产部署说明](README.md#配置与生产部署)；不要把本机开发端口直接暴露到公网。
 
+移动端入口为同一域名下的 `/mobile/`，发布与验收步骤见 [移动端部署文档](MOBILE_DEPLOY.md)。一键安装会同时构建桌面端和移动端。
+
 ## 1. 全新安装
 
 准备 Git、Node.js 22.12+（建议 24 LTS）、uv、C 编译工具和 make。Mac 编译工具可用 `xcode-select --install` 安装。

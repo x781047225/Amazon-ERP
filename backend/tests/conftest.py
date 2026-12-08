@@ -28,7 +28,7 @@ def clean_database():
 
 @pytest.fixture(autouse=True)
 def legacy_authenticated_requests(request,monkeypatch):
-    if request.node.path.name!='test_access_dashboard_finance.py':
+    if request.node.path.name not in ('test_access_dashboard_finance.py','test_mobile_auth.py'):
         from app import auth
         from app.settings import STORES
         monkeypatch.setattr(auth,'resolve_session',lambda r:{'id':0,'username':'test-admin','is_admin':True,'stores':list(STORES),'default_store':'DemoStoreA','current_store':'DemoStoreA'})

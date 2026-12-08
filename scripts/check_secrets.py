@@ -41,6 +41,8 @@ def secrets(local_db=False):
 PATTERNS=[r'AKIA[0-9A-Z]{16}',r'amzn1\.oa2-cs\.v1\.[a-fA-F0-9]{32,}',r'(?:https?|socks5h?)://[^\s/"\']+:[^\s/@"\']+@',r'gh[pousr]_[A-Za-z0-9]{30,}',r'github_pat_[A-Za-z0-9_]{30,}',r'-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----']
 PRIVATE=re.compile(r'(^|/)(?:data|logs|backups|node_modules|\.venv|\.ssh|\.aws|\.auth|test-results|playwright-report)(/|$)|(^|/)(?:\.npmrc|\.pypirc|\.netrc|\.git-credentials)$|\.(?:pem|key|p12|pfx|db|sqlite3?|dump|har)$|(^|/)\.env(?!\.example$)|^config/(?![^/]+\.example\.json$)')
 PUBLIC_BINARY={'assets/shipping/'+n for n in ['ArialBold.ttf','ArialUnicode.ttf','age14.jpg','ce.jpg','made-china.jpg','marks.jpg','recycle.jpg','ukca.jpg']}
+# Reviewed public RICH app icons; do not allow arbitrary image artifacts.
+PUBLIC_BINARY.update({'mobile-preview/public/icons/rich-'+str(size)+'.png' for size in (180,192,512)})
 def inspect(name,raw,known,shops,business):
  reasons=[]
  if PRIVATE.search(name):reasons.append('private artifact path')
@@ -54,9 +56,9 @@ def inspect(name,raw,known,shops,business):
  literal_ids=set(re.findall(r'\b(?:FBA[A-Z0-9]{8,}|X00[A-Z0-9]{7}|B0[A-Z0-9]{8}|\d{3}-\d{7}-\d{7})\b',content))
  if literal_ids & business:reasons.append('real business identifier')
  scannable=content
- if name in ('backend/tests/test_store_credentials.py','backend/tests/test_sta.py'):
+ if name in ('backend/tests/test_store_credentials.py','backend/tests/test_sta.py','backend/tests/test_mobile_business.py'):
   # Exact dummy proxy/SSRF fixtures only; known local secrets are checked above.
-  for fixture in ('socks5h://user:proxy%3Ap%40ss@127.0.0.1:1080','http://user:pass@host:80','http://user:pass@host','https://user:pass@s3.amazonaws.com/x'):
+  for fixture in ('socks5h://user:proxy%3Ap%40ss@127.0.0.1:1080','http://user:pass@host:80','http://user:pass@host','https://user:pass@s3.amazonaws.com/x','https://user:pass@m.media-amazon.com/images/I/a.jpg'):
    scannable=scannable.replace(fixture,'DUMMY_PROXY_FIXTURE')
  if name!='scripts/check_secrets.py' and any(re.search(p,scannable) for p in PATTERNS):reasons.append('credential-like literal')
  if name.startswith('frontend/') and name.endswith('.mjs') and re.search(r"name:\s*['\"]密码['\"][^\n]{0,70}\.fill\(['\"][^'\"]+['\"]\)",content):reasons.append('hardcoded login password')

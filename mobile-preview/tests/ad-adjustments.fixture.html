@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>广告调整展示测试（不连接后台）</title></head><body><div id="app"></div><script type="module">
+import {createApp,h,reactive} from 'vue'
+import AdAdjustmentValue from '../src/AdAdjustmentValue.vue'
+import {createAdAdjustments} from '../src/adAdjustments.js'
+import '../src/style.css'
+import '../src/live.css'
+const rows=[{id:'bid',kind:'keyword',profile_id:'test',bid:.4},{id:'budget',kind:'campaign',profile_id:'test',budget:10}]
+createApp({setup(){const state=createAdAdjustments(reactive(new Map()));const keys=[];const renderValue=(row,type)=>h(AdAdjustmentValue,{value:row[type],currency:'GBP',change:state.get(row,type,'test')});return()=>h('main',{class:'business-studio',style:'padding:24px 14px;max-width:402px;margin:auto'},[
+ h('p','仅验证界面，不连接后台'),h('article',{class:'card'},[h('h3','竞价'),h('div',{class:'live-bid'},[h('span',{class:'live-bid-value'},[h('span','竞价'),renderValue(rows[0],'bid')]),h('button','调整竞价')])]),
+ h('article',{class:'card'},[h('button',{class:'live-budget'},[h('span','每日预算'),renderValue(rows[1],'budget')])]),
+ h('button',{class:'mobile-primary',onClick:()=>{keys[0]=state.start(rows[0],'bid','test',.4,.35,{id:'test'});keys[1]=state.start(rows[1],'budget','test',10,8,{id:'test'})}},'模拟提交'),
+ ...[['模拟成功','succeeded'],['模拟失败','failed'],['模拟未知','unknown']].map(([label,status])=>h('button',{style:'padding:12px',onClick:()=>keys.forEach(key=>state.settle(key,'test',{status}))},label))])}}).mount('#app')
+</script></body></html>

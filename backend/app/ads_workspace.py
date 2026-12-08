@@ -374,7 +374,7 @@ def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:
     fields=recent_changes.setdefault((change.kind,change.entity_id),{})
     for field,value in change.changes.items():
      if field in change.before and field not in fields and change.before[field]!=value:
-      fields[field]={'before':change.before[field],'after':value,'changed_at':change.updated_at,'actor':change.actor}
+      fields[field]={'before':change.before[field],'after':value,'changed_at':change.updated_at,'actor':change.actor,'source':change.before.get('_source','history')}
   for row in rows:
    row.update(profile_id=profile_id,currency=profile.currency,country=profile.country,store=profile.account,recent_changes=recent_changes.get((row.get('kind'),row['id']),{}))
   if level!='logs':

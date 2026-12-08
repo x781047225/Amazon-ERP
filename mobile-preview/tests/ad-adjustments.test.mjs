@@ -1,0 +1,30 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createAdAdjustments} from '../src/adAdjustments.js'
+import {handoffAdEdit} from '../src/adSubmission.js'
+const row={id:'same',kind:'keyword',profile_id:'UK',bid:.4}
+test('accepted submission closes and immediately records before/after until confirmed',()=>{
+ const state=createAdAdjustments();let closed=false,key
+ handoffAdEdit('bid',{id:'job1',status:'sending'},{close:()=>closed=true,notify:()=>{},track:job=>key=state.start(row,'bid','UK',.4,.35,job)})
+ assert.ok(closed);assert.equal(state.get(row,'bid','UK').state,'pending');assert.equal(state.value(row,'bid','UK'),.4);assert.ok(state.blocked(row,'bid','UK'))
+ state.settle(key,'job1',{status:'succeeded'});assert.equal(state.value(row,'bid','UK'),.35);assert.equal(state.blocked(row,'bid','UK'),false)
+ state.reconcile([row],'UK');assert.ok(state.get(row,'bid','UK'));state.reconcile([{...row,bid:.35}],'UK');assert.equal(state.get(row,'bid','UK'),undefined)
+})
+test('failure and ambiguous status never claim the new price, including a failed child',()=>{
+ for(const result of [{status:'failed'},{status:'unknown'},{status:'succeeded',items:[{entity_id:'same',kind:'keyword',profile_id:'UK',status:'failed',message:'rejected'}]}]){
+  const state=createAdAdjustments();const key=state.start(row,'bid','UK',.4,.35,{id:'j'});state.settle(key,'j',result);assert.equal(state.value(row,'bid','UK'),.4);assert.notEqual(state.get(row,'bid','UK').state,'success')
+ }
+})
+test('accounts and fields are isolated and stale results cannot replace a newer job',()=>{
+ const state=createAdAdjustments(),uk={id:'same',kind:'campaign',profile_id:'UK',budget:10},de={...uk,profile_id:'DE'}
+ const key=state.start(uk,'budget','UK',10,8,{id:'old'});state.start(uk,'budget','UK',10,7,{id:'new'})
+ assert.equal(state.settle(key,'old',{status:'succeeded'}),null);assert.equal(state.get(uk,'budget','UK').after,7)
+ assert.equal(state.get(de,'budget','DE'),undefined);assert.equal(state.get(uk,'bid','UK'),undefined)
+ state.settle(key,'new',{status:'succeeded'});assert.equal(state.value(uk,'budget','UK'),7)
+})
+test('network uncertainty can recover to pending and then success',()=>{
+ const state=createAdAdjustments();const key=state.start(row,'bid','UK',.4,.35,{id:'j'})
+ state.settle(key,'j',{status:'unknown'});assert.equal(state.get(row,'bid','UK').state,'uncertain')
+ state.settle(key,'j',{status:'queued'});assert.equal(state.get(row,'bid','UK').state,'pending')
+ state.settle(key,'j',{status:'succeeded'});assert.equal(state.value(row,'bid','UK'),.35)
+})

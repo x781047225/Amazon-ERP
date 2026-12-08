@@ -2,7 +2,7 @@
 import hashlib,hmac,secrets,re,os
 from contextvars import ContextVar
 from datetime import timedelta
-from fastapi import APIRouter,HTTPException,Request,Response
+from fastapi import APIRouter,HTTPException,Request,Response,Query
 from pydantic import BaseModel,Field
 from sqlalchemy import select,delete,event
 from sqlalchemy.orm import Session as OrmSession,with_loader_criteria
@@ -141,9 +141,16 @@ def login(body:Login,response:Response,request:Request):
         db.execute(delete(m.LoginSession).where(m.LoginSession.expires_at<m.now()))
         db.add(m.LoginSession(token_hash=hashlib.sha256(token.encode()).hexdigest(),user_id=u.id,current_store=u.default_store,expires_at=m.now()+timedelta(seconds=lifetime)))
         result=public_user(u,u.default_store)
+        from . import mobile_audit
+        if mobile_audit.is_mobile(request):mobile_audit.login_record(db,result)
     redis.delete(key)
     response.set_cookie(COOKIE,token,max_age=lifetime,httponly=True,samesite='strict',secure=request.url.scheme=='https')
     return result
+@router.get('/auth/mobile-logs')
+def mobile_logs(page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+    from .mobile_audit import history
+    return history(principal.get(),page,page_size)
+
 @router.get('/auth/me')
 def me():return principal.get()
 @router.post('/auth/logout')

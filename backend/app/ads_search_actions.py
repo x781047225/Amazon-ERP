@@ -260,5 +260,5 @@ def entity_logs(profile_id:str,kind:str,entity_id:str,field:str='',page:int=Quer
         rows=[]
         for log in records:
             changes={k:v for k,v in log.changes.items() if not field or k==field}
-            rows.append({'id':log.id,'actor':log.actor,'created_at':log.created_at,'status':log.status,'error':log.error,'changes':changes,'before':{k:log.before.get(k) for k in changes}})
+            rows.append({'id':log.id,'actor':log.actor,'source':(log.before or {}).get('_source','history'),'created_at':log.created_at,'status':log.status,'error':log.error,'changes':changes,'before':{k:log.before.get(k) for k in changes}})
         return {'rows':rows,'total':total}

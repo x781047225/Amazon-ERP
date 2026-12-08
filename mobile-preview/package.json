@@ -1,0 +1,12 @@
+{
+  "name": "erp-mobile-preview",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "../frontend/node_modules/.bin/vite --host 127.0.0.1 --port 5176 --strictPort",
+    "build": "../frontend/node_modules/.bin/vite build",
+    "lan": "node lan-server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

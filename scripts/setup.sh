@@ -20,5 +20,6 @@ if [ ! -x .runtime/redis-7.4.2/src/redis-server ]; then
   make -C .runtime/redis-7.4.2 -j4 MALLOC=libc
 fi
 npm run build --prefix frontend
+npm run build --prefix mobile-preview
 ./backend/.venv/bin/python scripts/init_config.py
 echo '安装完成。运行 start.command 启动。'

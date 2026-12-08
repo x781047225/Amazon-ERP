@@ -130,14 +130,19 @@ def inventory_info(db,row):
     return inventory_values(row,db.get(ListingInventory,row.id))
 
 def inventory_values(row,inv):
-    if not inv:return {'available':None,'inbound':None,'working':None,'receiving':None,'transfer':None,'processing':None,'shipped':None,'synced_at':None,'error':None,'stale':True}
+    if not inv:return {'reserved':None,'available':None,'inbound':None,'working':None,'receiving':None,'transfer':None,'processing':None,'shipped':None,'synced_at':None,'error':None,'stale':True}
     data=inv.data or {};d=data.get('inventoryDetails',{})
     # A refreshed listing with another ASIN/FNSKU must not display old stock.
     fnsku=next((s.get('fnSku') for s in row.listing_data.get('summaries',[]) if s.get('marketplaceId')==MARKETS[row.marketplace]),None)
     mismatch=data and (data.get('asin')!=row.asin or (fnsku and data.get('fnSku')!=fnsku))
     if mismatch:d={}
+    reserved=d.get('reservedQuantity') or {}
+    customer,processing=reserved.get('pendingCustomerOrderQuantity'),reserved.get('fcProcessingQuantity')
+    held=customer+processing if customer is not None and processing is not None else None
+    if held is None and reserved.get('totalReservedQuantity') is not None and reserved.get('pendingTransshipmentQuantity') is not None:
+        held=max(0,reserved['totalReservedQuantity']-reserved['pendingTransshipmentQuantity'])
     shipped,receiving=d.get('inboundShippedQuantity'),d.get('inboundReceivingQuantity')
-    return {'available':d.get('fulfillableQuantity'),'inbound':shipped+receiving if shipped is not None and receiving is not None else None,'working':d.get('inboundWorkingQuantity'),'shipped':shipped,'receiving':receiving,'transfer':(d.get('reservedQuantity') or {}).get('pendingTransshipmentQuantity'),'processing':(d.get('reservedQuantity') or {}).get('fcProcessingQuantity'),'synced_at':inv.synced_at,'error':'商品身份已变化，请重新同步库存。' if mismatch else inv.error,'stale':not inv.synced_at or now()-inv.synced_at>timedelta(minutes=30)}
+    return {'reserved':held,'available':d.get('fulfillableQuantity'),'inbound':shipped+receiving if shipped is not None and receiving is not None else None,'working':d.get('inboundWorkingQuantity'),'shipped':shipped,'receiving':receiving,'transfer':(d.get('reservedQuantity') or {}).get('pendingTransshipmentQuantity'),'processing':(d.get('reservedQuantity') or {}).get('fcProcessingQuantity'),'synced_at':inv.synced_at,'error':'商品身份已变化，请重新同步库存。' if mismatch else inv.error,'stale':not inv.synced_at or now()-inv.synced_at>timedelta(minutes=30)}
 
 def enrich(db,rows,results):
     from .listing_arrivals import arrival_info

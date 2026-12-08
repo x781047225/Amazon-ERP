@@ -7,7 +7,7 @@ from .listing_editor import FIELDS
 def record(db,pk,action,detail):
  from .auth import principal
  p=principal.get() or {}
- event=ListingEvent(listing_pk=pk,action=action,detail={**detail,'actor':p.get('username','系统'),'user_id':p.get('id'),'source':'token' if p.get('token_id') else 'web' if p else 'system','token_id':p.get('token_id')})
+ event=ListingEvent(listing_pk=pk,action=action,detail={**detail,'actor':p.get('username','系统'),'user_id':p.get('id'),'source':'token' if p.get('token_id') else p.get('client_source','web') if p else 'system','token_id':p.get('token_id'),'mobile_audit_id':p.get('mobile_audit_id')})
  db.add(event);return event
 
 def product_snapshot(db,pk):

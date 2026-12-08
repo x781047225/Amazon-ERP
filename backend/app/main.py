@@ -52,12 +52,14 @@ async def validation_error(request,exc):
         return JSONResponse({'detail':'；'.join(messages[:5])},status_code=422)
     return await request_validation_exception_handler(request,exc)
 app.include_router(auth.router)
+from .mobile import router as mobile_router
+app.include_router(mobile_router)
 from .todos import router as todos_router
 app.include_router(todos_router)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['127.0.0.1','localhost','testserver',*LOCAL.get('http_allowed_hosts',[])])
 @app.middleware('http')
 async def local_write_guard(request:Request,call_next):
-    if request.method not in ('GET','HEAD','OPTIONS') and request.headers.get('x-erp-client')!='web' and not (auth.principal.get() or {}).get('token_id'):
+    if request.method not in ('GET','HEAD','OPTIONS') and request.headers.get('x-erp-client') not in ('web','mobile') and not (auth.principal.get() or {}).get('token_id'):
         return JSONResponse({'detail':'请从 ERP 页面发起操作。'},status_code=403)
     response=await call_next(request)
     response.headers['X-Content-Type-Options']='nosniff'
@@ -65,17 +67,21 @@ async def local_write_guard(request:Request,call_next):
     return response
 @app.middleware('http')
 async def authenticate(request:Request,call_next):
-    from . import permissions,access
+    from . import permissions,access,mobile_audit
     path=request.url.path
     if (not path.startswith('/api/') and path!='/mcp') or path in ['/api/health','/api/auth/login']:
         return await call_next(request)
     bearer=bool(request.headers.get('authorization'))
     p=access.resolve_token(request) if bearer else auth.resolve_session(request)
     if not p or (path=='/mcp' and not p.get('token_id')):return JSONResponse({'detail':'凭证无效、已过期或已撤销'},status_code=401,headers={'WWW-Authenticate':'Bearer'})
-    scope=auth.principal.set(p);grant=permissions.operation_grant.set(False);audit_id=None;status=500
+    p={**p, "client_source":"mobile" if mobile_audit.is_mobile(request,p) else "web"}
+    scope=auth.principal.set(p);grant=permissions.operation_grant.set(False);audit_id=None;mobile_audit_id=None;status=500
     try:
         try:body=await request.json() if request.method not in ('GET','HEAD','OPTIONS') and path!='/api/todos/images' else {}
         except Exception:body={}
+        if mobile_audit.is_mobile(request,p) and request.method not in ('GET','HEAD','OPTIONS'):
+            mobile_audit_id=mobile_audit.begin(p,request)
+            p["mobile_audit_id"]=mobile_audit_id
         if p.get('token_id') and request.method not in ('GET','HEAD','OPTIONS') and path!='/mcp':audit_id=access.begin_token_audit(p,request,body)
         if path!='/mcp':permissions.operation_grant.set(permissions.enforce(request,p,body if isinstance(body,dict) else {}))
         if request.query_params.get('store'):auth.require_store(request.query_params['store'])
@@ -96,8 +102,11 @@ async def authenticate(request:Request,call_next):
     except HTTPException as e:
         status=e.status_code;return JSONResponse({'detail':e.detail},status_code=e.status_code)
     finally:
-        if audit_id:access.finish_token_audit(audit_id,status)
-        permissions.operation_grant.reset(grant);auth.principal.reset(scope)
+        try:
+            if audit_id:access.finish_token_audit(audit_id,status)
+            if mobile_audit_id:mobile_audit.finish(mobile_audit_id,status)
+        finally:
+            permissions.operation_grant.reset(grant);auth.principal.reset(scope)
 @app.get('/api/health')
 def health():
     with engine.connect() as c:c.execute(select(1))
@@ -234,6 +243,11 @@ app.include_router(sta_router)
 from .data_sync import router as data_sync_router
 app.include_router(data_sync_router)
 
+# The mobile bundle has its own assets and never falls through to desktop HTML.
+MOBILE_DIST=ROOT/'mobile-preview/dist'
+if MOBILE_DIST.exists():
+    app.mount('/mobile',StaticFiles(directory=MOBILE_DIST,html=True),name='mobile')
+
 DIST=ROOT/'frontend/dist'
 if DIST.exists():
     app.mount('/assets',StaticFiles(directory=DIST/'assets'),name='assets')
@@ -278,3 +292,6 @@ app.include_router(customs_profiles_router)
 
 from .ads_queue import router as ads_queue_router
 app.include_router(ads_queue_router)
+
+from .mobile_orders import router as mobile_orders_router
+app.include_router(mobile_orders_router)
