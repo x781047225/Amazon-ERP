@@ -149,13 +149,13 @@ def test_direct_submit_persists_before_remote_work_and_is_idempotent(monkeypatch
  monkeypatch.setattr(a,'Client',lambda *args:pytest.fail('Remote calls must run in the background'))
  request_id=str(uuid4())
  r=submit(request_id=request_id);assert r.status_code==200,r.text
- assert r.json()['status']=='sending' and scheduled==[request_id]
+ assert r.json()['status']=='queued' and scheduled==[request_id]
  assert r.json()['items'][0]['payload']['bid']==.2
  assert submit(request_id=request_id).json()['id']==request_id
  assert submit().json()['id']==request_id
  assert scheduled==[request_id]
  assert submit(request_id=request_id,items=[{'text':'changed','match':'EXACT','bid':.4}]).status_code==409
- assert submit(items=[{'text':'another','match':'EXACT','bid':.4}]).status_code==409
+ assert submit(items=[{'text':'another','match':'EXACT','bid':.4}]).status_code==200
  with Session() as db:
   log=db.get(AdsChange,request_id);assert log.actor=='test-admin' and log.adgroup_id=='3'
 
@@ -213,7 +213,8 @@ def test_direct_negative_validation_and_negative_permission(monkeypatch):
  assert submit(mode='negative',items=[{'text':'under £5','match':'NEGATIVE_EXACT'}]).status_code==422
  monkeypatch.setattr(auth,'resolve_session',lambda r:{'id':4,'username':'negative-editor','is_admin':False,'stores':['DemoStoreD'],'permissions':['advertising.view','advertising.negative.view','advertising.negative.operate']})
  r=submit(mode='negative',items=[{'text':'free ribbon','match':'NEGATIVE_EXACT'}]);assert r.status_code==200,r.text
- assert status(r.json()['id'])['status']=='sending' and scheduled==[r.json()['id']]
+ assert scheduled==[r.json()['id']]
+ assert status(r.json()['id'])['status']=='queued'
  assert submit().status_code==403
 
 
@@ -260,3 +261,79 @@ def test_negative_product_marker_after_confirmed_submit_only(monkeypatch,failure
  assert response.status_code==200,response.text
  assert status(response.json()['id'])['status']==('unknown' if failure else 'succeeded')
  assert query(level='search').json()['rows'][0]['negative_matches']==([] if failure else ['NEGATIVE_PRODUCT'])
+
+
+def test_group_queue_fifo_overlap_and_independent_groups(monkeypatch):
+ from threading import Event,Thread
+ setup();worker=a.run;scheduled=[]
+ monkeypatch.setattr(a,'run',lambda identifier:scheduled.append(identifier))
+ entered,release=Event(),Event();writes=[]
+ class Fake:
+  def __init__(self,pid):pass
+  def close(self):pass
+  def list(self,kind,filters=None):
+   if kind=='campaign':return [{'campaignId':'1','state':'ENABLED','targetingType':'MANUAL'}]
+   if kind=='adgroup':return [{'adGroupId':filters['adGroupIdFilter']['include'][0],'campaignId':'1','state':'ENABLED'}]
+   return [] # Deliberately stale Amazon list, even after a successful write.
+  def update_one(self,kind,payload,create):
+   writes.append((payload['adGroupId'],payload['keywordText']))
+   if payload['keywordText']=='first':
+    entered.set();assert release.wait(10)
+   return {a.IDS[kind]:str(len(writes)+100)}
+ monkeypatch.setattr(a,'Client',Fake)
+ with Session.begin() as db:
+  db.add(AdsEntity(profile_id=PID,kind='adgroup',entity_id='4',campaign_id='1',name='Other group',state='ENABLED',data={'defaultBid':.2}))
+ def negative(*words,**kwargs):return submit(mode='negative',items=[{'text':word,'match':'NEGATIVE_EXACT'} for word in words],**kwargs).json()['id']
+ first=negative('first');second=negative('first','second');third=negative('third');other=negative('independent',adgroup_id='4')
+ errors=[]
+ def start():
+  try:worker(third) # A later wakeup must still drain FIFO.
+  except BaseException as e:errors.append(e)
+ thread=Thread(target=start);thread.start()
+ try:
+  assert entered.wait(5)
+  worker(second) # Competing worker must not replay or mark live work unknown.
+  assert status(second)['status']=='queued'
+  fourth=negative('fourth') # Accept requests even while first is actively writing.
+  worker(other);assert ('4','independent') in writes
+  assert [v for gid,v in writes if gid=='3']==['first']
+ finally:release.set();thread.join(10)
+ assert not thread.is_alive() and not errors
+ assert [v for gid,v in writes if gid=='3']==['first','second','third','fourth']
+ for identifier in (first,second,third,fourth,other):assert status(identifier)['status']=='succeeded'
+ assert status(second)['items'][0]['status']=='exists'
+ before=list(writes);worker(first);assert writes==before
+
+
+@pytest.mark.parametrize('failure',['failed','unknown'])
+def test_queue_continues_after_failure_without_replaying_uncertain_items(monkeypatch,failure):
+ setup();worker=a.run;monkeypatch.setattr(a,'run',lambda identifier:None)
+ calls=fake(monkeypatch,fail=failure)
+ first=submit().json()['id']
+ next_id=submit(items=[{'text':'ivory ribbon','match':'EXACT'},{'text':'different','match':'EXACT'}]).json()['id']
+ worker(next_id)
+ assert status(first)['status']==failure
+ assert status(next_id)['status']==('unknown' if failure=='unknown' else 'succeeded')
+ assert [p['keywordText'] for _,p in calls].count('ivory ribbon')==(1 if failure=='unknown' else 2)
+ assert calls[-1][1]['keywordText']=='different'
+
+
+def test_queue_recovers_interrupted_job_without_replay(monkeypatch):
+ setup();worker=a.run;monkeypatch.setattr(a,'run',lambda identifier:None);calls=fake(monkeypatch)
+ first=submit(items=[{'text':'uncertain','match':'EXACT'}]).json()['id']
+ with Session.begin() as db:
+  old=db.get(AdsChange,first);old.status='sending';old.before={**old.before,'items':[{**i,'status':'sending'} for i in old.before['items']]}
+ second=submit(items=[{'text':'uncertain','match':'EXACT'},{'text':'new','match':'EXACT'}]).json()['id']
+ worker(second)
+ assert status(first)['status']=='unknown' and status(second)['status']=='unknown'
+ assert [p['keywordText'] for _,p in calls]==['new']
+
+
+def test_preview_confirm_joins_queue(monkeypatch):
+ setup();worker=a.run;calls=fake(monkeypatch);monkeypatch.setattr(a,'run',lambda identifier:None)
+ first=submit(items=[{'text':'first','match':'EXACT'}]).json()['id']
+ preview_id=preview(items=[{'text':'second','match':'EXACT'}]).json()['id']
+ r=confirm(preview_id);assert r.status_code==200 and r.json()['status']=='queued'
+ worker(preview_id)
+ assert [p['keywordText'] for _,p in calls]==['first','second']
+ assert status(first)['status']==status(preview_id)['status']=='succeeded'

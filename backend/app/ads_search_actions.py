@@ -150,18 +150,16 @@ def submit_keywords(body:SubmitKeywords,tasks:BackgroundTasks,actor=Depends(requ
         recent=db.scalars(select(AdsChange).where(AdsChange.profile_id==body.profile_id,AdsChange.adgroup_id==body.adgroup_id,AdsChange.kind=='search_'+body.mode,AdsChange.actor==actor['username'],AdsChange.created_at>now()-timedelta(minutes=15)))
         for old in recent:
             if old.before.get('request_digest')==digest:return result(old)
-        if db.scalar(select(AdsChange.id).where(AdsChange.profile_id==body.profile_id,AdsChange.adgroup_id==body.adgroup_id,AdsChange.kind.in_(['search_keyword','search_negative']),AdsChange.status=='sending').limit(1)):
-            raise HTTPException(409,'此广告组有正在提交的操作，请等待任务结束后再添加')
         plan=plan_items(body,g.data.get('defaultBid'))
         for item in plan:item['status']='ready'
-        a=AdsChange(id=identifier,profile_id=p.id,kind='search_'+body.mode,entity_id='',campaign_id=c.entity_id,adgroup_id=g.entity_id,actor=actor['username'],status='sending',before={'_name':g.name,'items':plan,'request_digest':digest,'mode':body.mode},changes={'操作':'添加关键词' if body.mode=='keyword' else '添加否定投放','条数':len(plan)})
+        a=AdsChange(id=identifier,profile_id=p.id,kind='search_'+body.mode,entity_id='',campaign_id=c.entity_id,adgroup_id=g.entity_id,actor=actor['username'],status='queued',before={'_name':g.name,'items':plan,'request_digest':digest,'mode':body.mode},changes={'操作':'添加关键词' if body.mode=='keyword' else '添加否定投放','条数':len(plan)})
         db.add(a)
     tasks.add_task(run,a.id)
     return result(a)
 
 class Confirm(Strict):id:str
 @router.get('/search-actions/status/{identifier}')
-def status(identifier:str,actor=Depends(require_admin)):
+def status(identifier:str,tasks:BackgroundTasks,actor=Depends(require_admin)):
     with Session() as db:
         a=db.get(AdsChange,identifier)
         if not a or a.actor!=actor['username'] or a.kind not in ['search_keyword','search_negative']:raise HTTPException(404,'操作记录不存在')
@@ -169,6 +167,7 @@ def status(identifier:str,actor=Depends(require_admin)):
         if a.kind=='search_negative':
             from .permissions import can
             if not any(can(actor,k) for k in ['advertising.search','advertising.negative']):raise HTTPException(403,'没有查看此操作的权限')
+        if a.status in ('queued','sending'):tasks.add_task(run,a.id)
         return result(a)
 
 @router.post('/search-actions/confirm')
@@ -179,11 +178,47 @@ def confirm(body:Confirm,tasks:BackgroundTasks,actor=Depends(require_admin)):
         profile_checked(db,a.profile_id)
         db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':'search-action:'+a.profile_id+':'+a.adgroup_id})
         if a.status!='preview' or now()-a.created_at>timedelta(minutes=15):raise HTTPException(409,'预览已处理或过期')
-        if db.scalar(select(AdsChange.id).where(AdsChange.profile_id==a.profile_id,AdsChange.adgroup_id==a.adgroup_id,AdsChange.kind.in_(['search_keyword','search_negative']),AdsChange.status=='sending').limit(1)):raise HTTPException(409,'此广告组有正在提交的操作，请稍后重新预览')
-        a.status='sending';a.updated_at=now()
+        a.status='queued';a.updated_at=now()
     tasks.add_task(run,a.id);return result(a)
 
 def run(identifier):
+    """Drain one durable group queue; a DB lock serializes workers across processes.
+
+    Status polling also wakes persisted queues after a service interruption. A
+    previously sending job is never replayed because its remote outcome is unknown.
+    """
+    with Session() as db:
+        seed=db.get(AdsChange,identifier)
+        if not seed:return
+        pid,gid=seed.profile_id,seed.adgroup_id
+    conditions=(AdsChange.profile_id==pid,AdsChange.adgroup_id==gid,
+                AdsChange.kind.in_(['search_keyword','search_negative']),
+                AdsChange.status.in_(['queued','sending']))
+    confirmed=set()
+    while True:
+        with Session.begin() as gate:
+            if not gate.scalar(text('SELECT pg_try_advisory_xact_lock(hashtext(:key))'),
+                               {'key':'search-action-worker:'+pid+':'+gid}):return
+            while True:
+                with Session.begin() as db:
+                    job=db.scalar(select(AdsChange).where(*conditions).order_by(
+                        (AdsChange.status=='sending').desc(),AdsChange.updated_at,AdsChange.id).with_for_update())
+                    if not job:break
+                    if job.status=='sending':
+                        job.status='unknown';job.error='任务执行曾中断，请同步核对；系统不会重复提交'
+                        job.before={**job.before,'items':[{**i,'status':'unknown','message':job.error}
+                            if i['status']=='sending' else i for i in job.before['items']]}
+                        job.updated_at=now()
+                        continue
+                    job.status='sending';job.updated_at=now();current=job.id
+                execute(current,confirmed)
+        # Close the enqueue/unlock race: submissions that saw the worker busy
+        # before it released its lock must not be left without a wake-up.
+        with Session() as db:
+            if not db.scalar(select(AdsChange.id).where(*conditions).limit(1)):return
+
+
+def execute(identifier,confirmed):
     client=None;status='unknown';error=None
     with Session() as db:
         a=db.get(AdsChange,identifier)
@@ -195,9 +230,18 @@ def run(identifier):
     try:
         client=Client(a.profile_id);cid,g,existing=snapshot(client,a.profile_id,a.adgroup_id,a.before['mode'])
         if cid!=a.campaign_id:raise AdsError('所属广告活动已变化，请刷新')
+        # Carry only this drain's confirmed writes, not potentially stale entity cache.
+        existing.update(confirmed)
+        with Session() as db:
+            uncertain={identity(i['kind'],i['payload']) for old in db.scalars(select(AdsChange).where(
+                AdsChange.profile_id==a.profile_id,AdsChange.adgroup_id==a.adgroup_id,
+                AdsChange.kind.in_(['search_keyword','search_negative']),AdsChange.status=='unknown'))
+                for i in old.before.get('items',[]) if i['status'] in ('sending','unknown')}
         for item in items:
             key=identity(item['kind'],item['payload'])
             if item['status']=='exists' or key in existing:item['status']='exists';save();continue
+            if key in uncertain:
+                item.update(status='unknown',message='相同投放有结果待核对的操作，请先同步核对');save();continue
             item['status']='sending';save()
             payload={**item['payload'],'campaignId':cid,'adGroupId':a.adgroup_id,'state':'ENABLED'}
             try:
@@ -209,10 +253,10 @@ def run(identifier):
                 with Session.begin() as db:
                     db.merge(AdsEntity(profile_id=a.profile_id,kind=item['kind'],entity_id=eid,campaign_id=cid,adgroup_id=a.adgroup_id,name=item['text'],state=row['state'],data=row,synced_at=now()))
                     db.add(AdsChange(id=str(uuid.uuid4()),profile_id=a.profile_id,kind=item['kind'],entity_id=eid,campaign_id=cid,adgroup_id=a.adgroup_id,actor=a.actor,status='succeeded',before={'_name':item['text']},changes=item['payload']))
-                item.update(status='succeeded',id=eid);existing.add(key);save()
+                item.update(status='succeeded',id=eid);existing.add(key);confirmed.add(key);save()
             except AdsUnknown as e:item.update(status='unknown',message=str(e));save();raise
             except AdsError as e:item.update(status='failed',message=str(e));save()
-        status='failed' if any(i['status']=='failed' for i in items) else 'succeeded'
+        status='unknown' if any(i['status']=='unknown' for i in items) else 'failed' if any(i['status']=='failed' for i in items) else 'succeeded'
         if status=='failed':error='部分条目提交失败，请查看逐项结果；已成功项目不会重复提交'
     except AdsUnknown as e:error=str(e)
     except AdsError as e:status='failed';error=str(e)

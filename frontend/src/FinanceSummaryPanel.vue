@@ -7,15 +7,26 @@ import {ElMessage} from 'element-plus'
 import {api} from './session'
 import {displayCurrency} from './currency'
 const props=defineProps<{store:string}>()
-const store=ref(props.store),market=ref(''),currency=ref(displayCurrency.value),days=ref(1),stores=ref<string[]>([]),markets=ref<string[]>([]),jobs=ref<any[]>([]),busy=ref(false),error=ref(''),result=ref<any>(null),resultJob=ref<any>(null),opened=ref(false)
+const store=ref(props.store),market=ref(''),currency=ref(displayCurrency.value),days=ref<number|'custom'>(1),dateRange=ref<[string,string]|null>(null),stores=ref<string[]>([]),markets=ref<string[]>([]),jobs=ref<any[]>([]),busy=ref(false),error=ref(''),result=ref<any>(null),resultJob=ref<any>(null),opened=ref(false)
 const names:Record<string,string>={UK:'英国',DE:'德国',FR:'法国',ES:'西班牙',IT:'意大利',NL:'荷兰',BE:'比利时',PL:'波兰',SE:'瑞典',IE:'爱尔兰',AE:'阿联酋',SA:'沙特'}
 const states:Record<string,string>={queued:'下载中 · 排队中',running:'下载中',succeeded:'已完成',failed:'下载失败'}
 const time=(v:string)=>v?new Date(v).toLocaleString('zh-CN'):'—'
 const money=(v:any,c:string)=>v==null?'未返回数据':new Intl.NumberFormat('zh-CN',{style:'currency',currency:c}).format(Number(v))
 const day=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
+const latestDate=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
+const disabledDate=(date:Date)=>day(date)>latestDate()
 let timer:ReturnType<typeof setInterval>|undefined,seq=0,disposed=false
 async function load(){const id=++seq;try{const data=await api('/finance/summary/jobs?'+new URLSearchParams({store:store.value}));if(id===seq&&!disposed){jobs.value=data;error.value=''}}catch(e){if(id===seq&&!disposed)error.value=(e as Error).message}}
-async function generate(){const today=new Date(),dates=[day(new Date(today.getFullYear(),today.getMonth(),today.getDate()-days.value+1)),day(today)];busy.value=true;try{await api('/finance/summary/jobs',{store:store.value,marketplace:market.value,start:dates[0],end:dates[1],currency:currency.value});await load();ElMessage.success('已加入后台下载，可稍后在下载记录中领取结果')}catch(e){ElMessage.error((e as Error).message)}finally{busy.value=false}}
+async function generate(){
+  if(busy.value)return
+  const today=new Date()
+  const dates=days.value==='custom'?dateRange.value:[day(new Date(today.getFullYear(),today.getMonth(),today.getDate()-days.value+1)),day(today)]
+  if(!dates?.[0]||!dates?.[1]){ElMessage.warning('请选择完整日期范围');return}
+  if(dates[0]>dates[1]||dates[1]>latestDate()){ElMessage.warning('请检查日期范围，结束日期不能晚于今天');return}
+  busy.value=true
+  try{await api('/finance/summary/jobs',{store:store.value,marketplace:market.value,start:dates[0],end:dates[1],currency:currency.value});await load();ElMessage.success('已加入后台下载，可稍后在下载记录中领取结果')}
+  catch(e){ElMessage.error((e as Error).message)}finally{busy.value=false}
+}
 async function retry(j:any){try{await api(`/finance/summary/jobs/${j.id}/retry`,{});await load()}catch(e){ElMessage.error((e as Error).message)}}
 async function preview(j:any){try{const d=await api(`/finance/summary/jobs/${j.id}`);result.value=d.result;resultJob.value=d;opened.value=true}catch(e){ElMessage.error((e as Error).message)}}
 onMounted(async()=>{try{const o=await api('/finance/summary/options');stores.value=o.stores;markets.value=o.markets;if(!stores.value.includes(store.value))store.value=stores.value[0]||'';await load();if(!disposed)timer=setInterval(load,5000)}catch(e){error.value=(e as Error).message}})
@@ -29,7 +40,8 @@ watch(store,()=>{opened.value=false;load()})
   <form class="summary-filters" @submit.prevent="generate">
     <el-select v-model="store" aria-label="财务汇总店铺" placeholder="选择店铺"><el-option v-for="s in stores" :key="s" :label="s" :value="s"/></el-select>
     <el-select v-model="market" aria-label="财务汇总站点" placeholder="全部站点" clearable><el-option label="全部站点" value=""/><el-option v-for="m in markets" :key="m" :label="`${names[m]||m} · ${m}`" :value="m"/></el-select>
-    <el-select v-model="days" aria-label="财务汇总日期范围"><el-option v-for="d in [1,3,7,14,30,90,180,365]" :key="d" :value="d" :label="`最近${d}天`"/></el-select>
+    <el-select v-model="days" aria-label="财务汇总日期范围"><el-option v-for="d in [1,3,7,14,30,90,180,365]" :key="d" :value="d" :label="`最近${d}天`"/><el-option value="custom" label="自定义时间"/></el-select>
+    <el-date-picker v-if="days==='custom'" v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" :disabled-date="disabledDate"/>
     <el-select v-model="currency" aria-label="财务汇总币种"><el-option label="人民币 CNY" value="CNY"/><el-option label="欧元 EUR" value="EUR"/><el-option label="英镑 GBP" value="GBP"/></el-select>
     <el-button type="primary" native-type="submit" :loading="busy" :disabled="!store">下载财务汇总</el-button>
   <TableReset table-key="FinanceSummaryPanel/table-1"/></form>

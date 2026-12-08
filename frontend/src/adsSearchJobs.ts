@@ -4,14 +4,14 @@ import {api,session} from './session'
 export type SearchJob={id:string,label:string,profile_id:string,status:string,created_at?:string,message?:string,items:any[],notified?:boolean,type?:'bulk'|'products'|'negative'}
 export const searchJobs=ref<SearchJob[]>([])
 const owner=()=>session.value?`erp-keyword-jobs:${session.value.id}`:''
-const pending=(j:SearchJob)=>['sending','unconfirmed'].includes(j.status)
+const pending=(j:SearchJob)=>['queued','sending','unconfirmed'].includes(j.status)
 export const unresolvedSearchJob=(j:SearchJob)=>pending(j)||j.status==='unknown'||j.items.some(i=>i.status==='unknown')
 const operationTime=(j:SearchJob)=>Date.parse(j.created_at||'')||0
 export function recentSearchJobs(jobs:SearchJob[]){return jobs.map((job,index)=>({job,index})).sort((a,b)=>operationTime(b.job)-operationTime(a.job)||b.index-a.index).map(({job})=>job)}
 function read(key:string):SearchJob[]{try{const value=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(value)?value.filter(j=>j&&typeof j.id==='string'&&Array.isArray(j.items)):[]}catch{return []}}
 function save(key:string,jobs:SearchJob[]){const recent=recentSearchJobs(jobs),history=new Set(recent.filter(j=>!unresolvedSearchJob(j)).slice(0,15).map(j=>j.id));const kept=jobs.filter(j=>unresolvedSearchJob(j)||history.has(j.id));try{localStorage.setItem(key,JSON.stringify(kept))}catch{}if(owner()===key)searchJobs.value=kept}
 export function restoreSearchJobs(){searchJobs.value=owner()?read(owner()):[]}
-export function dismissSearchJob(id:string){save(owner(),searchJobs.value.filter(j=>j.id!==id||j.status==='sending'))}
+export function dismissSearchJob(id:string){save(owner(),searchJobs.value.filter(j=>j.id!==id||pending(j)))}
 export function clearSearchJobHistory(){save(owner(),searchJobs.value.filter(unresolvedSearchJob))}
 function patch(key:string,id:string,data:Partial<SearchJob>){const jobs=owner()===key?searchJobs.value:read(key);const job=jobs.find(j=>j.id===id);if(!job)return;if(data.items&&job.type==='bulk')data.items=data.items.map(i=>({...job.items.find(old=>old.id===i.id||(old.profile_id===i.profile_id&&old.kind===i.kind&&old.entity_id===i.entity_id)),...i}));if(data.items&&job.type==='products')data.items=data.items.map(i=>({...job.items.find(old=>old.text===i.text),...i}));Object.assign(job,data);save(key,[...jobs]);return job}
 export function searchJobSummary(job:SearchJob){const n=(status:string)=>job.items.filter(i=>i.status===status).length;return `成功 ${n('succeeded')} · 已存在 ${n('exists')} · 失败 ${n('failed')} · 待核对 ${n('unknown')} · 待处理 ${n('queued')+n('ready')+n('sending')}`}
