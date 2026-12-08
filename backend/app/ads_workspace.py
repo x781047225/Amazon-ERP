@@ -393,7 +393,7 @@ def combine_metrics(items):
  return ratios(base)
 
 @router.get('/workspace-overview')
-def workspace_overview(store:str,country:str='',level:str='campaign',q:str='',search_type:str='all',state:str='',start:date|None=None,end:date|None=None,page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),sort:str='cost',direction:str='desc',entity_filter:str='',match_types:str='',tacos_asin:str=Query('',pattern=r'^(?:[A-Z0-9]{10})?$')):
+def workspace_overview(store:str,country:str='',level:str='campaign',q:str='',search_type:str='all',state:str='',start:date|None=None,end:date|None=None,page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),sort:str='cost',direction:str='desc',entity_filter:str='',match_types:str='',tacos_asin:str=Query('',pattern=r'^(?:[A-Z0-9]{10})?$'),include_tacos:bool=True):
  require_store(store)
  state=normalized_state(state)
  match_filter={match_code(x) for x in match_types.split(',') if x.strip()}
@@ -407,7 +407,7 @@ def workspace_overview(store:str,country:str='',level:str='campaign',q:str='',se
   profiles=list(db.scalars(select(AdsProfile).where(AdsProfile.account==store).order_by(AdsProfile.country,AdsProfile.id)))
   if country:profiles=[p for p in profiles if ('UK' if p.country=='GB' else p.country) in country_codes(country)]
   from .ads_tacos import overview as tacos_overview
-  tacos=tacos_overview(db,profiles,start,end,tacos_asin)
+  tacos=tacos_overview(db,profiles,start,end,tacos_asin) if include_tacos else {}
  rows=[];parts=[];summaries=defaultdict(list);trends=defaultdict(lambda:defaultdict(list))
  for p in profiles:
   d=workspace(profile_id=p.id,level=level,q=q,search_type=search_type,state=state,start=start,end=end,page=1,page_size=1000000,sort=sort,direction=direction,entity_filter=entity_filter,match_types=match_types)

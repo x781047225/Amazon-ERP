@@ -30,7 +30,7 @@ def request(store,seller,method,path,params=None):
   session.trust_env=False
   try:
    r=session.request(method,'https://sellingpartnerapi-eu.amazon.com/finances/transfers/2024-06-01'+path,
-    headers={'x-amz-access-token':access,'User-Agent':'RICH-ERP/1.0'},
+    headers={'x-amz-access-token':access,'User-Agent':'ERP/1.0'},
     params=params if method=='GET' else None,json=params if method=='POST' else None,
     proxies=build_request_proxies(config.get('proxy_url'),config.get('upstream_proxy')),timeout=(15,30),allow_redirects=False)
   except requests.RequestException:

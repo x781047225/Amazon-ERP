@@ -5,7 +5,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from .db import Session
-from .models import Order,Item,Listing,ProductLink,LocalProduct
+from .models import Order,Item,Listing,ListingInventory,ProductLink,LocalProduct
 from .mobile import scope,window,ZONES
 from . import exchange_rates
 
@@ -82,14 +82,21 @@ def inventory(db,listings,fx):
 def enrich_ranking(db,rows,shops,countries):
     from sqlalchemy import func
     from .mobile import order_scope
-    from .listing_business import inventory_info
+    from .listing_business import inventory_values
+    from sqlalchemy.orm import load_only
     asins=[r['asin'] for r in rows]
     if not asins:return
     yesterday={(asin,market):units for asin,market,units in db.execute(select(Item.asin,Order.marketplace,func.sum(Item.quantity)).join(Order,Order.id==Item.order_pk).where(*order_scope(shops,countries,'yesterday',None,None),Item.asin.in_(asins)).group_by(Item.asin,Order.marketplace))}
     grouped=defaultdict(list)
-    for listing in db.scalars(select(Listing).where(Listing.store.in_(shops),Listing.marketplace.in_(countries),Listing.asin.in_(asins))):grouped[(listing.asin,listing.marketplace)].append(inventory_info(db,listing))
+    display={}
+    # One scoped query replaces per-ASIN image and per-listing inventory reads.
+    selected=select(Listing,ListingInventory).outerjoin(ListingInventory,ListingInventory.listing_pk==Listing.id).options(load_only(Listing.id,Listing.asin,Listing.marketplace,Listing.image_url,Listing.listing_data,raiseload=True)).where(Listing.store.in_(shops),Listing.marketplace.in_(countries),Listing.asin.in_(asins)).order_by(Listing.id)
+    for listing,inv in db.execute(selected):
+        key=(listing.asin,listing.marketplace);display.setdefault(key,listing)
+        grouped[key].append(inventory_values(listing,inv))
     for row in rows:
-        key=(row['asin'],row['marketplace']);stock=grouped[key]
+        key=(row['asin'],row['marketplace']);stock=grouped[key];listing=display.get(key)
+        row['image_url']=listing.image_url if listing else None;row['listing_id']=listing.id if listing else None
         row['yesterday_units']=yesterday.get(key,0)
         for field,source in [('fba_stock','available'),('fba_inbound','shipped')]:
             values=[r.get(source) for r in stock]

@@ -53,9 +53,9 @@ def options():
     return {'stores':allowed_stores(), 'markets':list(MARKETS)}
 
 @router.get('/sales')
-def sales(stores:str='', markets:str='', period:Literal['today','yesterday','7','14','30','month','last_month','custom']='today', start:date|None=None, end:date|None=None, currency:Literal['GBP','EUR','CNY','USD']='GBP',comparison:Literal['current','previous','year']='current'):
+def sales(stores:str='', markets:str='', period:Literal['today','yesterday','7','14','30','month','last_month','custom']='today', start:date|None=None, end:date|None=None, currency:Literal['GBP','EUR','CNY','USD']='GBP',comparison:Literal['current','previous','year']='current',include_ranking:bool=True,ranking_limit:int|None=Query(None,ge=1,le=100),ranking_metric:Literal['units','orders','sales']='units'):
     from .mobile_home import sales_projection
-    return sales_projection(stores,markets,period,start,end,currency,comparison)
+    return sales_projection(stores,markets,period,start,end,currency,comparison,include_ranking=include_ranking,ranking_limit=ranking_limit,ranking_metric=ranking_metric)
 
 @router.get('/statistics')
 def statistics(stores:str='', markets:str='', period:Literal['today','yesterday','7','14','30','month','last_month','custom']='today', start:date|None=None, end:date|None=None, currency:Literal['GBP','EUR','CNY','USD']='GBP', q:str='', asin:str='', page:int=Query(1,ge=1), page_size:int=Query(20,ge=1,le=100)):
@@ -72,8 +72,6 @@ def statistics(stores:str='', markets:str='', period:Literal['today','yesterday'
         rows=[dict(r) for r in db.execute(select(grouped).order_by(grouped.c.units.desc(),grouped.c.asin,grouped.c.marketplace).offset((page-1)*page_size).limit(page_size)).mappings()]
         for r in rows:
             r['sales']=amount(r['sales'],r['currency'],r['missing'] or r['currencies']!=1,fx);r['currency']=currency
-            listing=db.scalar(select(Listing).where(Listing.store.in_(shops),Listing.asin==r['asin'],Listing.marketplace==r['marketplace']).order_by(Listing.id).limit(1))
-            r['image_url']=listing.image_url if listing else None;r['listing_id']=listing.id if listing else None
         from .mobile_statistics import enrich_ranking
         enrich_ranking(db,rows,shops,countries)
         return {'rows':rows,'total':total,'page':page,'page_size':page_size,'currency':currency,'basis':'已同步订单商品 · 按站点当地日期'}

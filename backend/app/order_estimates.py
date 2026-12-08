@@ -53,14 +53,17 @@ def run_quote(key):
         try:lock.release()
         except Exception:pass
 
-def enrich(db,orders,items_by_order,queue=True):
+def enrich(db,orders,items_by_order,queue=True,include_profit=True):
     from .listing_income import parse_fees,quote_matches
     identities={(o.store,o.marketplace,i['sku']) for o in orders for i in items_by_order.get(o.id,[]) if i.get('sku')}
     listings={};products={}
-    if identities:
+    if identities and not include_profit:
+        from sqlalchemy.orm import load_only
+        for l in db.scalars(select(Listing).options(load_only(Listing.id,Listing.store,Listing.marketplace,Listing.sku,Listing.asin,Listing.attributes,Listing.listing_data,Listing.synced_at,raiseload=True)).where(tuple_(Listing.store,Listing.marketplace,Listing.sku).in_(identities))):listings[(l.store,l.marketplace,l.sku)]=l
+    elif identities:
         for l,p in db.execute(select(Listing,LocalProduct).outerjoin(ProductLink,ProductLink.listing_pk==Listing.id).outerjoin(LocalProduct,LocalProduct.id==ProductLink.product_id).where(tuple_(Listing.store,Listing.marketplace,Listing.sku).in_(identities))):listings[(l.store,l.marketplace,l.sku)]=l;products[l.id]=p
-    result={};quote_results=db.info.setdefault('order_quote_results',{});fxs={}
-    cached_quotes={q.key:q for q in db.scalars(select(FeeQuote).where(FeeQuote.listing_id.in_([l.id for l in listings.values()])))}
+    result={};quote_results=db.info.setdefault('order_quote_results',{});fxs={};prices={}
+    cached_quotes={q.key:q for q in db.scalars(select(FeeQuote).where(FeeQuote.listing_id.in_([l.id for l in listings.values()])))} if include_profit else {}
     for order in orders:
         currency=order.currency or CURRENCIES.get(order.marketplace,'EUR');items=items_by_order.get(order.id,[])
         result[order.id]={'display_amount':str(order.amount) if order.amount is not None else None,'display_currency':currency,'amount_estimated':False,'gross_profit':None,'gross_margin':None,'notes':[],'pending':False,'fee_updated_at':None}
@@ -70,12 +73,15 @@ def enrich(db,orders,items_by_order,queue=True):
         if not complete_items:out['notes']=['商品数量未齐，无法完整预估'];continue
         if order.amount is None and all(i.get('amount') is not None and i.get('currency')==currency for i in items):
             out['display_amount']=money(sum((Decimal(str(i['amount'])) for i in items),Decimal(0)))
+        if not include_profit and out['display_amount'] is not None:continue
         if currency not in fxs:fxs[currency]=snapshot(db,currency)
         fx=fxs[currency]
         for item in items:
             l=listings.get((order.store,order.marketplace,item['sku']));qty=item['quantity'];p=products.get(l.id) if l else None
             if l and item.get('asin') and l.asin!=item['asin']:l=None;p=None
-            try:price=pricing(l) if l and l.marketplace in MARKETS else {}
+            try:
+                if l and l.id not in prices:prices[l.id]=pricing(l) if l.marketplace in MARKETS else {}
+                price=prices.get(l.id,{}) if l else {}
             except (KeyError,ValueError,AmazonError):price={}
             raw=price.get('sale_price') if price.get('sale_status')=='active' else price.get('price');ccy=price.get('currency')
             if item.get('amount') is not None and item.get('currency') and qty>0:
@@ -86,6 +92,7 @@ def enrich(db,orders,items_by_order,queue=True):
             converted=convert([{'amount':str(unit*qty),'currency':ccy}],fx)
             if converted['amount'] is None:missing_price=True;reasons.append('汇率待补齐');continue
             revenue+=Decimal(converted['amount'])
+            if not include_profit:continue
             if not l:reasons.append('商品 Listing 未匹配，费用无法预估');continue
             if order.fulfilled_by!='AMAZON':reasons.append('自配送费用暂未维护');continue
             key=quote_key(l.id,unit,ccy)
@@ -119,7 +126,7 @@ def enrich(db,orders,items_by_order,queue=True):
         if out['display_amount'] is None and not missing_price:
             out.update(display_amount=money(revenue),amount_estimated=True)
         effective=Decimal(out['display_amount']) if out['display_amount'] is not None else None
-        if effective is not None and not reasons:
+        if include_profit and effective is not None and not reasons:
             vat=included_vat(effective);gross=effective-fees_total-vat-purchase-shipping
             out.update(gross_profit=money(gross),gross_margin=money(gross/effective*100) if effective else None,amazon_fees=money(fees_total),referral_fee=money(referral_total),fba_fee=money(fba_total),other_amazon_fees=money(other_total),vat=money(vat),purchase_cost=money(purchase),freight_cost=money(shipping),fx_date=fx['date'])
         out['notes']=list(dict.fromkeys(reasons+cost_notes));out['method']='按订单商品金额（缺失时用当前售价）及费用估算；增值税按含税销售额÷(1＋20%)×20%预估，未含广告、仓储及退款。不是实际结算毛利。'

@@ -41,7 +41,7 @@ def sales_summary(db,filters,currency):
         for i in db.scalars(select(Item).where(Item.order_pk.in_([o.id for o in missing]))):
             items[i.order_pk].append({k:getattr(i,k) for k in ['sku','asin','quantity','amount','currency']})
     unknown=0;estimated=False
-    for value in estimates(db,missing,items,queue=False).values():
+    for value in estimates(db,missing,items,queue=False,include_profit=False).values():
         if value['display_amount'] is None:unknown+=1;continue
         ccy=value['display_currency'];amounts[ccy]+=Decimal(value['display_amount']);counts[ccy]+=1
         estimated|=value['amount_estimated']

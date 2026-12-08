@@ -13,7 +13,7 @@ from .mobile import scope,window,ZONES,MARKETS
 from .order_estimates import enrich
 router=APIRouter(prefix='/api/mobile')
 
-def sales_projection(stores,markets,period,start,end,currency,comparison='current'):
+def sales_projection(stores,markets,period,start,end,currency,comparison='current',include_ranking=True,ranking_limit=None,ranking_metric='units'):
  shops,countries=scope(stores,markets);parts=[];bounds={}
  for market in countries:
   a,b=window(period,market,start,end)
@@ -28,13 +28,15 @@ def sales_projection(stores,markets,period,start,end,currency,comparison='curren
   selected_orders=select(Order).where(Order.store.in_(shops),Order.status.not_in(['Cancelled','Canceled','CANCELLED','CANCELED']),or_(*parts))
   orders=list(db.scalars(selected_orders))
   items=defaultdict(list)
-  for i in db.scalars(select(Item).where(Item.order_pk.in_(selected_orders.with_only_columns(Order.id)))):
+  # Summary requests only need items for orders whose amount needs estimation.
+  item_orders=selected_orders if include_ranking else selected_orders.where(Order.amount.is_(None))
+  for i in db.scalars(select(Item).where(Item.order_pk.in_(item_orders.with_only_columns(Order.id)))):
    items[i.order_pk].append({'sku':i.sku,'asin':i.asin,'title':i.title,'quantity':i.quantity,'amount':i.amount,'currency':i.currency})
   # Existing order totals need no price/fee estimation. Only enrich missing totals.
   missing_orders=[o for o in orders if o.amount is None]
   from .order_estimates import CURRENCIES
   values={o.id:{'display_amount':str(o.amount),'display_currency':o.currency or CURRENCIES.get(o.marketplace,'EUR'),'amount_estimated':False} for o in orders if o.amount is not None}
-  values.update(enrich(db,missing_orders,{o.id:items[o.id] for o in missing_orders},queue=False))
+  values.update(enrich(db,missing_orders,{o.id:items[o.id] for o in missing_orders},queue=False,include_profit=False))
   def summary(rows):
    vals=[values[o.id] for o in rows];known=[{'amount':v['display_amount'],'currency':v['display_currency']} for v in vals if v['display_amount'] is not None]
    converted=exchange_rates.convert(known,fx);missing=sum(v['display_amount'] is None for v in vals)
@@ -45,6 +47,7 @@ def sales_projection(stores,markets,period,start,end,currency,comparison='curren
   for o in orders:days[str(o.purchased_at.astimezone(ZoneInfo(ZONES.get(o.marketplace,'UTC'))).date())].append(o)
   result=summary(orders)
   result.update(trend=[{'date':day,**summary(rows)} for day,rows in sorted(days.items())],currency=currency,as_of=max((o.synced_at for o in orders if o.synced_at),default=None),fx_date=fx['date'],basis='站点当地日期 · 与网页端相同的订单金额及售价估算口径')
+  if not include_ranking:return result
   ranked={}
   for o in orders:
    for i in items[o.id]:
@@ -54,7 +57,7 @@ def sales_projection(stores,markets,period,start,end,currency,comparison='curren
     if i['amount'] is not None:r['amounts'].append({'amount':str(i['amount']),'currency':i['currency']})
     elif len(items[o.id])==1 and values[o.id]['display_amount'] is not None:r['amounts'].append({'amount':values[o.id]['display_amount'],'currency':values[o.id]['display_currency']})
     else:r['missing']=True
-  listings=list(db.scalars(select(Listing).where(Listing.store.in_(shops),Listing.marketplace.in_(countries),Listing.asin.in_(ranked)))) if ranked else []
+  listings=list(db.execute(select(Listing.id,Listing.asin,Listing.image_url).where(Listing.store.in_(shops),Listing.marketplace.in_(countries),Listing.asin.in_(ranked)).order_by(Listing.id))) if ranked else []
   byasin={}
   for l in listings:byasin.setdefault(l.asin,l)
   result['ranking']=[]
@@ -62,6 +65,9 @@ def sales_projection(stores,markets,period,start,end,currency,comparison='curren
    l=byasin.get(r['asin']);r['sales']=None if r.pop('missing') else exchange_rates.convert(r.pop('amounts'),fx)['amount'];r.pop('amounts',None)
    r['orders']=len(r.pop('order_ids'));r['stores']=sorted(r['stores']);r['markets']=sorted(r['markets']);r['image_url']=l.image_url if l else None;r['listing_id']=l.id if l else None
    result['ranking'].append(r)
+  if ranking_limit is not None:
+   result['ranking'].sort(key=lambda r:(-(Decimal(str(r[ranking_metric])) if r[ranking_metric] is not None else Decimal('-Infinity')),r['asin']))
+   result['ranking']=result['ranking'][:ranking_limit]
   return result
 
 @router.get('/inventory')

@@ -1,4 +1,5 @@
 <script setup>
+import CountryFlag from './CountryFlag.vue'
 import CustomSelect from './CustomSelect.vue'
 import {ref,computed,watch} from 'vue'
 import DateFilter from './DateFilter.vue'
@@ -27,7 +28,7 @@ const localReason=computed(()=>{const reasons=data.value?.inventory?.local_reaso
 const orderParts=computed(()=>orderType.value==='广告'?['广告订单','自然订单']:['促销订单','非促销订单'])
 </script>
 <template><div class="asin-detail" data-testid="asin-detail">
-<div class="asin-context"><span class="badge neutral"><span :class="['flag',row.marketplace.toLowerCase()]"></span>{{countries[row.marketplace]||row.marketplace}} · {{relevantStores.join('、')||scope.stores.join('、')}}</span><DateFilter v-model="range" label="ASIN详情"/></div>
+<div class="asin-context"><span class="badge neutral"><CountryFlag :country="row.marketplace"/>{{countries[row.marketplace]||row.marketplace}} · {{relevantStores.join('、')||scope.stores.join('、')}}</span><DateFilter v-model="range" label="ASIN详情"/></div>
 <div class="card asin-identity"><img v-if="identity.image_url" :src="identity.image_url" alt=""/><span v-else class="live-image-empty"><Icon name="box"/></span><div><div class="asin-heading"><h3>{{row.asin}}</h3><div class="asin-actions"><button v-if="can(user,'listing')" :disabled="!selected||!can(user,'listing','operate')" @click="priceEditor=true">调价</button><button v-if="can(user,'advertising')" @click="emit('ads',{...row,store:selected?.store||scope.stores[0]})">广告</button></div></div><p>{{identity.title||row.title}}</p><small>SKU：{{identity.skus?.join(' / ')||'—'}}</small><CustomSelect v-if="identity.listings?.length>1" v-model="listingId" aria-label="操作店铺与SKU"><option v-for="l in identity.listings" :key="l.id" :value="l.id">{{l.store}} · {{l.sku}}</option></CustomSelect></div></div>
 <div class="segment asin-tabs" role="tablist" aria-label="ASIN详情分类"><button v-for="name in ['概览','明细','订单','库存']" :key="name" role="tab" :aria-selected="active===name" :class="{active:active===name}" @click="active=name">{{name}}</button></div>
 <p v-if="error" class="live-error">{{error}} <button @click="reload">重试</button></p><p v-if="busy" class="live-muted" role="status">正在加载…</p>
