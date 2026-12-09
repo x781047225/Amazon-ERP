@@ -27,3 +27,10 @@ test('budget tint uses current serving status and never historical spend',async(
  assert.deepEqual(budgetAppearance({...r,servingStatus:'STATUS_ENABLED',metrics:{cost:9999}}),{tone:'normal',label:''})
  assert.equal(budgetAppearance({...r,state:'PAUSED'}).tone,'muted')
 })
+
+test('mobile bids submit durable intent without calling stale preview',async()=>{
+ const {submitAdBid}=await import('../src/adSubmission.js');const calls=[]
+ const job=await submitAdBid(async(path,body)=>{calls.push({path,body});return {id:'queued-bid',status:'sending'}},{requestId:'request',profile:'profile',row:{id:'target',kind:'keyword'},value:'0.4'})
+ assert.deepEqual(calls,[{path:'/advertising/edit/bulk-bid-submit',body:{request_id:'request',items:[{profile_id:'profile',kind:'keyword',entity_id:'target',changes:{bid:.4}}]}}])
+ assert.equal(job.id,'queued-bid')
+})

@@ -4,6 +4,7 @@ const {chromium,expect}=require('@playwright/test');
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/**',async route=>{
   const req=route.request();let data;
+  if(new URL(req.url()).pathname==='/api/finance/summary/jobs'){await route.fulfill({json:[]});return}
   if(req.method()==='POST'){
    const body=req.postDataJSON();data={id:body.request_id,created_at:new Date().toISOString(),status:'queued',items:body.items.map(i=>({...i,status:'ready'}))};jobs.set(data.id,data);
   }else{
@@ -15,7 +16,7 @@ const {chromium,expect}=require('@playwright/test');
  await page.goto('http://127.0.0.1:5174/tests/adsTaskHistory.html');
  await page.evaluate(()=>{const {taskJobs}=window.__adsTaskFixture;for(const text of ['B0DEMO9001','B0DEMO9002'])taskJobs.submitSearchKeywords({profile_id:'test',adgroup_id:'same-group',mode:'negative',items:[{text,match:'ASIN'}]},text)});
  await expect.poll(()=>page.evaluate(()=>window.__adsTaskFixture.taskJobs.searchJobs.value.filter(j=>j.status==='queued').length)).toBe(2);
- const toggle=page.getByRole('button',{name:'查看广告后台任务'});await toggle.click();
+ const toggle=page.getByRole('button',{name:'查看后台任务'});await toggle.click();
  await expect(toggle).toContainText('2');await expect(page.locator('.keyword-tasks:visible .el-tag').filter({hasText:'排队中'})).toHaveCount(2);
  await expect(page.getByText('否定投放添加未全部完成',{exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'一键清空',exact:true})).toBeDisabled();
@@ -30,7 +31,7 @@ const {chromium,expect}=require('@playwright/test');
  await expect(page.locator('.keyword-tasks:visible .el-tag').filter({hasText:'已完成'})).toHaveCount(2);
  await expect(page.getByText('否定投放添加未全部完成',{exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'一键清空',exact:true})).toBeEnabled();
- await page.getByRole('button',{name:'一键清空',exact:true}).click();await expect(page.getByText('暂无广告任务',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'一键清空',exact:true}).click();await expect(page.getByText('暂无任务',{exact:true})).toBeVisible();
  expect(jobs.size).toBe(2);expect(gets).toBeGreaterThanOrEqual(4);expect(errors).toEqual([]);
  console.log('PASS queued acceptance, pending count, no failure notification, clear/dismiss protection, reload/poll recovery, completion and clearing; mock APIs only.');
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

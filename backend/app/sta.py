@@ -169,6 +169,9 @@ def create(shipping_id:int,b:Create):
   if not s:raise HTTPException(404,'发货计划不存在')
   old=db.scalar(select(StaTask).where(StaTask.shipping_id==s.id,StaTask.status!='cancelled'))
   if old:return public(old)
+  from .shipping import shipment_creation_error
+  blocked=shipment_creation_error(db,s)
+  if blocked:raise HTTPException(409,blocked)
   p=db.get(ShippingPacking,s.packing_id) if s.packing_id else None
   if not p or p.task_id!=s.id or not p.detail.get('boxes'):raise HTTPException(422,'请先上传完整装箱单')
   if s.country not in MARKETS:raise HTTPException(422,'该站点尚未配置卖家接口')
@@ -186,7 +189,7 @@ def create(shipping_id:int,b:Create):
   settings={i.sku:i.model_dump(mode='json',exclude_none=True) for i in b.items}
   if set(settings)-set(counts):raise HTTPException(422,'预处理设置含不属于计划的 SKU')
   items=[dict(msku=sku,quantity=n,labelOwner=settings.get(sku,{}).get('labelOwner','SELLER'),prepOwner=settings.get(sku,{}).get('prepOwner','SELLER'),**({'expiration':settings[sku]['expiration']} if settings.get(sku,{}).get('expiration') else {})) for sku,n in counts.items()]
-  snap={'items':[dict(i,quantity=counts[i['sku']]) for i in s.items if i['sku'] in counts],'boxes':deepcopy(p.detail['boxes']),'packing_id':p.id,'packing_digest':p.digest,'shipping_number':f'PL{s.created_at:%y%m%d}{s.id:06d}','ship_date':s.ship_date.isoformat(),'channel':s.channel}
+  snap={'items':[dict(i,quantity=counts[i['sku']]) for i in s.items if i['sku'] in counts],'boxes':deepcopy(p.detail['boxes']),'packing_id':p.id,'packing_digest':p.digest,'shipping_number':(s.source_refs or {}).get('document_number') or f'PL{s.created_at:%y%m%d}{s.id:06d}','ship_date':s.ship_date.isoformat(),'channel':s.channel}
   t=StaTask(id=str(uuid4()),shipping_id=s.id,store=s.store,country=s.country,name=b.name,mode=b.mode,snapshot=snap,form={'sourceAddress':{k:v for k,v in b.sourceAddress.model_dump().items() if v},'items':items},status='draft',stage='create',result={},command={},journal={},actor=(principal.get() or {}).get('username','系统'))
   db.add(t);db.flush()
   from .products import audit
@@ -230,6 +233,10 @@ def action(id:str,b:Action):
   delivery_edit=can_edit_delivery(t) and b.action in ('delivery_windows','transport_options')
   if t.status=='failed' and not delivery_edit and b.action not in ('retry','cancel','refresh','reconcile','prep_none'):raise HTTPException(409,'请继续重试原步骤或取消任务，避免重复提交')
   proposed=t.command if b.action=='retry' else {'action':b.action,'payload':b.payload}
+  if proposed.get('action')=='create' and not t.inbound_plan_id:
+   from .shipping import shipment_creation_error
+   blocked=shipment_creation_error(db,db.get(ShippingTask,t.shipping_id))
+   if blocked:raise HTTPException(409,blocked)
   if proposed.get('action')=='rename':
    from .sta_shipment import rename_values
    try:rename_values(t,proposed.get('payload',{}))

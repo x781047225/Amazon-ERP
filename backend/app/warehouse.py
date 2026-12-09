@@ -9,7 +9,7 @@ from pydantic import BaseModel,Field,ConfigDict
 from sqlalchemy import select,func,or_,text
 from sqlalchemy.exc import IntegrityError
 from .db import Session
-from .models import LocalProduct as Product
+from .models import LocalProduct as Product,User
 from .warehouse_models import Warehouse,StockLot as Lot,StockMovement as Movement
 from .auth import require_admin,require_store,principal
 from .products import pattern,product_images,audit
@@ -30,7 +30,16 @@ def create(body:WarehouseBody):
  if body.store:require_store(body.store)
  try:
   with Session.begin() as db:
-   w=Warehouse(**body.model_dump());db.add(w);db.flush();audit(db,'warehouse_create',w.id,body.model_dump());pk=w.id
+   # Creation is authorized by settings.warehouses.operate. Grant its creator
+   # access only to this new warehouse, atomically with the insert.
+   p=principal.get()
+   creator=db.get(User,p['id'],with_for_update=True) if p and not p.get('is_admin') else None
+   if p and not p.get('is_admin') and not creator:raise HTTPException(403,'创建者账号不存在')
+   w=Warehouse(**body.model_dump());db.add(w);db.flush();pk=w.id
+   if creator:
+    creator.warehouse_ids=list(dict.fromkeys([*(creator.warehouse_ids or []),pk]))
+    audit(db,'warehouse_creator_access',pk,{'user_id':creator.id,'warehouse_id':pk,'source':'warehouse_create'})
+   audit(db,'warehouse_create',pk,body.model_dump())
  except IntegrityError:raise HTTPException(409,'仓库名称已存在') from None
  return {'id':pk}
 @router.get('/stock')

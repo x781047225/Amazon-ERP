@@ -1,0 +1,32 @@
+const {chromium,expect}=require('@playwright/test');
+(async()=>{const browser=await chromium.launch({headless:true,channel:'chrome'});try{
+ const page=await browser.newPage({viewport:{width:1800,height:1000}}),errors=[],writes=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ const tasks=[true,false].map((historical,index)=>({id:index+1,number:historical?'PL-HISTORY':'PL-CURRENT',historical,packing_id:index+11,historical_fba_id:historical?'FBA-HIST':'',inventory_status:historical?'outbound':'unlocked',title:'发货计划',store:'Demo',country:'UK',channel:'sea',warehouse_id:1,warehouse_name:'测试仓',ship_date:'2023-11-10',status:'pending',items:[{product_id:1,quantity:historical?300:20,code:'TEST-SKU',name:'测试商品',sku:'SKU-1',fnsku:'FN-1',packed:0,total_plan_difference:historical?0:80,...(historical?{}:{warehouse_available:100,total_planned_quantity:20})}],source:'manual',source_refs:{},revision:1,created_at:'2023-11-01T01:30:00Z',actor:'operator',quantity:historical?300:20,packed:0,boxes:0,remaining:historical?300:20,lock_inventory:false,locked:0}));
+ tasks.push({...tasks[1],id:3,number:'PL-OUTBOUND',inventory_status:'outbound',outbound_at:'2023-11-11T00:00:00Z'},{...tasks[1],id:4,number:'PL-FBA',historical_fba_id:'FBA-EXISTING'});
+ await page.route('**/api/**',async route=>{
+  const req=route.request(),u=new URL(req.url()),p=u.pathname;let data={};if(req.method()!=='GET')writes.push(p);
+  if(p==='/api/shipping/options')data={stores:['Demo'],warehouses:[{id:1,name:'测试仓',store:'Demo'}],countries:{UK:'英国'},channels:{sea:'海运'}};
+  else if(p==='/api/shipping')data={rows:tasks,total:2};
+  else if(p.startsWith('/api/document-tags/'))data={rows:Object.fromEntries(u.searchParams.get('keys').split(',').map(key=>[key,{historical:key==='1',revision:key==='1'?22:0,tags:key==='1'?['历史']:[]}]))};
+  await route.fulfill({json:data});
+ });
+ await page.goto('http://127.0.0.1:5174/tests/documentHistory.html?panel=shipping');
+ const historical=page.locator('.shipping-plan-table > .el-table__inner-wrapper > .el-table__body-wrapper .el-table__row').filter({hasText:'PL-HISTORY'});
+ await expect(historical.locator('.shipping-source')).toHaveText('历史导入');
+ await expect(historical.locator('.inventory-inline')).toHaveText('已出库');
+ await expect(historical.getByRole('button',{name:'编辑装箱单',exact:true})).toBeDisabled();
+ await expect(historical.getByRole('button',{name:'做货件',exact:true})).toBeDisabled();
+ await historical.locator('.el-table__expand-icon').click();
+ const zero=page.locator('.plan-difference');await expect(zero).toHaveText('0');await expect(zero).toHaveAttribute('title','历史发货计划不参与总计划差额计算');await expect(zero).not.toHaveClass(/positive|negative/);
+ const ordinary=page.locator('.shipping-plan-table > .el-table__inner-wrapper > .el-table__body-wrapper .el-table__row').filter({hasText:'PL-CURRENT'});
+ await expect(ordinary.locator('.shipping-source')).toHaveText('手动新增');
+ await expect(ordinary.locator('.inventory-inline')).toHaveText('未锁定');
+ await expect(ordinary.getByRole('button',{name:'编辑装箱单',exact:true})).toBeEnabled();
+ await expect(ordinary.getByRole('button',{name:'做货件',exact:true})).toBeEnabled();
+ for(const code of ['PL-OUTBOUND','PL-FBA'])await expect(page.locator('.el-table__row').filter({hasText:code}).getByRole('button',{name:'做货件',exact:true})).toBeDisabled();
+ await ordinary.locator('.el-table__expand-icon').click();
+ await expect(page.locator('.plan-difference').nth(1)).toHaveText('80');await expect(page.locator('.plan-difference').nth(1)).toHaveAttribute('title','仓库可用量 100 − 未完成计划总量 20');
+ await page.screenshot({path:'docs/qa/history-shipping-gap.png',animations:'disabled'});
+ expect(errors).toEqual([]);expect(writes).toEqual([]);console.log('PASS: historical gap zero with explanation, ordinary gap unchanged, no writes.');
+}finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

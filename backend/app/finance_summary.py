@@ -120,7 +120,7 @@ def create(body:Request):
 def jobs(store:str=''):
     if store:require_store(store)
     with Session() as db:
-        stmt=select(Job).order_by(Job.created_at.desc()).limit(100)
+        stmt=select(Job).order_by(Job.created_at.desc())
         if store:stmt=stmt.where(Job.store==store)
         return [job_json(j) for j in db.scalars(stmt)]
 @router.get('/jobs/{jid}')
@@ -137,7 +137,7 @@ def download(jid:str):
         if j.status!='succeeded':raise HTTPException(409,'文件尚未生成完成')
         path=EXPORTS/(j.id+'.xlsx')
         if not path.is_file():raise HTTPException(410,'文件不存在，请重新生成')
-        filename=f'财务汇总-{j.store}-{j.marketplace or "全部站点"}-{j.start_date}-{j.end_date}-{j.currency}.xlsx'
+        filename=f'财务报表-{j.store}-{j.marketplace or "全部站点"}-{j.start_date}-{j.end_date}-{j.currency}.xlsx'
         return FileResponse(path,filename=filename,media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 @router.post('/jobs/{jid}/retry')
 def retry(jid:str):
@@ -147,6 +147,20 @@ def retry(jid:str):
         if j.status!='failed':raise HTTPException(409,'只有失败任务可以重试')
         j.status='queued';j.error=None;j.finished_at=None;j.pages=0;j.result=None
     return {'ok':True}
+
+@router.post('/jobs/{jid}/clear')
+def clear(jid:str):
+    """Delete a completed task and its temporary files; preserve active workers."""
+    with Session.begin() as db:
+        j=db.get(Job,jid,with_for_update=True)
+        if not j:raise HTTPException(404,'任务不存在或已清空')
+        require_store(j.store)
+        if j.status not in ('succeeded','failed'):raise HTTPException(409,'正在执行的任务不能清空')
+        for suffix in ('.xlsx','.tmp.xlsx'):
+            (EXPORTS/(j.id+suffix)).unlink(missing_ok=True)
+        db.delete(j)
+    return {'ok':True}
+
 
 def run(jid):
     lock=redis.lock('erp:finance-summary:'+jid,timeout=900,blocking_timeout=0,thread_local=False)

@@ -210,6 +210,8 @@ from .finance import router as finance_router
 app.include_router(finance_router)
 from .finance_summary import router as finance_summary_router
 app.include_router(finance_summary_router)
+from .profit_analysis import router as profit_analysis_router
+app.include_router(profit_analysis_router)
 from .dashboard import router as dashboard_router
 from . import dashboard_ads, dashboard_financials
 app.include_router(dashboard_router)
@@ -218,6 +220,7 @@ app.include_router(store_inventory_router)
 from .products import router as products_router
 app.include_router(products_router)
 from .advertising import router as advertising_router
+from . import ads_current_cards
 from . import ads_workspace, ads_creation, ads_live, ads_strategies, ads_search_actions, ads_translations
 app.include_router(advertising_router)
 from .warehouse import router as warehouse_router

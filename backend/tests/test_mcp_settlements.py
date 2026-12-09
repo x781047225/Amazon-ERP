@@ -115,3 +115,21 @@ def test_concurrent_same_request_creates_one_record():
  with Session() as db:
   assert db.scalar(select(func.count()).select_from(LogisticsSettlement))==1
   assert db.scalar(select(func.count()).select_from(AccessAudit).where(AccessAudit.action==ACTION))==1
+
+
+def test_mcp_duty_create_update_and_legacy_request_replay():
+ c,_,_=setup(['logistics.settlements.operate']);channel=seed();b=body(channel,duty_fee='12.50')
+ created=call(c,'logistics_settlement_create',{'body':b});pk=created['settlement_id']
+ assert created['result']['total']=='134.25' and created['result']['duty_fee']=='12.50'
+ detail=call(c,'logistics_settlement_detail',{'id':pk});assert detail['duty_fee']=='12.50'
+ changed=call(c,'logistics_settlement_update',{'id':pk,'body':{**b,'request_id':str(uuid4()),'revision':detail['revision'],'duty_fee':'20.00'}})
+ assert changed['result']['total']=='141.75' and changed['before']['duty_fee']=='12.50'
+ assert call(c,'logistics_settlement_create',{'body':b})==created
+ call(c,'logistics_settlement_create',{'body':body(channel,duty_fee='-1')},ok=False)
+ old=body(channel,shipment_id='FBA-LEGACY')
+ with Session.begin() as db:db.add(Shipment(store='DemoStoreA',shipment_id='FBA-LEGACY',destination_country='DE',status='SHIPPED'))
+ original=call(c,'logistics_settlement_create',{'body':old})
+ with Session.begin() as db:
+  e=db.get(AccessAudit,original['log_id']);e.detail={**e.detail,'request':{k:v for k,v in e.detail['request'].items() if k!='duty_fee'}}
+ replay=call(c,'logistics_settlement_create',{'body':old})
+ assert replay['log_id']==original['log_id'] and replay['result']==original['result']

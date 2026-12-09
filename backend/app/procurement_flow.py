@@ -11,6 +11,7 @@ from sqlalchemy import select
 from .procurement import (Body,PlanVersion,Plan,Order,Batch,Event,Product,Warehouse,Session,AccessAudit,
  actor,require_admin,require_store,allowed_stores,order_number,order_data,get_order,document_lines,
  apply_order_update,UpdateOrder,audit,now,plan_scope)
+from .history_metadata import HistoryCreate,import_history
 from .shipping_models import ShippingTask as Task
 from .shipping import shipping_lock,item_snapshot,merge_items,require_stock,reserve_task,today,attachment
 from .procurement_import import ImportFile,ImportCommit,decode_file
@@ -179,6 +180,7 @@ class NewLine(Body):
  supplier:str=Field(default='',max_length=500)
  extra_cost:Decimal=Field(default=Decimal(0),ge=0,le=100000000,max_digits=18,decimal_places=4)
 class NewDocument(Body):
+ history:HistoryCreate|None=None
  request_id:UUID
  rows:list[NewLine]=Field(min_length=1,max_length=200)
 
@@ -192,8 +194,10 @@ def validate_new(db,rows):
   resolved.append(i.model_dump(mode='json')|{'unit_cost':str(i.unit_cost if i.unit_cost is not None else p.cost_cny or 0),'supplier':i.supplier or p.primary_supplier or '未填写','code':p.code,'name':p.name,'warehouse_name':w.name})
  return resolved
 
-def create_documents(db,rows,request_id,source):
- payload={'rows':rows,'source':source};prior=db.get(Batch,str(request_id))
+def create_documents(db,rows,request_id,source,history=None):
+ payload={'rows':rows,'source':source}
+ if history is not None:payload['history']=history.model_dump(mode='json')
+ prior=db.get(Batch,str(request_id))
  if prior:
   if prior.actor!=actor() or prior.request!=payload:raise HTTPException(409,'请求编号已使用')
   return {'orders':[order_data(o) for o in db.scalars(select(Order).where(Order.batch_id==prior.id,Order.deleted_at.is_(None)))],'replayed':True}
@@ -205,14 +209,17 @@ def create_documents(db,rows,request_id,source):
   o.document_number=numbers[key]
   db.add(Event(request_id=str(uuid4()),order_id=o.id,actor=actor(),kind='created',detail={'source':source,'allocations':[],'quantity':o.quantity,'unit_cost':str(o.unit_cost),'supplier':o.supplier}))
   apply_order_update(db,o.id,UpdateOrder(request_id=uuid4(),revision=o.revision,status='waiting',received=0,unit_cost=o.unit_cost,extra_cost=o.extra_cost,supplier=o.supplier,expected_date=o.expected_date,note='新增采购单'))
-  result.append(order_data(o))
- return {'orders':result,'replayed':False}
+  result.append(o)
+ if history is not None:
+  for number in dict.fromkeys(order_number(o) for o in result):
+   import_history(db,'purchase_order',next(o.id for o in result if order_number(o)==number),history)
+ return {'orders':[order_data(o) for o in result],'replayed':False}
 
 @router.post('/orders')
 def create_order(b:NewDocument):
  require_admin()
  with Session.begin() as db:
-  shipping_lock(db);rows=validate_new(db,b.rows);return create_documents(db,rows,b.request_id,'manual')
+  shipping_lock(db);rows=validate_new(db,b.rows);return create_documents(db,rows,b.request_id,'manual',b.history)
 class DeleteDocument(Body):
  items:list[PlanVersion]=Field(min_length=1,max_length=1000)
 @router.post('/orders/{pk}/delete')

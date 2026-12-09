@@ -115,3 +115,39 @@ def test_fee_validation_and_legacy_record_default():
  # A credit larger than the other fees is still preserved as a signed amount.
  response=post(f"/logistics/settlements/{row['id']}",dict(b,revision=1,miscellaneous='-150',total_override=None))
  assert response.status_code==200 and response.json()['total']=='-38.00'
+
+
+def test_duty_fee_total_settlement_audit_and_legacy_default():
+ row,b=setup()
+ assert row['duty_fee']=='0'
+ payload=dict(b,revision=row['revision'],duty_fee='12.50',total_override=None)
+ edited=post(f"/logistics/settlements/{row['id']}",payload)
+ assert edited.status_code==200,edited.text
+ assert edited.json()['total']=='130.50'
+ listed=client.get('/api/logistics/settlements').json()['rows'][0]
+ assert listed['duty_fee']=='12.50'
+ settled=post(f"/logistics/settlements/{row['id']}/settle",dict(payload,revision=edited.json()['revision'],actual_charge_weight=25,total_override=999))
+ assert settled.status_code==200,settled.text
+ assert settled.json()['total']=='155.50' and settled.json()['duty_fee']=='12.50'
+ logs=client.get('/api/logistics/settlements/audit/logs').json()['rows']
+ assert any(c['field']=='Duty 关税' and c['after']=='12.50' for e in logs for c in e['changes'])
+ for value in ('-1','1.234','NaN'):
+  assert post(f"/logistics/settlements/{row['id']}",dict(payload,revision=settled.json()['revision'],duty_fee=value)).status_code==422
+ with Session.begin() as db:
+  stored=db.get(LogisticsSettlement,row['id']);stored.detail={k:v for k,v in stored.detail.items() if k!='duty_fee'}
+ legacy=client.get('/api/logistics/settlements').json()['rows'][0]
+ assert legacy['duty_fee']=='0' and legacy['total']=='155.50'
+
+
+def test_creator_is_distinct_from_settler_and_survives_edits(monkeypatch):
+ row,b=setup();assert row['created_by']=='test-admin' and row['settled_by'] is None
+ monkeypatch.setattr(auth,'resolve_session',lambda r:{'id':2,'username':'finance-user','is_admin':True,'stores':['DemoStoreA']})
+ settled=post(f"/logistics/settlements/{row['id']}/settle",dict(b,revision=row['revision'],actual_charge_weight=25)).json()
+ assert settled['created_by']=='test-admin' and settled['settled_by']=='finance-user'
+ monkeypatch.setattr(auth,'resolve_session',lambda r:{'id':3,'username':'editor-user','is_admin':True,'stores':['DemoStoreA']})
+ changed=post(f"/logistics/settlements/{row['id']}",dict(b,revision=settled['revision'],actual_charge_weight=26)).json()
+ assert changed['created_by']=='test-admin' and changed['settled_by']=='finance-user'
+ listed=client.get('/api/logistics/settlements').json()['rows'][0]
+ detail=client.get(f"/api/logistics/settlements/{row['id']}").json()
+ assert all(r['created_by']=='test-admin' and r['settled_by']=='finance-user' for r in (listed,detail))
+ with Session() as db:assert db.get(LogisticsSettlement,row['id']).actor=='test-admin'

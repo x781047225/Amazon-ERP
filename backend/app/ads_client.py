@@ -14,7 +14,9 @@ def config(profile=None,store=None):
     try:return ads_config(profile,store)
     except (KeyError,ValueError):raise AdsError('请在店铺授权管理补齐对应广告授权') from None
 class Client:
-    def __init__(self,profile=None,store=None):
+    fast_read=False
+    def __init__(self,profile=None,store=None,fast_read=False):
+        self.fast_read=fast_read
         self.c,self.credentials=config(profile,store);self.profile=str(profile) if profile else None
         self.endpoint=self.c['ads_api_url'].rstrip('/')
         self.session=requests.Session();self.session.trust_env=False
@@ -25,23 +27,24 @@ class Client:
         with _lock:
             key=(self.c['account'],self.c['revision']);cached=_token.get(key)
             if cached and cached[1]>time.time()+180 and not force:return cached[0]
-            try:r=self.session.post('https://api.amazon.co.uk/auth/o2/token',data={k:self.credentials[k] for k in ['client_id','client_secret','refresh_token']}|{'grant_type':'refresh_token'},timeout=(15,45))
+            try:r=self.session.post('https://api.amazon.co.uk/auth/o2/token',data={k:self.credentials[k] for k in ['client_id','client_secret','refresh_token']}|{'grant_type':'refresh_token'},timeout=(5,10) if self.fast_read else (15,45))
             except requests.RequestException:raise AdsError('广告授权连接失败，请检查本机代理') from None
             if r.status_code!=200:raise AdsError(f'广告授权失败（HTTP {r.status_code}）')
             d=r.json();_token[key]=(d['access_token'],time.time()+int(d.get('expires_in',3600)));return _token[key][0]
     def request(self,method,path,body=None,media=None,params=None):
         allowed=(method=='GET' and (path in ['/v2/profiles','/sd/campaigns'] or re.fullmatch(r'/reporting/reports/[\w-]+',path))) or (method=='POST' and (path in ['/sp/'+v[0]+'/list' for v in RESOURCES.values()]+['/sb/v4/campaigns/list','/reporting/reports','/sp/targets/bid/recommendations','/portfolios/list','/targetableEntities/list']))
         if not allowed:raise AdsError('仅允许广告资料读取和报表生成')
-        for attempt in range(4):
+        attempts=1 if self.fast_read else 4
+        for attempt in range(attempts):
             headers={'Authorization':'Bearer '+self.token(),'Amazon-Advertising-API-ClientId':self.credentials['client_id'],'Content-Type':media or 'application/json','Accept':media or 'application/json'}
             if self.profile:headers['Amazon-Advertising-API-Scope']=self.profile
-            try:r=self.session.request(method,self.endpoint+path,json=body,params=params,headers=headers,timeout=(20,60),allow_redirects=False)
+            try:r=self.session.request(method,self.endpoint+path,json=body,params=params,headers=headers,timeout=(5,10) if self.fast_read else (20,60),allow_redirects=False)
             except requests.RequestException:
-                if attempt==3:raise AdsError('广告读取连接失败，请检查本机代理后重试') from None
+                if attempt==attempts-1:raise AdsError('广告读取连接失败，请检查本机代理后重试') from None
                 time.sleep(2**attempt);continue
             if r.ok:return r.json()
-            if r.status_code==401 and attempt<3:self.token(force=True);continue
-            if r.status_code in (429,500,502,503,504) and attempt<3:time.sleep(min(30,2**attempt*3));continue
+            if r.status_code==401 and attempt<attempts-1:self.token(force=True);continue
+            if r.status_code in (429,500,502,503,504) and attempt<attempts-1:time.sleep(min(30,2**attempt*3));continue
             # Structured errors only; never expose credentials/headers/HTML.
             try:d=r.json();msg=str(d.get('detail') or d.get('message') or d.get('code') or '')[:1200]
             except Exception:msg=''

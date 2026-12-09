@@ -42,11 +42,19 @@ def sales_projection(stores,markets,period,start,end,currency,comparison='curren
    converted=exchange_rates.convert(known,fx);missing=sum(v['display_amount'] is None for v in vals)
    return {'sales':None if rows and missing==len(rows) else converted['amount'],'orders':len(rows),'units':sum(o.quantity or 0 for o in rows),'missing_amounts':missing,'estimated_orders':sum(bool(v['amount_estimated']) for v in vals),'partial':bool(missing or converted['missing_currencies']),'missing_currencies':converted['missing_currencies']}
   days=defaultdict(list)
+  # Rolling windows have the same number of local days in every market, even
+  # while their calendar dates differ. Align by day within each local window.
+  rolling=period in ('7','14','30')
+  anchor=max((a for a,b in bounds.values()),default=None) if rolling else None
   for a,b in bounds.values():
-   for n in range((b-a).days+1):days[str(a+timedelta(days=n))]
-  for o in orders:days[str(o.purchased_at.astimezone(ZoneInfo(ZONES.get(o.marketplace,'UTC'))).date())].append(o)
+   for n in range((b-a).days+1):days[str((anchor or a)+timedelta(days=n))]
+  for o in orders:
+   local_day=o.purchased_at.astimezone(ZoneInfo(ZONES.get(o.marketplace,'UTC'))).date()
+   day=anchor+(local_day-bounds[o.marketplace][0]) if rolling else local_day
+   days[str(day)].append(o)
   result=summary(orders)
-  result.update(trend=[{'date':day,**summary(rows)} for day,rows in sorted(days.items())],currency=currency,as_of=max((o.synced_at for o in orders if o.synced_at),default=None),fx_date=fx['date'],basis='站点当地日期 · 与网页端相同的订单金额及售价估算口径')
+  aligned=rolling and len(set(bounds.values()))>1
+  result.update(trend=[{'date':day,**summary(rows)} for day,rows in sorted(days.items())],trend_local_aligned=aligned,currency=currency,as_of=max((o.synced_at for o in orders if o.synced_at),default=None),fx_date=fx['date'],basis='站点当地日期 · 与网页端相同的订单金额及售价估算口径')
   if not include_ranking:return result
   ranked={}
   for o in orders:

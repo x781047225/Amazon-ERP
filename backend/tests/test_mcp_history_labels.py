@@ -99,7 +99,9 @@ def test_order_shared_label_and_mixed_store_document_denial():
  with Session.begin() as db:
   original=db.get(PurchaseOrder,pk)
   other=PurchaseOrder(**{col.name:getattr(original,col.name) for col in PurchaseOrder.__table__.columns if col.name not in ('id','created_at','updated_at')});db.add(other);db.flush();other_id=other.id
- result=mark(c,'purchase_order',pk);assert read(c,'purchase_order',other_id)==result
+ result=mark(c,'purchase_order',pk);other_label=read(c,'purchase_order',other_id)
+ assert {k:other_label[k] for k in ('historical','tags','revision')}=={k:result[k] for k in ('historical','tags','revision')}
+ assert other_label['line_id']==other_id and result['line_id']==pk
  with Session.begin() as db:db.get(PurchaseOrder,other_id).store='DemoStoreB'
  assert 'detail' in call(c,'purchase_order_history_query',{'keys':str(pk)},ok=False)
  assert 'detail' in mark(c,'purchase_order',pk,False,result['revision'],ok=False)

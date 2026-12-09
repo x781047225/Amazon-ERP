@@ -1,0 +1,5066 @@
+[
+  {
+    "key": "c6",
+    "group": "净收入",
+    "label": "总计",
+    "kind": "money",
+    "default": true,
+    "card": true
+  },
+  {
+    "key": "c7",
+    "group": "净收入",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c8",
+    "group": "净收入",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c9",
+    "group": "净收入",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c10",
+    "group": "净收入",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c11",
+    "group": "净收入",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c13",
+    "group": "销售额",
+    "label": "净销售额（收入）",
+    "kind": "money",
+    "default": true,
+    "card": true
+  },
+  {
+    "key": "c14",
+    "group": "销售额",
+    "label": "总销售额（收入）",
+    "kind": "money",
+    "default": true,
+    "card": false
+  },
+  {
+    "key": "c15",
+    "group": "销售额",
+    "label": "平均销售价格",
+    "kind": "money",
+    "default": true,
+    "card": false
+  },
+  {
+    "key": "c16",
+    "group": "销售额",
+    "label": "售出的商品总数",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c17",
+    "group": "销售额",
+    "label": "退款商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c18",
+    "group": "销售额",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": true,
+    "card": false
+  },
+  {
+    "key": "c19",
+    "group": "销售额",
+    "label": "退货率",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c21",
+    "group": "配送费用",
+    "label": "总计",
+    "kind": "money",
+    "default": true,
+    "card": true
+  },
+  {
+    "key": "c22",
+    "group": "配送费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c23",
+    "group": "配送费用",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c24",
+    "group": "配送费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c25",
+    "group": "配送费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c26",
+    "group": "配送费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c27",
+    "group": "亚马逊物流配送费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c28",
+    "group": "亚马逊物流配送费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c29",
+    "group": "亚马逊物流配送费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c30",
+    "group": "亚马逊物流配送费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c31",
+    "group": "亚马逊物流配送费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c32",
+    "group": "亚马逊物流配送费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c33",
+    "group": "亚马逊物流配送费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c34",
+    "group": "亚马逊物流配送费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c35",
+    "group": "低库存水平费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c36",
+    "group": "低库存水平费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c37",
+    "group": "低库存水平费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c38",
+    "group": "低库存水平费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c39",
+    "group": "低库存水平费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c40",
+    "group": "低库存水平费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c41",
+    "group": "低库存水平费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c42",
+    "group": "低库存水平费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c43",
+    "group": "燃油和物流相关附加费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c44",
+    "group": "燃油和物流相关附加费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c45",
+    "group": "燃油和物流相关附加费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c46",
+    "group": "燃油和物流相关附加费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c47",
+    "group": "燃油和物流相关附加费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c48",
+    "group": "燃油和物流相关附加费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c49",
+    "group": "燃油和物流相关附加费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c50",
+    "group": "燃油和物流相关附加费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c51",
+    "group": "亚马逊物流基础配送费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c52",
+    "group": "亚马逊物流基础配送费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c53",
+    "group": "亚马逊物流基础配送费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c54",
+    "group": "亚马逊物流基础配送费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c55",
+    "group": "亚马逊物流基础配送费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c56",
+    "group": "亚马逊物流基础配送费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c57",
+    "group": "亚马逊物流基础配送费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c58",
+    "group": "亚马逊物流基础配送费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c59",
+    "group": "欧洲整合服务大件费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c60",
+    "group": "欧洲整合服务大件费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c61",
+    "group": "欧洲整合服务大件费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c62",
+    "group": "欧洲整合服务大件费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c63",
+    "group": "欧洲整合服务大件费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c64",
+    "group": "欧洲整合服务大件费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c65",
+    "group": "欧洲整合服务大件费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c66",
+    "group": "欧洲整合服务大件费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c67",
+    "group": "卖家自配送邮费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c68",
+    "group": "卖家自配送邮费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c69",
+    "group": "卖家自配送邮费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c70",
+    "group": "卖家自配送邮费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c71",
+    "group": "卖家自配送邮费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c72",
+    "group": "卖家自配送邮费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c73",
+    "group": "卖家自配送邮费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c74",
+    "group": "卖家自配送邮费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c75",
+    "group": "卖家自配送配送费用（卖家提供）",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c76",
+    "group": "卖家自配送配送费用（卖家提供）",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c77",
+    "group": "卖家自配送配送费用（卖家提供）",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c78",
+    "group": "卖家自配送配送费用（卖家提供）",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c79",
+    "group": "卖家自配送配送费用（卖家提供）",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c80",
+    "group": "卖家自配送配送费用（卖家提供）",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c81",
+    "group": "购买配送服务 - 配送",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c82",
+    "group": "购买配送服务 - 配送",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c83",
+    "group": "购买配送服务 - 配送",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c84",
+    "group": "购买配送服务 - 配送",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c85",
+    "group": "购买配送服务 - 配送",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c86",
+    "group": "购买配送服务 - 配送",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c87",
+    "group": "购买配送服务 - 配送",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c88",
+    "group": "购买配送服务 - 配送",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c89",
+    "group": "亚马逊配送费用（扣除）",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c90",
+    "group": "亚马逊配送费用（扣除）",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c91",
+    "group": "亚马逊配送费用（扣除）",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c92",
+    "group": "亚马逊配送费用（扣除）",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c93",
+    "group": "亚马逊配送费用（扣除）",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c94",
+    "group": "亚马逊配送费用（扣除）",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c95",
+    "group": "亚马逊配送费用（扣除）",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c96",
+    "group": "亚马逊配送费用（扣除）",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c98",
+    "group": "入库成本",
+    "label": "总计",
+    "kind": "money",
+    "default": true,
+    "card": true
+  },
+  {
+    "key": "c99",
+    "group": "入库成本",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c100",
+    "group": "入库成本",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c101",
+    "group": "入库成本",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c102",
+    "group": "入库成本",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c103",
+    "group": "入库成本",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c104",
+    "group": "配送运输费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c105",
+    "group": "配送运输费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c106",
+    "group": "配送运输费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c107",
+    "group": "配送运输费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c108",
+    "group": "配送运输费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c109",
+    "group": "配送运输费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c110",
+    "group": "配送运输费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c111",
+    "group": "配送运输费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c112",
+    "group": "亚马逊物流国际货运费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c113",
+    "group": "亚马逊物流国际货运费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c114",
+    "group": "亚马逊物流国际货运费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c115",
+    "group": "亚马逊物流国际货运费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c116",
+    "group": "亚马逊物流国际货运费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c117",
+    "group": "亚马逊物流国际货运费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c118",
+    "group": "亚马逊物流国际货运费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c119",
+    "group": "亚马逊物流国际货运费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c120",
+    "group": "亚马逊物流国际货运关税和税费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c121",
+    "group": "亚马逊物流国际货运关税和税费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c122",
+    "group": "亚马逊物流国际货运关税和税费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c123",
+    "group": "亚马逊物流国际货运关税和税费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c124",
+    "group": "亚马逊物流国际货运关税和税费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c125",
+    "group": "亚马逊物流国际货运关税和税费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c126",
+    "group": "亚马逊物流国际货运关税和税费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c127",
+    "group": "亚马逊物流国际货运关税和税费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c128",
+    "group": "亚马逊物流入库配置费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c129",
+    "group": "亚马逊物流入库配置费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c130",
+    "group": "亚马逊物流入库配置费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c131",
+    "group": "亚马逊物流入库配置费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c132",
+    "group": "亚马逊物流入库配置费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c133",
+    "group": "亚马逊物流入库配置费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c134",
+    "group": "亚马逊物流入库配置费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c135",
+    "group": "亚马逊物流入库配置费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c136",
+    "group": "入库缺陷处理费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c137",
+    "group": "入库缺陷处理费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c138",
+    "group": "入库缺陷处理费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c139",
+    "group": "入库缺陷处理费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c140",
+    "group": "入库缺陷处理费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c141",
+    "group": "入库缺陷处理费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c142",
+    "group": "入库缺陷处理费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c143",
+    "group": "入库缺陷处理费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c144",
+    "group": "亚马逊物流预处理服务费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c145",
+    "group": "亚马逊物流预处理服务费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c146",
+    "group": "亚马逊物流预处理服务费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c147",
+    "group": "亚马逊物流预处理服务费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c148",
+    "group": "亚马逊物流预处理服务费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c149",
+    "group": "亚马逊物流预处理服务费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c150",
+    "group": "亚马逊物流预处理服务费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c151",
+    "group": "亚马逊物流预处理服务费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c152",
+    "group": "运费（卖家提供）",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c153",
+    "group": "运费（卖家提供）",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c154",
+    "group": "运费（卖家提供）",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c155",
+    "group": "运费（卖家提供）",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c156",
+    "group": "运费（卖家提供）",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c157",
+    "group": "运费（卖家提供）",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c158",
+    "group": "包装成本（卖家提供）",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c159",
+    "group": "包装成本（卖家提供）",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c160",
+    "group": "包装成本（卖家提供）",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c161",
+    "group": "包装成本（卖家提供）",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c162",
+    "group": "包装成本（卖家提供）",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c163",
+    "group": "包装成本（卖家提供）",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c164",
+    "group": "汽运零担运费（卖家提供）",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c165",
+    "group": "汽运零担运费（卖家提供）",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c166",
+    "group": "汽运零担运费（卖家提供）",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c167",
+    "group": "汽运零担运费（卖家提供）",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c168",
+    "group": "汽运零担运费（卖家提供）",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c169",
+    "group": "汽运零担运费（卖家提供）",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c171",
+    "group": "销售费用",
+    "label": "总计",
+    "kind": "money",
+    "default": true,
+    "card": true
+  },
+  {
+    "key": "c172",
+    "group": "销售费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c173",
+    "group": "销售费用",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c174",
+    "group": "销售费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c175",
+    "group": "销售费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c176",
+    "group": "销售费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c177",
+    "group": "销售佣金",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c178",
+    "group": "销售佣金",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c179",
+    "group": "销售佣金",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c180",
+    "group": "销售佣金",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c181",
+    "group": "销售佣金",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c182",
+    "group": "销售佣金",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c183",
+    "group": "销售佣金",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c184",
+    "group": "销售佣金",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c185",
+    "group": "按件收取的销售费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c186",
+    "group": "按件收取的销售费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c187",
+    "group": "按件收取的销售费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c188",
+    "group": "按件收取的销售费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c189",
+    "group": "按件收取的销售费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c190",
+    "group": "按件收取的销售费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c191",
+    "group": "按件收取的销售费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c192",
+    "group": "按件收取的销售费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c193",
+    "group": "交易手续费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c194",
+    "group": "交易手续费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c195",
+    "group": "交易手续费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c196",
+    "group": "交易手续费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c197",
+    "group": "交易手续费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c198",
+    "group": "交易手续费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c199",
+    "group": "交易手续费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c200",
+    "group": "交易手续费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c201",
+    "group": "销售佣金退款",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c202",
+    "group": "销售佣金退款",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c203",
+    "group": "销售佣金退款",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c204",
+    "group": "销售佣金退款",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c205",
+    "group": "销售佣金退款",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c206",
+    "group": "销售佣金退款",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c207",
+    "group": "销售佣金退款",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c208",
+    "group": "销售佣金退款",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c209",
+    "group": "FBA 配送费用的 DSTR",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c210",
+    "group": "FBA 配送费用的 DSTR",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c211",
+    "group": "FBA 配送费用的 DSTR",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c212",
+    "group": "FBA 配送费用的 DSTR",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c213",
+    "group": "FBA 配送费用的 DSTR",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c214",
+    "group": "FBA 配送费用的 DSTR",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c215",
+    "group": "FBA 配送费用的 DSTR",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c216",
+    "group": "FBA 配送费用的 DSTR",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c217",
+    "group": "销售佣金的 DSTR",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c218",
+    "group": "销售佣金的 DSTR",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c219",
+    "group": "销售佣金的 DSTR",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c220",
+    "group": "销售佣金的 DSTR",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c221",
+    "group": "销售佣金的 DSTR",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c222",
+    "group": "销售佣金的 DSTR",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c223",
+    "group": "销售佣金的 DSTR",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c224",
+    "group": "销售佣金的 DSTR",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c225",
+    "group": "亚马逊 B2B 销售",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c226",
+    "group": "亚马逊 B2B 销售",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c227",
+    "group": "亚马逊 B2B 销售",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c228",
+    "group": "亚马逊 B2B 销售",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c229",
+    "group": "亚马逊 B2B 销售",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c230",
+    "group": "亚马逊 B2B 销售",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c231",
+    "group": "亚马逊 B2B 销售",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c232",
+    "group": "亚马逊 B2B 销售",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c234",
+    "group": "仓储成本",
+    "label": "总计",
+    "kind": "money",
+    "default": true,
+    "card": true
+  },
+  {
+    "key": "c235",
+    "group": "仓储成本",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c236",
+    "group": "仓储成本",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c237",
+    "group": "仓储成本",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c238",
+    "group": "仓储成本",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c239",
+    "group": "仓储成本",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c240",
+    "group": "月度仓储费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c241",
+    "group": "月度仓储费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c242",
+    "group": "月度仓储费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c243",
+    "group": "月度仓储费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c244",
+    "group": "月度仓储费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c245",
+    "group": "月度仓储费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c246",
+    "group": "月度仓储费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c247",
+    "group": "月度仓储费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c248",
+    "group": "仓储利用率附加费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c249",
+    "group": "仓储利用率附加费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c250",
+    "group": "仓储利用率附加费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c251",
+    "group": "仓储利用率附加费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c252",
+    "group": "仓储利用率附加费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c253",
+    "group": "仓储利用率附加费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c254",
+    "group": "仓储利用率附加费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c255",
+    "group": "仓储利用率附加费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c256",
+    "group": "超龄库存附加费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c257",
+    "group": "超龄库存附加费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c258",
+    "group": "超龄库存附加费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c259",
+    "group": "超龄库存附加费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c260",
+    "group": "超龄库存附加费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c261",
+    "group": "超龄库存附加费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c262",
+    "group": "超龄库存附加费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c263",
+    "group": "超龄库存附加费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c264",
+    "group": "仓储成本（卖家提供）",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c265",
+    "group": "仓储成本（卖家提供）",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c266",
+    "group": "仓储成本（卖家提供）",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c267",
+    "group": "仓储成本（卖家提供）",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c268",
+    "group": "仓储成本（卖家提供）",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c269",
+    "group": "仓储成本（卖家提供）",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c271",
+    "group": "仓储成本 - AWD",
+    "label": "总计",
+    "kind": "money",
+    "default": true,
+    "card": true
+  },
+  {
+    "key": "c272",
+    "group": "仓储成本 - AWD",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c273",
+    "group": "仓储成本 - AWD",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c274",
+    "group": "仓储成本 - AWD",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c275",
+    "group": "仓储成本 - AWD",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c276",
+    "group": "仓储成本 - AWD",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c277",
+    "group": "亚马逊仓储和分拨服务入库处理费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c278",
+    "group": "亚马逊仓储和分拨服务入库处理费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c279",
+    "group": "亚马逊仓储和分拨服务入库处理费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c280",
+    "group": "亚马逊仓储和分拨服务入库处理费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c281",
+    "group": "亚马逊仓储和分拨服务入库处理费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c282",
+    "group": "亚马逊仓储和分拨服务入库处理费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c283",
+    "group": "亚马逊仓储和分拨服务入库处理费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c284",
+    "group": "亚马逊仓储和分拨服务入库处理费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c285",
+    "group": "亚马逊仓储和分拨服务出库处理费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c286",
+    "group": "亚马逊仓储和分拨服务出库处理费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c287",
+    "group": "亚马逊仓储和分拨服务出库处理费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c288",
+    "group": "亚马逊仓储和分拨服务出库处理费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c289",
+    "group": "亚马逊仓储和分拨服务出库处理费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c290",
+    "group": "亚马逊仓储和分拨服务出库处理费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c291",
+    "group": "亚马逊仓储和分拨服务出库处理费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c292",
+    "group": "亚马逊仓储和分拨服务出库处理费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c293",
+    "group": "亚马逊仓储和分拨服务运输费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c294",
+    "group": "亚马逊仓储和分拨服务运输费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c295",
+    "group": "亚马逊仓储和分拨服务运输费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c296",
+    "group": "亚马逊仓储和分拨服务运输费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c297",
+    "group": "亚马逊仓储和分拨服务运输费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c298",
+    "group": "亚马逊仓储和分拨服务运输费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c299",
+    "group": "亚马逊仓储和分拨服务运输费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c300",
+    "group": "亚马逊仓储和分拨服务运输费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c301",
+    "group": "亚马逊仓储和分拨服务月度仓储费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c302",
+    "group": "亚马逊仓储和分拨服务月度仓储费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c303",
+    "group": "亚马逊仓储和分拨服务月度仓储费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c304",
+    "group": "亚马逊仓储和分拨服务月度仓储费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c305",
+    "group": "亚马逊仓储和分拨服务月度仓储费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c306",
+    "group": "亚马逊仓储和分拨服务月度仓储费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c307",
+    "group": "亚马逊仓储和分拨服务月度仓储费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c308",
+    "group": "亚马逊仓储和分拨服务月度仓储费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c309",
+    "group": "AWD 多渠道分拨运输费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c310",
+    "group": "AWD 多渠道分拨运输费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c311",
+    "group": "AWD 多渠道分拨运输费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c312",
+    "group": "AWD 多渠道分拨运输费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c313",
+    "group": "AWD 多渠道分拨运输费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c314",
+    "group": "AWD 多渠道分拨运输费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c315",
+    "group": "AWD 多渠道分拨运输费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c316",
+    "group": "AWD 多渠道分拨运输费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c318",
+    "group": "退货与回收操作",
+    "label": "总计",
+    "kind": "money",
+    "default": true,
+    "card": true
+  },
+  {
+    "key": "c319",
+    "group": "退货与回收操作",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c320",
+    "group": "退货与回收操作",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c321",
+    "group": "退货与回收操作",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c322",
+    "group": "退货与回收操作",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c323",
+    "group": "退货与回收操作",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c324",
+    "group": "退款管理费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c325",
+    "group": "退款管理费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c326",
+    "group": "退款管理费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c327",
+    "group": "退款管理费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c328",
+    "group": "退款管理费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c329",
+    "group": "退款管理费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c330",
+    "group": "退款管理费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c331",
+    "group": "退款管理费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c332",
+    "group": "服装和鞋靴类商品的退货处理费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c333",
+    "group": "服装和鞋靴类商品的退货处理费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c334",
+    "group": "服装和鞋靴类商品的退货处理费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c335",
+    "group": "服装和鞋靴类商品的退货处理费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c336",
+    "group": "服装和鞋靴类商品的退货处理费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c337",
+    "group": "服装和鞋靴类商品的退货处理费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c338",
+    "group": "服装和鞋靴类商品的退货处理费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c339",
+    "group": "服装和鞋靴类商品的退货处理费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c340",
+    "group": "非服装和非鞋靴类商品的退货处理费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c341",
+    "group": "非服装和非鞋靴类商品的退货处理费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c342",
+    "group": "非服装和非鞋靴类商品的退货处理费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c343",
+    "group": "非服装和非鞋靴类商品的退货处理费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c344",
+    "group": "非服装和非鞋靴类商品的退货处理费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c345",
+    "group": "非服装和非鞋靴类商品的退货处理费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c346",
+    "group": "非服装和非鞋靴类商品的退货处理费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c347",
+    "group": "非服装和非鞋靴类商品的退货处理费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c348",
+    "group": "移除费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c349",
+    "group": "移除费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c350",
+    "group": "移除费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c351",
+    "group": "移除费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c352",
+    "group": "移除费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c353",
+    "group": "移除费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c354",
+    "group": "移除费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c355",
+    "group": "移除费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c356",
+    "group": "弃置费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c357",
+    "group": "弃置费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c358",
+    "group": "弃置费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c359",
+    "group": "弃置费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c360",
+    "group": "弃置费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c361",
+    "group": "弃置费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c362",
+    "group": "弃置费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c363",
+    "group": "弃置费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c364",
+    "group": "批量清货处理费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c365",
+    "group": "批量清货处理费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c366",
+    "group": "批量清货处理费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c367",
+    "group": "批量清货处理费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c368",
+    "group": "批量清货处理费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c369",
+    "group": "批量清货处理费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c370",
+    "group": "批量清货处理费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c371",
+    "group": "批量清货处理费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c372",
+    "group": "批量清货销售佣金",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c373",
+    "group": "批量清货销售佣金",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c374",
+    "group": "批量清货销售佣金",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c375",
+    "group": "批量清货销售佣金",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c376",
+    "group": "批量清货销售佣金",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c377",
+    "group": "批量清货销售佣金",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c378",
+    "group": "批量清货销售佣金",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c379",
+    "group": "批量清货销售佣金",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c380",
+    "group": "购买配送服务 - 退货",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c381",
+    "group": "购买配送服务 - 退货",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c382",
+    "group": "购买配送服务 - 退货",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c383",
+    "group": "购买配送服务 - 退货",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c384",
+    "group": "购买配送服务 - 退货",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c385",
+    "group": "购买配送服务 - 退货",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c386",
+    "group": "购买配送服务 - 退货",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c387",
+    "group": "购买配送服务 - 退货",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c388",
+    "group": "残损商品费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c389",
+    "group": "残损商品费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c390",
+    "group": "残损商品费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c391",
+    "group": "残损商品费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c392",
+    "group": "残损商品费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c393",
+    "group": "残损商品费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c394",
+    "group": "残损商品费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c395",
+    "group": "残损商品费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c397",
+    "group": "销售广告成本",
+    "label": "总计",
+    "kind": "money",
+    "default": true,
+    "card": true
+  },
+  {
+    "key": "c398",
+    "group": "销售广告成本",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c399",
+    "group": "销售广告成本",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c400",
+    "group": "销售广告成本",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c401",
+    "group": "销售广告成本",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c402",
+    "group": "销售广告成本",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c403",
+    "group": "商品推广费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c404",
+    "group": "商品推广费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c405",
+    "group": "商品推广费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c406",
+    "group": "商品推广费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c407",
+    "group": "商品推广费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c408",
+    "group": "商品推广费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c409",
+    "group": "商品推广费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c410",
+    "group": "商品推广费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c411",
+    "group": "每日促销费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c412",
+    "group": "每日促销费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c413",
+    "group": "每日促销费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c414",
+    "group": "每日促销费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c415",
+    "group": "每日促销费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c416",
+    "group": "每日促销费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c417",
+    "group": "每日促销费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c418",
+    "group": "每日促销费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c419",
+    "group": "基于促销绩效的费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c420",
+    "group": "基于促销绩效的费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c421",
+    "group": "基于促销绩效的费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c422",
+    "group": "基于促销绩效的费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c423",
+    "group": "基于促销绩效的费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c424",
+    "group": "基于促销绩效的费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c425",
+    "group": "基于促销绩效的费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c426",
+    "group": "基于促销绩效的费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c427",
+    "group": "优惠券参与费",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c428",
+    "group": "优惠券参与费",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c429",
+    "group": "优惠券参与费",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c430",
+    "group": "优惠券参与费",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c431",
+    "group": "优惠券参与费",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c432",
+    "group": "优惠券参与费",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c433",
+    "group": "优惠券参与费",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c434",
+    "group": "优惠券参与费",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c435",
+    "group": "优惠券费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c436",
+    "group": "优惠券费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c437",
+    "group": "优惠券费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c438",
+    "group": "优惠券费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c439",
+    "group": "优惠券费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c440",
+    "group": "优惠券费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c441",
+    "group": "优惠券费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c442",
+    "group": "优惠券费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c443",
+    "group": "基于优惠券绩效的费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c444",
+    "group": "基于优惠券绩效的费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c445",
+    "group": "基于优惠券绩效的费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c446",
+    "group": "基于优惠券绩效的费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c447",
+    "group": "基于优惠券绩效的费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c448",
+    "group": "基于优惠券绩效的费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c449",
+    "group": "基于优惠券绩效的费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c450",
+    "group": "基于优惠券绩效的费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c451",
+    "group": "亚马逊站外广告支出 (Meta)",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c452",
+    "group": "亚马逊站外广告支出 (Meta)",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c453",
+    "group": "亚马逊站外广告支出 (Meta)",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c454",
+    "group": "亚马逊站外广告支出 (Meta)",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c455",
+    "group": "亚马逊站外广告支出 (Meta)",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c456",
+    "group": "亚马逊站外广告支出 (Meta)",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c457",
+    "group": "亚马逊站外广告支出 (Tiktok)",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c458",
+    "group": "亚马逊站外广告支出 (Tiktok)",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c459",
+    "group": "亚马逊站外广告支出 (Tiktok)",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c460",
+    "group": "亚马逊站外广告支出 (Tiktok)",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c461",
+    "group": "亚马逊站外广告支出 (Tiktok)",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c462",
+    "group": "亚马逊站外广告支出 (Tiktok)",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c463",
+    "group": "亚马逊站外广告支出 (Google)",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c464",
+    "group": "亚马逊站外广告支出 (Google)",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c465",
+    "group": "亚马逊站外广告支出 (Google)",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c466",
+    "group": "亚马逊站外广告支出 (Google)",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c467",
+    "group": "亚马逊站外广告支出 (Google)",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c468",
+    "group": "亚马逊站外广告支出 (Google)",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c469",
+    "group": "亚马逊站外广告支出（其他）",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c470",
+    "group": "亚马逊站外广告支出（其他）",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c471",
+    "group": "亚马逊站外广告支出（其他）",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c472",
+    "group": "亚马逊站外广告支出（其他）",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c473",
+    "group": "亚马逊站外广告支出（其他）",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c474",
+    "group": "亚马逊站外广告支出（其他）",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c476",
+    "group": "其他费用和赔偿",
+    "label": "总计",
+    "kind": "money",
+    "default": true,
+    "card": true
+  },
+  {
+    "key": "c477",
+    "group": "其他费用和赔偿",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c478",
+    "group": "其他费用和赔偿",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c479",
+    "group": "其他费用和赔偿",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c480",
+    "group": "其他费用和赔偿",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c481",
+    "group": "其他费用和赔偿",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c482",
+    "group": "亚马逊物流库存赔偿",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c483",
+    "group": "亚马逊物流库存赔偿",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c484",
+    "group": "亚马逊物流库存赔偿",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c485",
+    "group": "亚马逊物流库存赔偿",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c486",
+    "group": "亚马逊物流库存赔偿",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c487",
+    "group": "亚马逊物流库存赔偿",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c488",
+    "group": "亚马逊物流库存赔偿",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c489",
+    "group": "亚马逊物流库存赔偿",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c490",
+    "group": "杂费盘点",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c491",
+    "group": "杂费盘点",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c492",
+    "group": "杂费盘点",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c493",
+    "group": "杂费盘点",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c494",
+    "group": "杂费盘点",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c495",
+    "group": "杂费盘点",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c496",
+    "group": "杂费盘点",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c497",
+    "group": "杂费盘点",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c498",
+    "group": "SAFE-T 索赔赔偿",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c499",
+    "group": "SAFE-T 索赔赔偿",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c500",
+    "group": "SAFE-T 索赔赔偿",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c501",
+    "group": "SAFE-T 索赔赔偿",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c502",
+    "group": "SAFE-T 索赔赔偿",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c503",
+    "group": "SAFE-T 索赔赔偿",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c504",
+    "group": "SAFE-T 索赔赔偿",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c505",
+    "group": "SAFE-T 索赔赔偿",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c506",
+    "group": "购买配送服务扣款",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c507",
+    "group": "购买配送服务扣款",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c508",
+    "group": "购买配送服务扣款",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c509",
+    "group": "购买配送服务扣款",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c510",
+    "group": "购买配送服务扣款",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c511",
+    "group": "购买配送服务扣款",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c512",
+    "group": "购买配送服务扣款",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c513",
+    "group": "购买配送服务扣款",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c514",
+    "group": "Amazon Shipping - 购买配送服务",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c515",
+    "group": "Amazon Shipping - 购买配送服务",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c516",
+    "group": "Amazon Shipping - 购买配送服务",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c517",
+    "group": "Amazon Shipping - 购买配送服务",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c518",
+    "group": "Amazon Shipping - 购买配送服务",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c519",
+    "group": "Amazon Shipping - 购买配送服务",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c520",
+    "group": "Amazon Shipping - 购买配送服务",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c521",
+    "group": "Amazon Shipping - 购买配送服务",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c522",
+    "group": "购买配送服务退款",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c523",
+    "group": "购买配送服务退款",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c524",
+    "group": "购买配送服务退款",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c525",
+    "group": "购买配送服务退款",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c526",
+    "group": "购买配送服务退款",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c527",
+    "group": "购买配送服务退款",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c528",
+    "group": "购买配送服务退款",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c529",
+    "group": "购买配送服务退款",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c530",
+    "group": "提供商款项/EPSO 款项",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c531",
+    "group": "提供商款项/EPSO 款项",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c532",
+    "group": "提供商款项/EPSO 款项",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c533",
+    "group": "提供商款项/EPSO 款项",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c534",
+    "group": "提供商款项/EPSO 款项",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c535",
+    "group": "提供商款项/EPSO 款项",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c536",
+    "group": "提供商款项/EPSO 款项",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c537",
+    "group": "提供商款项/EPSO 款项",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c538",
+    "group": "卖家奖励",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c539",
+    "group": "卖家奖励",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c540",
+    "group": "卖家奖励",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c541",
+    "group": "卖家奖励",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c542",
+    "group": "卖家奖励",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c543",
+    "group": "卖家奖励",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c544",
+    "group": "卖家奖励",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c545",
+    "group": "卖家奖励",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c546",
+    "group": "源头扣税赔偿",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c547",
+    "group": "源头扣税赔偿",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c548",
+    "group": "源头扣税赔偿",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c549",
+    "group": "源头扣税赔偿",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c550",
+    "group": "源头扣税赔偿",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c551",
+    "group": "源头扣税赔偿",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c552",
+    "group": "源头扣税赔偿",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c553",
+    "group": "源头扣税赔偿",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c554",
+    "group": "亚马逊商城交易保障索赔退款",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c555",
+    "group": "亚马逊商城交易保障索赔退款",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c556",
+    "group": "亚马逊商城交易保障索赔退款",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c557",
+    "group": "亚马逊商城交易保障索赔退款",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c558",
+    "group": "亚马逊商城交易保障索赔退款",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c559",
+    "group": "亚马逊商城交易保障索赔退款",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c560",
+    "group": "亚马逊商城交易保障索赔退款",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c561",
+    "group": "亚马逊商城交易保障索赔退款",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c562",
+    "group": "亚马逊配送赔偿（应计）",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c563",
+    "group": "亚马逊配送赔偿（应计）",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c564",
+    "group": "亚马逊配送赔偿（应计）",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c565",
+    "group": "亚马逊配送赔偿（应计）",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c566",
+    "group": "亚马逊配送赔偿（应计）",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c567",
+    "group": "亚马逊配送赔偿（应计）",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c568",
+    "group": "亚马逊配送赔偿（应计）",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c569",
+    "group": "亚马逊配送赔偿（应计）",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c570",
+    "group": "支付能力费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c571",
+    "group": "支付能力费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c572",
+    "group": "支付能力费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c573",
+    "group": "支付能力费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c574",
+    "group": "支付能力费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c575",
+    "group": "支付能力费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c576",
+    "group": "支付能力费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c577",
+    "group": "支付能力费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c578",
+    "group": "货件款项",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c579",
+    "group": "货件款项",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c580",
+    "group": "货件款项",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c581",
+    "group": "货件款项",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c582",
+    "group": "货件款项",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c583",
+    "group": "货件款项",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c584",
+    "group": "货件款项",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c585",
+    "group": "货件款项",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c586",
+    "group": "Amazon Shipping 退款",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c587",
+    "group": "Amazon Shipping 退款",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c588",
+    "group": "Amazon Shipping 退款",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c589",
+    "group": "Amazon Shipping 退款",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c590",
+    "group": "Amazon Shipping 退款",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c591",
+    "group": "Amazon Shipping 退款",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c592",
+    "group": "Amazon Shipping 退款",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c593",
+    "group": "Amazon Shipping 退款",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c594",
+    "group": "已成功收取费用",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c595",
+    "group": "已成功收取费用",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c596",
+    "group": "已成功收取费用",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c597",
+    "group": "已成功收取费用",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c598",
+    "group": "已成功收取费用",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c599",
+    "group": "已成功收取费用",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c600",
+    "group": "已成功收取费用",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c601",
+    "group": "已成功收取费用",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c602",
+    "group": "多付发票盘点",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c603",
+    "group": "多付发票盘点",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c604",
+    "group": "多付发票盘点",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c605",
+    "group": "多付发票盘点",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c606",
+    "group": "多付发票盘点",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c607",
+    "group": "多付发票盘点",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c608",
+    "group": "多付发票盘点",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c609",
+    "group": "多付发票盘点",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c610",
+    "group": "贷款资金发放",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c611",
+    "group": "贷款资金发放",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c612",
+    "group": "贷款资金发放",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c613",
+    "group": "贷款资金发放",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c614",
+    "group": "贷款资金发放",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c615",
+    "group": "贷款资金发放",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c616",
+    "group": "贷款资金发放",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c617",
+    "group": "贷款资金发放",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c618",
+    "group": "F3 余额盘点",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c619",
+    "group": "F3 余额盘点",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c620",
+    "group": "F3 余额盘点",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c621",
+    "group": "F3 余额盘点",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c622",
+    "group": "F3 余额盘点",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c623",
+    "group": "F3 余额盘点",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c624",
+    "group": "F3 余额盘点",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c625",
+    "group": "F3 余额盘点",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c626",
+    "group": "支付能力费用撤回",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c627",
+    "group": "支付能力费用撤回",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c628",
+    "group": "支付能力费用撤回",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c629",
+    "group": "支付能力费用撤回",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c630",
+    "group": "支付能力费用撤回",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c631",
+    "group": "支付能力费用撤回",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c632",
+    "group": "支付能力费用撤回",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c633",
+    "group": "支付能力费用撤回",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c634",
+    "group": "亚马逊物流入库货件纸箱级别信息费用（赔偿）",
+    "label": "总计",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c635",
+    "group": "亚马逊物流入库货件纸箱级别信息费用（赔偿）",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c636",
+    "group": "亚马逊物流入库货件纸箱级别信息费用（赔偿）",
+    "label": "已收费商品数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c637",
+    "group": "亚马逊物流入库货件纸箱级别信息费用（赔偿）",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c638",
+    "group": "亚马逊物流入库货件纸箱级别信息费用（赔偿）",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c639",
+    "group": "亚马逊物流入库货件纸箱级别信息费用（赔偿）",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c640",
+    "group": "亚马逊物流入库货件纸箱级别信息费用（赔偿）",
+    "label": "已应用费用优惠",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c641",
+    "group": "亚马逊物流入库货件纸箱级别信息费用（赔偿）",
+    "label": "费用需要缴纳的税费",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c643",
+    "group": "所售商品成本（卖家提供）",
+    "label": "总计",
+    "kind": "money",
+    "default": true,
+    "card": true
+  },
+  {
+    "key": "c644",
+    "group": "所售商品成本（卖家提供）",
+    "label": "每件商品",
+    "kind": "money",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c645",
+    "group": "所售商品成本（卖家提供）",
+    "label": "已售商品净数量",
+    "kind": "quantity",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c646",
+    "group": "所售商品成本（卖家提供）",
+    "label": "与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c647",
+    "group": "所售商品成本（卖家提供）",
+    "label": "销售百分比（收入）",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  },
+  {
+    "key": "c648",
+    "group": "所售商品成本（卖家提供）",
+    "label": "销售总额（收入）与上一周期相比的变化",
+    "kind": "percent",
+    "default": false,
+    "card": false
+  }
+]

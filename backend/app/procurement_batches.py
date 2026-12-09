@@ -1,3 +1,4 @@
+from .history_metadata import HistoryCreate,import_history
 """Whole-batch purchasing edits; stock and order mutations remain in procurement.py."""
 from io import BytesIO
 from uuid import UUID,uuid5
@@ -167,6 +168,7 @@ class NewPlanRoute(Body):
  channel:Literal['air','truck','sea']
  quantity:int=Field(gt=0,le=10000000,strict=True)
 class NewPlanInput(Body):
+ history:HistoryCreate|None=None
  note:str=Field(default='',max_length=1000)
  product_id:int=Field(gt=0)
  store:str=Field(min_length=1,max_length=40)
@@ -188,7 +190,7 @@ def create_plan_batch(b:NewPlanBatch):
   return create_plan_batch_in_session(db,b)
 
 def create_plan_batch_in_session(db,b):
- request=b.model_dump(mode='json')
+ request=b.model_dump(mode='json',exclude={'history'} if b.history is None else set())
  existing=db.scalar(select(AccessAudit).where(AccessAudit.action=='purchase_plan_batch_create',AccessAudit.detail['request']['request_id'].as_string()==str(b.request_id)).limit(1))
  if existing:
   if existing.actor!=actor() or existing.detail.get('request')!=request:raise HTTPException(409,'请求编号已使用，请重新打开新增采购计划')
@@ -196,7 +198,7 @@ def create_plan_batch_in_session(db,b):
   return {'batch_code':existing.target,'ids':[p.id for p in rows],'replayed':True}
  keys=[(r.country,r.channel) for r in b.routes]
  if len(set(keys))!=len(keys):raise HTTPException(422,'同一渠道不能重复填写')
- common=b.model_dump(exclude={'request_id','routes'})
+ common=b.model_dump(exclude={'request_id','routes','history'})
  lines=[PlanBody(**common,**r.model_dump()) for r in b.routes]
  for line in lines:validate_plan(db,line)
  validate_buyer(db,b.buyer,[b.store])
@@ -204,13 +206,14 @@ def create_plan_batch_in_session(db,b):
  for line in lines:
   p=Plan(batch_code=code,**line.model_dump(exclude={'revision'}));db.add(p);rows.append(p)
  db.flush()
+ import_history(db,'purchase_plan',code,b.history)
  for p,line in zip(rows,lines):audit(db,'purchase_plan_create',p.id,line.model_dump(mode='json'))
  audit(db,'purchase_plan_batch_create',code,{'request':request,'plan_ids':[p.id for p in rows],'quantity':sum(p.quantity for p in rows),'buyer':b.buyer,'source':'manual'})
  return {'batch_code':code,'ids':[p.id for p in rows],'replayed':False}
 
 @router.post('/plan-batches/bulk')
 def create_plan_batches(b:BulkNewPlans):
- require_admin();request=b.model_dump(mode='json')
+ require_admin();request=b.model_dump(mode='json',exclude_none=True)
  with Session.begin() as db:
   shipping_lock(db)
   existing=db.scalar(select(AccessAudit).where(AccessAudit.action=='purchase_plans_bulk_create',AccessAudit.target==str(b.request_id)))

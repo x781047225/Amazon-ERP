@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DocumentHistory from './DocumentHistory.vue'
 import {ref,watch} from 'vue'
 import {api} from './session'
 const props=defineProps<{modelValue:boolean,kind:'channels'|'settlements',entityId?:number}>()
@@ -23,11 +24,11 @@ function display(value:any):string{
 const time=(value:string)=>new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
 </script>
 <template><el-dialog :model-value="modelValue" :title="kind==='channels'?'物流渠道操作日志':'物流结算操作日志'" width="min(980px,95vw)" @close="emit('update:modelValue',false)">
- <el-alert v-if="error" :title="error" type="error" :closable="false"/>
+ <DocumentHistory v-if="modelValue&&kind==='settlements'&&entityId" kind="settlement" :document-key="entityId" details logs/><el-alert v-if="error" :title="error" type="error" :closable="false"/>
  <div v-loading="loading" class="logistics-log-list">
  <el-empty v-if="!loading&&!error&&!rows.length" description="暂无操作日志"/>
  <article v-for="row in rows" :key="row.log_id" class="logistics-log-entry">
- <div class="logistics-log-heading"><strong>{{row.action}} · {{row.entity_name}}</strong><span>{{time(row.created_at)}}</span></div>
+ <div class="logistics-log-heading"><strong>{{row.action}} · {{row.entity_name}}</strong><DocumentHistory v-if="kind==='settlements'&&!entityId" kind="settlement" :document-key="row.entity_id"/><span>{{time(row.created_at)}}</span></div>
  <p>{{row.actor}} · {{row.source==='token'?'MCP / API':row.source==='web'?'ERP 页面':'历史记录'}} · 已完成 · 日志 {{row.log_id}}</p>
  <p v-if="!row.before_known" class="logistics-log-legacy">历史记录未保存修改前内容，下方展示当时保存的数据。</p>
  <el-table :data="row.changes" size="small" border><el-table-column prop="field" label="项目" width="150"/><el-table-column label="修改前"><template #default="{row:item}">{{display(item.before)}}</template></el-table-column><el-table-column label="修改后"><template #default="{row:item}">{{display(item.after)}}</template></el-table-column></el-table>

@@ -1,3 +1,4 @@
+from .history_metadata import HistoryCreate,import_history
 from .country_filters import country_codes
 from datetime import date,datetime,time,timedelta
 from zoneinfo import ZoneInfo
@@ -24,7 +25,7 @@ from .shipping_destinations import COUNTRIES,CHANNELS,EU_LABEL_COUNTRIES,validat
 STATES={'pending':'待装箱','packing':'部分装箱','packed':'已装箱','deleted':'已删除'}
 def actor():return (principal.get() or {}).get('username','系统')
 def today():return now().astimezone(ZoneInfo('Asia/Shanghai')).date()
-def number(t):return f'PL{t.created_at:%y%m%d}{t.id:06d}'
+def number(t):return (t.source_refs or {}).get('document_number') or f'PL{t.created_at:%y%m%d}{t.id:06d}'
 def heading(t):return f"{t.store}-{COUNTRIES.get(t.country,t.country or '未填写')}-{CHANNELS.get(t.channel,t.channel or '未填写')}-{t.ship_date.isoformat()}"
 def get_task(db,pk,lock=False,allow_sta=False,allow_outbound=False):
  q=select(Task).where(Task.id==pk,Task.store.in_(allowed_stores()),Task.status!='deleted')
@@ -35,6 +36,21 @@ def get_task(db,pk,lock=False,allow_sta=False,allow_outbound=False):
   from .sta_models import StaTask
   if db.scalar(select(StaTask.id).where(StaTask.shipping_id==pk,StaTask.status!='cancelled')):raise HTTPException(409,'此计划已关联 STA，请先取消 STA 后再修改装箱或删除')
  return t
+def is_historical_plan(db,t):
+ from .document_tags import latest
+ marker=latest(db,'shipping_plan',str(t.id))
+ return bool(marker and marker.detail.get('historical'))
+
+def require_editable_packing(db,t):
+ if is_historical_plan(db,t):raise HTTPException(409,'历史发货计划不能编辑或删除装箱单；首次补录请使用历史装箱单导入')
+
+def shipment_creation_error(db,t):
+ if not t or t.status=='deleted':return '发货计划不存在'
+ if is_historical_plan(db,t):return '历史发货计划不能再次做货件'
+ if t.outbound_at:return '发货计划已出库，不能再次做货件'
+ if (t.source_refs or {}).get('historical_fba_id'):return '发货计划已有 FBA 号，不能再次做货件'
+ return ''
+
 def fnsku(l):
  summaries=(l.listing_data or {}).get('summaries',[])
  return next((s.get('fnSku') for s in summaries if s.get('marketplaceId')==MARKETS.get(l.marketplace) and s.get('fnSku')),'') or (summaries[0].get('fnSku','') if len(summaries)==1 else '')
@@ -279,6 +295,7 @@ class Line(Body):
  listing_id:int|None=None
  quantity:int=Field(gt=0,le=100000,strict=True)
 class TaskBody(Body):
+ history:HistoryCreate|None=None
  request_id:UUID
  revision:int|None=None
  store:str
@@ -308,13 +325,15 @@ def create(b:TaskBody):
   if old:
    require_store(old.store)
    saved=db.scalar(select(AccessAudit).where(AccessAudit.action=='shipping_create',AccessAudit.target==str(old.id)).order_by(AccessAudit.id.desc()))
-   if old.actor!=actor() or old.status=='deleted' or not saved or saved.detail.get('request')!=b.model_dump(mode='json'):raise HTTPException(409,'请求编号已使用')
+   if old.actor!=actor() or old.status=='deleted' or not saved or saved.detail.get('request')!=b.model_dump(mode='json',exclude={'history'} if b.history is None else set()):raise HTTPException(409,'请求编号已使用')
    return {'id':old.id}
-  items=save_body(db,b);t=Task(**b.model_dump(exclude={'items','revision','discard_packing','request_id'}),request_id=str(b.request_id),items=items,actor=actor());db.add(t);db.flush();reserve_task(db,t);audit(db,'shipping_create',t.id,{'quantity':sum(i['quantity'] for i in items),'request':b.model_dump(mode='json')});pk=t.id
+  if b.history is not None and b.lock_inventory:raise HTTPException(422,'历史发货计划请明确设置 lock_inventory=false，不重复锁定当前库存')
+  items=save_body(db,b);t=Task(**b.model_dump(exclude={'items','revision','discard_packing','request_id','history'}),request_id=str(b.request_id),items=items,actor=actor());db.add(t);db.flush();import_history(db,'shipping_plan',t.id,b.history);reserve_task(db,t);audit(db,'shipping_create',t.id,{'quantity':sum(i['quantity'] for i in items),'request':b.model_dump(mode='json',exclude={'history'} if b.history is None else set())});pk=t.id
  return {'id':pk}
 @router.post('/{pk}/change')
 def change(pk:int,b:TaskBody):
  require_admin()
+ if b.history is not None:raise HTTPException(422,'修改历史时间请使用 shipping_plan_history_set，避免覆盖原导入信息')
  with Session.begin() as db:
   shipping_lock(db)
   t=get_task(db,pk,True)
@@ -414,16 +433,22 @@ def batch_tasks(b:BatchTasks):
   for old in tasks:old.status='deleted';old.reservations=[];old.revision+=1
   reserve_task(db,t);audit(db,'shipping_merge',t.id,{'source_ids':[x.id for x in tasks]})
   return {'id':t.id}
-def plan_stock_totals(db,tasks):
- """Warehouse/product totals across every unfinished plan, independent of list filters."""
+def historical_plan_ids(db):
+ from .document_tags import ACTION
+ ids=select(func.max(AccessAudit.id)).where(AccessAudit.action==ACTION,AccessAudit.target.like('shipping_plan:%')).group_by(AccessAudit.target)
+ return {int(e.target.split(':',1)[1]) for e in db.scalars(select(AccessAudit).where(AccessAudit.id.in_(ids))) if e.detail.get('historical') and e.target.split(':',1)[1].isdigit()}
+
+def plan_stock_totals(db,tasks,historical_ids=None):
+ """Active non-historical demand, independent of list filters."""
  from .sta_models import StaTask
  from sqlalchemy import tuple_
- keys={(t.warehouse_id,i['product_id']) for t in tasks for i in t.items}
+ if historical_ids is None:historical_ids=historical_plan_ids(db)
+ keys={(t.warehouse_id,i['product_id']) for t in tasks if t.id not in historical_ids for i in t.items}
  if not keys:return {}
  available={(wid,pid):int(qty) for wid,pid,qty in db.execute(select(StockLot.warehouse_id,StockLot.product_id,func.sum(StockLot.quantity-StockLot.locked)).where(tuple_(StockLot.warehouse_id,StockLot.product_id).in_(keys)).group_by(StockLot.warehouse_id,StockLot.product_id))}
  finished=select(StaTask.id).where(StaTask.shipping_id==Task.id,StaTask.status!='cancelled',StaTask.completed_at.is_not(None)).exists()
  totals={key:0 for key in keys}
- for wid,items in db.execute(select(Task.warehouse_id,Task.items).where(Task.status!='deleted',~finished,Task.warehouse_id.in_({k[0] for k in keys}))):
+ for wid,items in db.execute(select(Task.warehouse_id,Task.items).where(Task.status!='deleted',Task.id.not_in(historical_ids),~finished,Task.warehouse_id.in_({k[0] for k in keys}))):
   for item in items:
    key=(wid,item['product_id'])
    if key in totals:totals[key]+=item['quantity']
@@ -432,12 +457,15 @@ def plan_stock_totals(db,tasks):
 def remainder_created(db,t):
  return bool((t.source_refs or {}).get('remainder_created_id') or db.scalar(select(AccessAudit.id).where(AccessAudit.action=='shipping_remainder',AccessAudit.target==str(t.id)).limit(1)))
 
-def data(db,t,full=False,stock_totals=None):
+def data(db,t,full=False,stock_totals=None,historical_ids=None):
  from .sta_models import StaTask
  sta=db.scalar(select(StaTask).where(StaTask.shipping_id==t.id,StaTask.status!='cancelled'))
  p=db.get(Packing,t.packing_id) if t.packing_id else None
  d={k:getattr(t,k) for k in ['id','store','country','channel','warehouse_id','ship_date','status','items','note','actor','packer','source','revision','packing_id','label_prints','created_at','outbound_at','lock_inventory']}
+ if historical_ids is None:historical_ids=historical_plan_ids(db)
+ d['historical']=t.id in historical_ids
  d['source_refs']=t.source_refs or {}
+ d['historical_fba_id']=(t.source_refs or {}).get('historical_fba_id')
  d['remainder_created']=remainder_created(db,t)
  d['can_create_remainder']=bool(t.outbound_at and not d['remainder_created'])
  d['original_quantity']=sum(i.get('original_quantity',i['quantity']) for i in t.items) if any('original_quantity' in i for i in t.items) else None
@@ -445,11 +473,12 @@ def data(db,t,full=False,stock_totals=None):
  ids=[s['shipmentConfirmationId'] for s in confirmed_shipments(sta)] if sta else []
  d['sta']={'id':sta.id,'status':sta.status,'stage':sta.stage,'inbound_plan_id':sta.inbound_plan_id,'fba_ids':ids} if sta else None
  d['workflow_status']='completed' if sta and sta.completed_at else 'shipping' if sta else 'packed' if t.status=='packed' else 'pending'
- d['inventory_status']=stock_state(t)
+ # Historical outbound is a document status, not a new stock movement.
+ d['inventory_status']='outbound' if d['historical'] else stock_state(t)
  d['from_purchase']=bool(t.allocations);d['locked']=sum(r['quantity'] for r in t.reservations);d['unallocated']=0 if t.outbound_at else sum(i['quantity'] for i in t.items)-d['locked']
  d.update(number=number(t),title=heading(t),warehouse_name=db.get(Warehouse,t.warehouse_id).name,quantity=sum(i['quantity'] for i in t.items),packed=p.detail['packed'] if p else 0,boxes=len(p.detail['boxes']) if p else 0,missing_sku=sum(not i['sku'] or not i['fnsku'] for i in t.items))
- if stock_totals is None:stock_totals=plan_stock_totals(db,[t])
- d['items']=[dict(i,**stock_totals.get((t.warehouse_id,i['product_id']),{}),packed=next((x['packed'] for x in p.detail['items'] if x['sku']==i['sku']),0) if p else 0) for i in t.items]
+ if stock_totals is None:stock_totals=plan_stock_totals(db,[t],historical_ids)
+ d['items']=[dict(i,**({'total_plan_difference':0} if d['historical'] else stock_totals.get((t.warehouse_id,i['product_id']),{})),packed=next((x['packed'] for x in p.detail['items'] if x['sku']==i['sku']),0) if p else 0) for i in t.items]
  d['remaining']=sum(max(0,i['quantity']-i['packed']) for i in d['items'])
  if full:d['packing']=p.detail if p else None;d['packing_history']=[{'id':h.id,'filename':h.filename,'actor':h.actor,'created_at':h.created_at} for h in db.scalars(select(Packing).where(Packing.task_id==t.id).order_by(Packing.id.desc()))]
  return d
@@ -468,11 +497,11 @@ def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str
   counts=dict(db.execute(select(workflow,func.count()).select_from(Task).where(*cond).group_by(workflow)).all());counts['all']=sum(counts.values())
   if status in ('pending','packed','shipping','completed'):cond.append(workflow==status)
   elif status in ('ready','shipped'):cond.append(workflow=={'ready':'packed','shipped':'shipping'}[status])
-  elif status=='outbound':cond.append(Task.outbound_at.is_not(None))
+  elif status=='outbound':cond.append(or_(Task.outbound_at.is_not(None),Task.id.in_(historical_plan_ids(db))))
   elif status=='packing':cond.append(Task.status==status) # Compatibility with older clients.
   elif status:raise HTTPException(422,'发货计划状态无效')
-  tasks=list(db.scalars(select(Task).where(*cond).order_by(Task.created_at.desc(),Task.id.desc()).offset((page-1)*page_size).limit(page_size)));totals=plan_stock_totals(db,tasks)
-  return {'total':db.scalar(select(func.count()).select_from(Task).where(*cond)),'counts':counts,'rows':[data(db,t,stock_totals=totals) for t in tasks]}
+  tasks=list(db.scalars(select(Task).where(*cond).order_by(Task.created_at.desc(),Task.id.desc()).offset((page-1)*page_size).limit(page_size)));historical_ids=historical_plan_ids(db);totals=plan_stock_totals(db,tasks,historical_ids)
+  return {'total':db.scalar(select(func.count()).select_from(Task).where(*cond)),'counts':counts,'rows':[data(db,t,stock_totals=totals,historical_ids=historical_ids) for t in tasks]}
 @router.get('/{pk}/detail')
 def detail(pk:int):
  with Session() as db:return data(db,get_task(db,pk),True)
@@ -609,6 +638,7 @@ def upload(pk:int,b:Upload):
  with Session.begin() as db:
   shipping_lock(db)
   t=get_task(db,pk,True)
+  require_editable_packing(db,t)
   if t.revision!=b.revision:raise HTTPException(409,'计划已变更，请刷新并重新上传')
   if t.packing_id:raise HTTPException(409,'已有装箱单，请先删除装箱单后再上传')
   complete(t)
@@ -659,6 +689,7 @@ def repack(pk:int,b:Version):
  require_admin()
  with Session.begin() as db:
   shipping_lock(db);t=get_task(db,pk,True)
+  require_editable_packing(db,t)
   if t.revision!=b.revision:raise HTTPException(409,'计划已变更，请刷新')
   if not t.packing_id:raise HTTPException(409,'当前没有装箱单')
   old=t.packing_id;t.packing_id=None;t.packer='';t.status='pending';t.revision+=1;t.updated_at=now()
@@ -795,6 +826,7 @@ def edit_packing(pk:int,b:PackingEdit):
  from .shipping_files import packing_from_boxes
  with Session.begin() as db:
   shipping_lock(db);t=get_task(db,pk,True)
+  require_editable_packing(db,t)
   if t.revision!=b.revision:raise HTTPException(409,'计划已变更，请刷新')
   if not t.packing_id:raise HTTPException(409,'请先上传装箱单')
   complete(t)

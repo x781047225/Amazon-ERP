@@ -26,7 +26,7 @@ export function submitSearchKeywords(body:any,label:string){
  const key=owner();if(!key)return
  const id=crypto.randomUUID(),job:SearchJob={id,label,type:body.mode==='negative'?'negative':undefined,profile_id:body.profile_id,created_at:new Date().toISOString(),status:'sending',items:body.items.map((i:any)=>({...i,status:'ready',payload:{bid:i.bid}}))}
  save(key,[...searchJobs.value,job]);submitting.add(id)
- ElNotification({title:body.mode==='negative'?'正在后台添加否定投放':'正在后台添加关键词',message:label+'，可继续操作；右上角“广告任务”可查看结果。',type:'info',duration:4000,position:'top-right'})
+ ElNotification({title:body.mode==='negative'?'正在后台添加否定投放':'正在后台添加关键词',message:label+'，可继续操作；右上角“任务”可查看结果。',type:'info',duration:4000,position:'top-right'})
  void (async()=>{
   try{const result=await api('/advertising/search-actions/submit',{...body,request_id:id});const saved=patch(key,id,result);if(saved)finished(key,saved)}
   catch(e){
@@ -55,13 +55,13 @@ export function submitBulkEdits(rows:any[],label:string,archiving:boolean,direct
  const key=owner();if(!key)return false
  const id=crypto.randomUUID(),job:SearchJob={id,label,type:'bulk',profile_id:rows[0].profile_id,created_at:new Date().toISOString(),status:'sending',items:rows.map((r,index)=>({id:r.previewId||id+':'+index,profile_id:r.profile_id,kind:r.kind||'campaign',entity_id:r.id,key:r.key,field:r.field,text:r.name,currency:r.currency,before_value:r.before,after_value:r.after,status:'queued'}))}
  save(key,[...searchJobs.value,job]);submitting.add(id)
- ElNotification({title:'正在提交后台任务',message:label+'，可继续操作；右上角“广告任务”可查看结果。',type:'info',duration:4000,position:'top-right'})
+ ElNotification({title:'正在提交后台任务',message:label+'，可继续操作；右上角“任务”可查看结果。',type:'info',duration:4000,position:'top-right'})
  void (async()=>{
   try{const result=await api(directItems?'/advertising/edit/bulk-bid-submit':'/advertising/edit/bulk-submit',directItems?{request_id:id,items:directItems}:{request_id:id,ids:rows.map(r=>r.previewId),acknowledge_archive:archiving});const saved=patch(key,id,result);if(saved)finished(key,saved)}
   catch(e){
    if([400,401,403,404,409,422].includes((e as any).httpStatus)){const saved=patch(key,id,{status:'failed',message:(e as Error).message,items:job.items.map(i=>({...i,status:'failed',message:'未受理'}))});if(saved)finished(key,saved);return}
    try{const result=await api('/advertising/edit/bulk-status/'+id);const saved=patch(key,id,result);if(saved)finished(key,saved)}
-   catch{patch(key,id,{status:'unconfirmed',message:(e as Error).message+'；受理结果待核对，请勿重复提交。'});if(owner()===key)ElNotification({title:'批量调整受理结果待核对',message:'请在右上角广告任务查看结果，系统不会自动重复提交。',type:'warning',duration:0,position:'top-right'})}
+   catch{patch(key,id,{status:'unconfirmed',message:(e as Error).message+'；受理结果待核对，请勿重复提交。'});if(owner()===key)ElNotification({title:'批量调整受理结果待核对',message:'请在右上角任务查看结果，系统不会自动重复提交。',type:'warning',duration:0,position:'top-right'})}
   }finally{submitting.delete(id)}
  })()
  return true
@@ -71,11 +71,11 @@ export function submitAdProducts(body:any,label:string){
  const key=owner();if(!key)return false
  const skus=new Set(body.products.map((p:any)=>p.sku))
  if(searchJobs.value.some(j=>j.type==='products'&&['sending','unconfirmed','unknown'].includes(j.status)&&j.profile_id===body.profile_id&&j.items.some(i=>i.adgroup_id===body.adgroup_id&&skus.has(i.text)))){
-  ElNotification({title:'商品已有待处理任务',message:'请先查看广告任务结果，勿重复添加。',type:'warning'});return false
+  ElNotification({title:'商品已有待处理任务',message:'请先查看任务结果，勿重复添加。',type:'warning'});return false
  }
  const id=crypto.randomUUID(),job:SearchJob={id,label,type:'products',profile_id:body.profile_id,created_at:new Date().toISOString(),status:'sending',items:body.products.map((p:any)=>({text:p.sku,asin:p.asin,adgroup_id:body.adgroup_id,status:'queued'}))}
  save(key,[...searchJobs.value,job]);submitting.add(id)
- ElNotification({title:'正在后台添加广告商品',message:'可继续操作；右上角“广告任务”可查看结果。',type:'info',duration:4000})
+ ElNotification({title:'正在后台添加广告商品',message:'可继续操作；右上角“任务”可查看结果。',type:'info',duration:4000})
  void (async()=>{
   try{const result=await api('/advertising/create/ad-submit',{...body,request_id:id});const saved=patch(key,id,result);if(saved)finished(key,saved)}
   catch(e){

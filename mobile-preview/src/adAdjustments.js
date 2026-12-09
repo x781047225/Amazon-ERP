@@ -11,6 +11,8 @@ export function createAdAdjustments(entries=new Map()){
  function settle(key,jobId,result){
   const entry=entries.get(key);if(!entry||entry.jobId!==jobId)return null
   const item=result.items?.find(i=>String(i.entity_id)===String(entry.entityId)&&i.kind===entry.kind&&String(i.profile_id)===String(entry.profile))
+  if(item?.before_value!=null&&Number.isFinite(Number(item.before_value)))entry.before=Number(item.before_value)
+  if(item?.after_value!=null&&Number.isFinite(Number(item.after_value)))entry.after=Number(item.after_value)
   const state=item?.status||result.status
   entry.state=['succeeded','success','verified'].includes(state)?'success':['failed','rejected'].includes(state)?'failed':['queued','sending','submitting','accepted'].includes(state)?'pending':'uncertain'
   entry.message=item?.message||result.message||''

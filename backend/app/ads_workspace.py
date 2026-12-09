@@ -20,6 +20,7 @@ from .ads_controls import CAMPAIGN_FIELDS,campaign_values,campaign_payload,valid
 from .ads_metrics import REPORT_COLUMNS,extended_metrics
 from .ads_suggestions import cached_suggestions,for_entity
 from .ads_serving import delivery
+from .ads_today_spend import spend_fields
 
 AUTO={'QUERY_HIGH_REL_MATCHES':'紧密匹配','QUERY_BROAD_REL_MATCHES':'宽泛匹配','ASIN_SUBSTITUTE_RELATED':'同类商品','ASIN_ACCESSORY_RELATED':'关联商品'}
 KINDS={'campaign':['campaign'],'adgroup':['adgroup'],'ad':['ad'],'target':['keyword','target'],'negative':['negative_keyword','negative_target']}
@@ -375,7 +376,9 @@ def workspace(profile_id:str,level:str='campaign',campaign_id:str='',adgroup_id:
     for field,value in change.changes.items():
      if field in change.before and field not in fields and change.before[field]!=value:
       fields[field]={'before':change.before[field],'after':value,'changed_at':change.updated_at,'actor':change.actor,'source':change.before.get('_source','history')}
+  today_fields=spend_fields(db,profile) if level=='campaign' else None
   for row in rows:
+   if today_fields:row.update(today_fields(row['id']))
    row.update(profile_id=profile_id,currency=profile.currency,country=profile.country,store=profile.account,recent_changes=recent_changes.get((row.get('kind'),row['id']),{}))
   if level!='logs':
    rows=sort_rows(rows,sort or 'cost',direction if sort else 'desc')

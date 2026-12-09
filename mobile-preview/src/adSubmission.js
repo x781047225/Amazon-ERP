@@ -8,3 +8,9 @@ export function handoffAdEdit(type,job,{close,notify,track}){
  track(job)
  return true
 }
+
+// Persist the intended bid before reading Amazon; stale list data must not
+// cause the old preview route to reject an already-current remote amount.
+export function submitAdBid(api,{requestId,profile,row,value}){
+ return api('/advertising/edit/bulk-bid-submit',{request_id:requestId,items:[{profile_id:profile,kind:row.kind,entity_id:row.id,changes:{bid:Number(value)}}]})
+}

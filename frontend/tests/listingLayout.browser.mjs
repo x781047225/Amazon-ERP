@@ -19,6 +19,7 @@ await page.route('**/api/**',async route=>{
  }else if(path==='/api/auth/me')data={id:1,username:'ads-test',is_admin:true,stores:['DemoOther','Demo'],default_store:'Demo',current_store:'DemoOther'};
  else if(path==='/api/listings/summary')data={scope:'filtered',total:105,sales:Object.fromEntries(['today','yesterday','7','14','30'].map(k=>[k,{value:1260,missing:0}])),inventory:Object.fromEntries(['available','receiving','transfer','processing','shipped','local'].map(k=>[k,{value:k==='local'?15:1260,missing:k==='available'?2:0}])),inventory_stale:2,advertising:[{currency:'GBP',values:Object.fromEntries(['yesterday','7','14','30'].map(k=>[k,{value:'1234.56',missing:0}]))},{currency:'EUR',values:Object.fromEntries(['yesterday','7','14','30'].map(k=>[k,{value:'321.00',missing:0}]))}],advertising_unavailable:0};
  else if(path==='/api/listings')data={listings:[listing,{...listing,id:2,sku:'SECOND-SKU',fees:{}}],total:2,sample_count:2,stores:['Demo'],markets:['UK','DE','FR'],product_types:[]};
+ else if(/^\/api\/listings\/\d+\/logs$/.test(path))data={rows:[],total:0};
  else if(path==='/api/orders')data={orders:[],total:0,summary:{units:0,amounts:{},statuses:{}},sync_progress:null};
  else if(path==='/api/order-overview')data={amount:0,units:0,orders:0,currency:'EUR',fx:{}};
  else if(path==='/api/procurement/options')data={stores:['Demo'],countries:{UK:'英国',DE:'德国'},channels:{air:'空派'},warehouses:[],states:{},buyers:[]};
@@ -48,6 +49,17 @@ try{
  await page.goto('http://127.0.0.1:5174');
  const table=page.locator('.listing-table:visible');await expect(table.locator('.el-table__row')).toHaveCount(2);
  const headers=()=>table.locator('.el-table__header th').allTextContents();
+ const actions=table.locator('.listing-row-actions').first();
+ await expect(actions.getByRole('button')).toHaveText(['计算','广告','操作']);
+ await actions.getByRole('button',{name:'操作',exact:true}).click();
+ const menu=page.getByRole('menu').filter({has:page.getByRole('menuitem',{name:'编辑',exact:true})});
+ await expect(menu.getByRole('menuitem')).toHaveText(['编辑','关联','日志']);
+ await page.screenshot({path:'docs/qa/listing-actions-dropdown.png'});
+ await menu.getByRole('menuitem',{name:'日志',exact:true}).click();
+ const logs=page.getByRole('dialog',{name:'Listing 日志 · '+listing.sku,exact:true});
+ await expect(logs).toBeVisible();await expect(logs).toContainText('暂无操作日志');
+ await logs.locator('.el-dialog__headerbtn').click();await expect(logs).toBeHidden();
+
  for(const text of ['ASIN','品牌','标题','销售佣金'])expect((await headers()).includes(text)).toBeTruthy();
  const titleCell=table.locator('.el-table__row').first().locator('.listing-compact-cell').filter({hasText:longTitle});
  expect(await titleCell.evaluate(el=>getComputedStyle(el).webkitLineClamp)).toBe('2');

@@ -9,7 +9,7 @@ import PayoutSchedule from './PayoutSchedule.vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 const stores=ref<string[]>([]),store=ref(session.value?.current_store||''),rows=ref<any[]>([]),runs=ref<any[]>([]),error=ref(''),historyError=ref(''),loading=ref(false),historyLoading=ref(false),page=ref(1),pageSize=ref(25),total=ref(0)
 const days=[1,7,14,30,90,180,365],intervals=[1440,720,360,240,60,30,10,5,1]
-const names:Record<string,string>={listing:'Listing',orders:'订单',inventory:'库存',shipments:'货件',finance:'利润结算',advertising:'广告活动',sta:'STA任务',mail:'绩效邮件',fees:'商品费用报告'}
+const names:Record<string,string>={listing:'Listing',orders:'订单',inventory:'库存',shipments:'货件',finance:'财务分析',advertising:'广告活动',sta:'STA任务',mail:'绩效邮件',fees:'商品费用报告'}
 const statuses:Record<string,string>={retry_pending:'等待继续',queued:'排队中',running:'同步中',waiting:'等待亚马逊报表',succeeded:'已完成',partial:'部分完成',failed:'失败'}
 const runLabel=(r:any)=>r?.kind==='advertising'&&r.status==='partial'&&!r.error&&r.completed===r.total&&r.total?'已结束 · 历史范围受限':statuses[r?.status]||r?.status
 const recommended:Record<string,number>={fees:1440,orders:5,inventory:1,listing:60,finance:240,shipments:240,sta:240}

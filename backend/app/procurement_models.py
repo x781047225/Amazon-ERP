@@ -29,6 +29,7 @@ class PurchaseOrder(Base):
  product_name=Column(Text,nullable=False)
  quantity=Column(Integer,nullable=False)
  received=Column(Integer,nullable=False,default=0)
+ arrived_at=Column(DateTime(timezone=True))
  unit_cost=Column(Numeric(18,4),nullable=False)
  extra_cost=Column(Numeric(18,4),nullable=False,default=0)
  supplier=Column(String(500),nullable=False)

@@ -26,7 +26,11 @@
 .business-studio .live-detail-title{margin:0 0 18px!important;padding:0;gap:8px}
 .business-studio .live-detail-title h2{font-size:16px;margin:0!important}
 .business-studio .live-detail-title>small{font-size:10px}
-.business-studio .live-ad-card .live-ad-head{align-items:center}
+.business-studio .live-ad-card .live-ad-head{align-items:flex-start}
+.business-studio .live-ad-name>button{min-height:28px;max-width:100%}
+.business-studio .live-ad-name>button h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.business-studio .live-ad-name>button svg{flex-shrink:0}
+.business-studio .live-ad-name h3{line-height:20px}
 .business-studio .live-budget{margin-top:14px;padding:13px}
 .business-studio .live-budget b{font-size:18px}
 #mobile-ads-switch{margin-left:auto}
@@ -341,3 +345,24 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%;text-size-adjus
 .compact-price-sheet>.live-row h2{font-size:18px;margin:0}
 .compact-price-sheet>.live-row>button{font-size:24px;min-width:36px;min-height:36px}
 .compact-price-sheet .mobile-edit-footer{padding-top:10px}
+
+/* Distinguish lifecycle toggles from delivery/budget limits. */
+.business-studio .live-state{font-size:12px;font-weight:600;min-height:28px;line-height:20px;padding:4px 6px;border-radius:6px;gap:4px;flex-shrink:0;box-sizing:border-box}
+.business-studio .live-state.state-enabled{color:#236647;background:#e8f3eb}
+.business-studio .live-state.state-paused{color:#99620e;background:#fff1d7}
+.business-studio .live-state.state-archived{color:#65736d;background:#edf0ee}
+.campaign-current-note{font-size:11px;color:#718378;margin:6px 0 10px;line-height:1.5}
+.business-studio .campaign-budget-card{display:flex;flex-direction:column;align-items:stretch;gap:7px;text-align:left}
+.campaign-budget-card .budget-main{display:flex;align-items:center;gap:7px;width:100%}
+.campaign-budget-card .budget-label{font-size:12px;font-weight:600;white-space:nowrap}
+.campaign-budget-card .budget-main>.ad-adjustment-value{margin-left:auto;color:inherit}
+.campaign-budget-card .budget-main>.ad-adjustment-value b{font-size:18px}
+.campaign-budget-card .budget-state-inline{font-size:11px;font-weight:600}
+.campaign-budget-card .budget-usage{display:flex;justify-content:space-between;gap:6px;font-size:12px;flex-wrap:wrap}
+.campaign-budget-card .budget-usage b{font-size:12px;margin:0 0 0 3px;color:inherit}
+.budget-progress{height:5px;background:#294c3614;border-radius:9px;overflow:hidden}
+.budget-progress>span{display:block;height:100%;background:#40805d;border-radius:inherit}
+.budget-danger .budget-progress>span{background:#bd5143}.budget-warning .budget-progress>span{background:#bd891f}
+.budget-updated{display:flex;justify-content:space-between;gap:6px;font-size:10px;opacity:.85}
+
+.campaign-budget-card .budget-absent{font-size:10px;line-height:1.4;opacity:.8}

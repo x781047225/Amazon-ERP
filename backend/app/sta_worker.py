@@ -145,6 +145,11 @@ class Runner:
  def execute(self):
   t=self.t;a=t.command['action'];p=t.command.get('payload',{})
   if a=='create':
+   if not t.inbound_plan_id:
+    from .shipping import shipment_creation_error
+    from .shipping_models import ShippingTask
+    blocked=shipment_creation_error(self.db,self.db.get(ShippingTask,t.shipping_id))
+    if blocked:raise StaError(blocked)
    if not t.inbound_plan_id and not t.journal.get('create'):
     from .sta_preparation import resolve
     items,details=resolve(t.store,t.country,t.form['items'])

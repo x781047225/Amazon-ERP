@@ -148,3 +148,32 @@ def test_listing_write_preview_owner_and_audit_success(monkeypatch):
   assert [a.detail['status'] for a in audits]==[200,422,200,200]
   assert audits[2].detail['preview_id']==preview and audits[2].detail['token_id']==tid
   assert raw not in str([a.detail for a in audits])
+
+
+def test_warehouse_creator_can_see_new_warehouse_without_unrelated_access(monkeypatch):
+ _,(uid,rid,tid,ws),_=setup(['settings.warehouses.operate'])
+ # Use normal authenticated web requests; resolve current permissions from DB
+ # on every request, just as a persistent login session does.
+ def creator_session(request):
+  with Session() as db:return auth.public_user(db.get(User,uid))
+ monkeypatch.setattr(auth,'resolve_session',creator_session)
+ web=TestClient(app,headers=HEAD)
+ for name in ['Creator warehouse A','Creator warehouse B']:
+  r=web.post('/api/warehouse/warehouses',json={'name':name,'manager':'member','store':'DemoStoreA'})
+  assert r.status_code==200,r.text
+  created=r.json()['id']
+  listed=web.get('/api/warehouse/options').json()['warehouses']
+  assert created in {w['id'] for w in listed}
+  assert ws[1] not in {w['id'] for w in listed}
+  with Session() as db:
+   user=db.get(User,uid);assert created in user.warehouse_ids and ws[1] not in user.warehouse_ids
+   assert not user.is_admin
+   assert db.scalar(select(AccessAudit).where(AccessAudit.action=='warehouse_creator_access',AccessAudit.target==str(created)))
+ with Session() as db:before=list(db.get(User,uid).warehouse_ids)
+ # A duplicate/unauthorized store must not grant access or create a new row.
+ assert web.post('/api/warehouse/warehouses',json={'name':'Creator warehouse A','manager':'member'}).status_code==409
+ assert web.post('/api/warehouse/warehouses',json={'name':'Other store','manager':'member','store':'DemoStoreB'}).status_code==403
+ assert web.post('/api/settings/warehouses/'+str(ws[1])+'/delete',json={}).status_code in (403,404)
+ with Session() as db:assert db.get(User,uid).warehouse_ids==before
+ with Session.begin() as db:db.get(Role,rid).permissions=normalize(['settings.warehouses.view'])
+ assert web.post('/api/warehouse/warehouses',json={'name':'Forbidden','manager':'member'}).status_code==403

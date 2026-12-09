@@ -15,7 +15,7 @@ def batch_args(body=None):
  return obj(props,list(props))
 PLAN='procurement.plans';ORDER='procurement.orders';SHIP='shipping'
 FILTER={'q':S,'store':S,'country':S,'channel':S,'warehouse_id':ID,'status':S,**PAGE}
-LOCAL='仅操作 ERP 本地单据，不向亚马逊提交货件。'
+LOCAL='仅操作 ERP 本地单据，不向亚马逊提交货件。历史新增可传 history.created_at（含时区），自动标记历史；发货计划另支持 history.planned_ship_date、history.shipped_at、history.fba_shipment_id，历史计划必须 lock_inventory=false。采购单 expected_date 是预计到货日，实际历史到货用 purchase_orders_receive 的 orders[].arrived_at。普通新增省略 history。'
 tool('planning_products_query','按 GM 编码或品名查找标品，供采购和发货计划选择。',(PLAN,ORDER,SHIP),'view','GET','/api/products',obj({'q':S,**PAGE}))
 tool('purchase_options','查询授权店铺、仓库、渠道和采购员选项。',(PLAN,ORDER),'view','GET','/api/procurement/options',obj({}))
 tool('purchase_plans_query','查询采购计划，grouped=true 按批次返回，包含备注及明细版本。',PLAN,'view','GET','/api/procurement/plans',obj({**FILTER,'grouped':{'type':'boolean'}}))

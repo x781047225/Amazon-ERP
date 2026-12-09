@@ -28,3 +28,11 @@ test('network uncertainty can recover to pending and then success',()=>{
  state.settle(key,'j',{status:'queued'});assert.equal(state.get(row,'bid','UK').state,'pending')
  state.settle(key,'j',{status:'succeeded'});assert.equal(state.value(row,'bid','UK'),.35)
 })
+
+test('live task amounts replace stale card values, including already-current bids',()=>{
+ const state=createAdAdjustments(),stale={...row,bid:.48}
+ const key=state.start(stale,'bid','UK',.48,.4,{id:'live'})
+ const entry=state.settle(key,'live',{status:'succeeded',items:[{profile_id:'UK',kind:'keyword',entity_id:'same',status:'succeeded',before_value:.4,after_value:.4,message:'竞价已是目标值，无须修改'}]})
+ assert.equal(entry.before,.4);assert.equal(entry.after,.4);assert.equal(state.value(stale,'bid','UK'),.4)
+ assert.match(entry.message,/无须修改/);assert.equal(state.blocked(stale,'bid','UK'),false)
+})

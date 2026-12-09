@@ -219,14 +219,15 @@ class SettlementBody(Body):
  surcharge:Decimal=Field(default=Decimal(0),ge=0,max_digits=16,decimal_places=2)
  clearance_fee:Decimal=Field(default=Decimal(0),ge=0,max_digits=16,decimal_places=2)
  declaration_fee:Decimal=Field(default=Decimal(0),ge=0,max_digits=16,decimal_places=2)
+ duty_fee:Decimal=Field(default=Decimal(0),ge=0,max_digits=16,decimal_places=2,description='Duty 关税金额，使用物流渠道币种，默认0')
  extra_product_name_fee:Decimal=Field(default=Decimal(0),ge=0,max_digits=16,decimal_places=2)
  miscellaneous:Decimal=Field(default=Decimal(0),max_digits=16,decimal_places=2)
  total_override:Decimal|None=Field(default=None,ge=0,max_digits=16,decimal_places=2)
  note:str=Field(default='',max_length=1000)
 def settlement_json(row):
- return {'extra_product_name_fee':'0',**row.detail,'id':row.id,'store':row.store,'shipment_id':row.shipment_id,'created_at':row.created_at,
+ return {'duty_fee':'0','extra_product_name_fee':'0',**row.detail,'id':row.id,'store':row.store,'shipment_id':row.shipment_id,'created_at':row.created_at,
          'status':row.status,'actual_charge_weight':str(row.actual_charge_weight) if row.actual_charge_weight is not None else None,
-         'settled_by':row.settled_by,'settled_at':row.settled_at,'revision':row.revision}
+         'created_by':row.actor,'settled_by':row.settled_by,'settled_at':row.settled_at,'revision':row.revision}
 
 class SettleBody(SettlementBody):
  revision:int=Field(ge=1)
@@ -246,7 +247,7 @@ def settlement_in_transaction(db,b,pk=None,settle=False):
  posted=settle or bool(row and row.status=='settled')
  actual=b.actual_charge_weight if b.actual_charge_weight is not None else row.actual_charge_weight if row else None
  if posted and actual is None:raise HTTPException(422,'请填写实际收费重量')
- computed=((actual if posted else b.charge_weight)*b.unit_price+b.surcharge+b.clearance_fee+b.declaration_fee+b.extra_product_name_fee+b.miscellaneous).quantize(Decimal('.01'))
+ computed=((actual if posted else b.charge_weight)*b.unit_price+b.surcharge+b.clearance_fee+b.declaration_fee+b.duty_fee+b.extra_product_name_fee+b.miscellaneous).quantize(Decimal('.01'))
  channel=(row.detail.get('channel') if row and row.detail.get('channel_id')==b.channel_id else None) or channel_json(c)
  detail={**b.model_dump(mode='json',exclude={'revision','actual_charge_weight'}),'channel':channel,'country':'UK' if ctx['country']=='GB' else ctx['country'],
          'weight':ctx['weight'],'boxes':ctx['boxes'],'computed_total':str(computed),'total':str(computed if posted or b.total_override is None else b.total_override)}

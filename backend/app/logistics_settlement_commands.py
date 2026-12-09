@@ -1,3 +1,4 @@
+from .history_metadata import HistoryCreate,import_history
 """Local settlement commands with an atomic, replayable execution receipt."""
 from uuid import UUID
 from fastapi import APIRouter,HTTPException
@@ -15,6 +16,7 @@ from .logistics import Body,SettlementBody,settlement_in_transaction,settlement_
 router=APIRouter(prefix='/api/logistics/settlements')
 ACTION='logistics_settlement_command'
 class SettlementCreate(SettlementBody):
+ history:HistoryCreate|None=None
  request_id:UUID=Field(description='同一次新增重试复用相同 UUID 和全部参数')
  store:str=Field(min_length=1,max_length=40)
  shipment_id:str=Field(min_length=1,max_length=80)
@@ -53,21 +55,28 @@ def delete_in_transaction(db,pk,body):
 def execute(operation,body,pk=None):
  require_admin();require_store(body.store)
  owner=principal.get();request_id=str(body.request_id)
- payload=body.model_dump(mode='json',exclude={'request_id'})
+ payload=body.model_dump(mode='json',exclude={'request_id'}|({'history'} if getattr(body,'history',None) is None else set()))
  with Session.begin() as db:
   # Receipt and business changes commit atomically; retries serialize across workers.
   db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':'settlement-command:'+request_id})
   prior=db.scalar(select(AccessAudit).where(AccessAudit.action==ACTION,AccessAudit.target==request_id))
   if prior:
-   if prior.detail.get('user_id')!=owner['id'] or prior.detail.get('request')!=payload or prior.detail.get('operation')!=operation or prior.detail.get('settlement_id')!=pk:
+   prior_payload=prior.detail.get('request')
+   if operation!='delete' and prior_payload is not None:prior_payload={'duty_fee':'0',**prior_payload}
+   if prior.detail.get('user_id')!=owner['id'] or prior_payload!=payload or prior.detail.get('operation')!=operation or prior.detail.get('settlement_id')!=pk:
     raise HTTPException(409,'请求编号已使用；重试须使用原用户、相同操作和完全相同的参数。')
    output=receipt(prior)
   else:
    data={'store':body.store,'request':payload,'operation':operation,'settlement_id':pk,'user_id':owner['id'],'token_id':owner.get('token_id'),'source':'token' if owner.get('token_id') else 'web'}
    try:
     with db.begin_nested():
-     result=delete_in_transaction(db,pk,body) if operation=='delete' else settlement_in_transaction(db,SettlementBody.model_validate(payload),pk)
+     result=delete_in_transaction(db,pk,body) if operation=='delete' else settlement_in_transaction(db,SettlementBody.model_validate({k:v for k,v in payload.items() if k!='history'}),pk)
+     if operation=='create' and body.history is not None:
+      import_history(db,'settlement',result['id'],body.history)
+      result={**result,**settlement_json(db.get(Settlement,result['id']))}
      business_event=db.get(AccessAudit,result['log_id'])
+     if operation=='create' and body.history is not None:
+      business_event.detail={**business_event.detail,'after':jsonable_encoder(settlement_json(db.get(Settlement,result['id'])))}
      data.update(status='succeeded',http_status=200,message={'create':'已新增未结算记录。','update':'已修改结算记录。','delete':'已删除结算记录，日志保留。'}[operation],before=business_event.detail['before'],result=jsonable_encoder(result))
    except HTTPException as exc:
     data.update(status='failed',http_status=exc.status_code,message=str(exc.detail))

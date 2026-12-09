@@ -1,3 +1,4 @@
+from pydantic import AwareDatetime
 """Local purchasing. Receiving and its stock journal commit atomically."""
 from .country_filters import country_codes
 from datetime import date,timedelta
@@ -36,7 +37,7 @@ def get_order(db,pk,lock=False):
 def allocations(plans):
  return [{'id':p.id,'batch_code':p.batch_code,'store':p.store,'country':p.country,'channel':p.channel,'quantity':p.quantity} for p in plans]
 def order_data(o):
- return {k:getattr(o,k) for k in ['id','product_id','warehouse_id','quantity','received','unit_cost','extra_cost','supplier','expected_date','status','revision','created_at','updated_at','store','routes']}|{'number':order_number(o),'code':o.product_code,'name':o.product_name,'goods_value':o.quantity*o.unit_cost,'received_value':o.received*o.unit_cost,'total_cost':o.quantity*o.unit_cost+o.extra_cost,'remaining':o.quantity-o.received}
+ return {k:getattr(o,k) for k in ['id','product_id','warehouse_id','quantity','received','unit_cost','extra_cost','supplier','expected_date','status','revision','created_at','arrived_at','updated_at','store','routes']}|{'number':order_number(o),'code':o.product_code,'name':o.product_name,'goods_value':o.quantity*o.unit_cost,'received_value':o.received*o.unit_cost,'total_cost':o.quantity*o.unit_cost+o.extra_cost,'remaining':o.quantity-o.received}
 class Body(BaseModel):model_config=ConfigDict(extra='forbid',str_strip_whitespace=True)
 def validate_buyer(db,buyer,stores):
  if not buyer:return
@@ -296,10 +297,15 @@ def list_orders(grouped:bool=False,q:str='',store:str='',country:str='',channel:
    total=db.scalar(select(func.count()).select_from(query.subquery()));records=db.execute(query.order_by(Order.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
   from .shipping import planned_by_order
   planned=planned_by_order(db)
+  from .document_tags import ACTION
+  targets=['purchase_order:'+order_number(o) for o,_,_ in records]
+  last_ids=select(func.max(AccessAudit.id)).where(AccessAudit.action==ACTION,AccessAudit.target.in_(targets)).group_by(AccessAudit.target)
+  history={e.target:bool(e.detail['historical']) for e in db.scalars(select(AccessAudit).where(AccessAudit.id.in_(last_ids)))}
   image=product_images(db,[p for _,p,_ in records]);by_order={}
   for p in db.scalars(select(Plan).where(Plan.order_id.in_([o.id for o,_,_ in records])).order_by(Plan.id)):by_order.setdefault(p.order_id,[]).append(p)
-  return {'total':total,'rows':[order_data(o)|{'planned_quantity':planned.get(o.id,0),'unplanned_quantity':max(0,o.quantity-planned.get(o.id,0)),'planning_status':'已计划' if planned.get(o.id,0)>=o.quantity else ('部分已计划' if planned.get(o.id,0) else ''),'image_url':image.get(p.id),'warehouse_name':w,'plan_batch_codes':sorted({a.batch_code for a in by_order.get(o.id,[])}),'allocations':allocations(by_order.get(o.id,[]))} for o,p,w in records]}
+  return {'total':total,'rows':[order_data(o)|{'historical':history.get('purchase_order:'+order_number(o),False),'planned_quantity':planned.get(o.id,0),'unplanned_quantity':max(0,o.quantity-planned.get(o.id,0)),'planning_status':'已计划' if planned.get(o.id,0)>=o.quantity else ('部分已计划' if planned.get(o.id,0) else ''),'image_url':image.get(p.id),'warehouse_name':w,'plan_batch_codes':sorted({a.batch_code for a in by_order.get(o.id,[])}),'allocations':allocations(by_order.get(o.id,[]))} for o,p,w in records]}
 class UpdateOrder(Body):
+ arrived_at:AwareDatetime|None=Field(default=None,description="本次历史实际到货时间，含时区；仅已标记历史采购单可传")
  quantity:int|None=Field(default=None,gt=0,le=100000000,strict=True)
  request_id:UUID
  revision:int=Field(ge=1)
@@ -348,6 +354,7 @@ def batch_orders(b:OrderSelection):
   audit(db,'purchase_order_batch',str(b.request_id),{'request':payload,'response':response})
  return response
 class BatchReceiptItem(PlanVersion):
+ arrived_at:AwareDatetime|None=Field(default=None,description="该明细本次历史实际到货时间，含时区")
  quantity:int=Field(ge=0,le=100000000,strict=True)
 class BatchReceipt(Body):
  request_id:UUID
@@ -355,7 +362,7 @@ class BatchReceipt(Body):
  note:str=Field(default='',max_length=1000)
 @router.post('/orders/batch-receive')
 def batch_receive(b:BatchReceipt):
- require_admin();payload=b.model_dump(mode='json')
+ require_admin();payload=b.model_dump(mode='json',exclude_none=True)
  with Session.begin() as db:
   from .shipping import shipping_lock
   shipping_lock(db)
@@ -376,7 +383,7 @@ def batch_receive(b:BatchReceipt):
    item=items[o.id]
    if not item.quantity:continue
    received=o.received+item.quantity
-   update=UpdateOrder(request_id=uuid5(b.request_id,str(o.id)),revision=item.revision,status='arrived' if received==o.quantity else 'waiting',received=received,unit_cost=o.unit_cost,extra_cost=o.extra_cost,supplier=o.supplier,expected_date=o.expected_date,note='批量到货；'+b.note)
+   update=UpdateOrder(request_id=uuid5(b.request_id,str(o.id)),revision=item.revision,status='arrived' if received==o.quantity else 'waiting',received=received,unit_cost=o.unit_cost,extra_cost=o.extra_cost,supplier=o.supplier,expected_date=o.expected_date,note='批量到货；'+b.note,arrived_at=item.arrived_at)
    apply_order_update(db,o.id,update)
    result['updated']+=1;result['received_delta']+=item.quantity
   audit(db,'purchase_order_batch_receive',str(b.request_id),{'request':payload,'response':result})
@@ -512,7 +519,7 @@ def update_order(pk:int,b:UpdateOrder):
   return result
 
 def apply_order_update(db,pk,b):
- payload=b.model_dump(mode='json')
+ payload=b.model_dump(mode='json',exclude={'arrived_at'} if b.arrived_at is None else set())
  db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':'purchase-update:'+str(b.request_id)})
  prior=db.scalar(select(Event).where(Event.request_id==str(b.request_id)))
  if prior:
@@ -532,6 +539,11 @@ def apply_order_update(db,pk,b):
  if o.received and b.unit_cost!=o.unit_cost:raise HTTPException(409,'已有入库批次，采购单价已锁定，不能更改历史库存成本')
  before={k:str(getattr(o,k)) for k in ['quantity','status','received','unit_cost','extra_cost','supplier','expected_date']}
  delta=b.received-o.received
+ if b.arrived_at is not None:
+  from .document_tags import latest
+  history_event=latest(db,'purchase_order',order_number(o))
+  if not history_event or not history_event.detail['historical']:raise HTTPException(422,'原到货时间仅用于已标记的历史采购单')
+  if not delta:raise HTTPException(422,'原到货时间须与本次到货数量一起提交；已入库记录请使用历史时间补录接口')
  db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':f'stock:{o.warehouse_id}:{o.product_id}'})
  pending=quantity-b.received if b.status=='waiting' else 0
  holder=db.get(Lot,o.pending_lot_id) if o.pending_lot_id else None
@@ -546,6 +558,12 @@ def apply_order_update(db,pk,b):
  for k in ['status','received','unit_cost','extra_cost','supplier','expected_date']:setattr(o,k,getattr(b,k))
  o.revision+=1;o.updated_at=now()
  event=Event(request_id=str(b.request_id),order_id=o.id,actor=actor(),kind='received' if delta else 'updated',detail={'request':payload,'before':before,'received_delta':delta,'lot_id':lot_id,'pending':pending});db.add(event);db.flush()
+ if b.arrived_at is not None:
+  from .document_tags import write_label,HistoryUpdate
+  from datetime import datetime
+  arrival=max(b.arrived_at,o.arrived_at) if o.arrived_at else b.arrived_at
+  write_label(db,'purchase_order',str(o.id),HistoryUpdate(revision=history_event.id,historical=True,arrived_at=arrival))
+ if delta and b.arrived_at is None:o.arrived_at=max(o.arrived_at,event.created_at) if o.arrived_at else event.created_at
  if delta:
   from .shipping import auto_from_receipt
   auto_from_receipt(db,event)

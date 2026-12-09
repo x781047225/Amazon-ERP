@@ -11,7 +11,7 @@ MENU={
  'fba':('FBA货件',{'list':'货件列表','sta':'STA任务','invoice':'清关发票','declaration':'报关单'}),
  'procurement':('采购管理',{'plans':'采购计划','orders':'采购单'}),'shipping':('发货计划',{}),
  'replenishment':('补货建议',{}),'warehouse':('仓库',{}),
- 'finance':('利润结算',{'records':'回款记录','jobs':'同步记录','summary':'结算汇总'}),
+ 'finance':('财务分析',{'records':'利润分析与结算明细','jobs':'同步记录','summary':'财务报表下载'}),
  'advertising':('广告活动',{'ad':'广告','target':'投放','negative':'否定投放','search':'搜索词','logs':'操作记录'}),
  'users':('用户管理',{'users':'用户管理','roles':'角色管理','mcp':'MCP'}),
  'logistics':('物流中心',{'channels':'物流渠道','settlements':'结算中心','invoice':'发票中心','declaration':'报关单'}),
@@ -167,7 +167,7 @@ def enforce(request,p,body):
  keys=route_keys(path,request.query_params,body,request.method)
  action='view' if request.method in ('GET','HEAD','OPTIONS') else 'operate'
  # Read-only calculations still use POST, but do not modify business records.
- if path.endswith('/income-estimate') or path.endswith('/estimate') or path in ('/api/advertising/column-widths','/api/advertising/column-preferences','/api/advertising/campaign-refresh','/api/advertising/target-suggestions/ensure','/api/advertising/term-translations','/api/listings/ratings/read'):action='view'
+ if path.endswith('/income-estimate') or path.endswith('/estimate') or path in ('/api/advertising/column-widths','/api/advertising/column-preferences','/api/advertising/campaign-refresh','/api/advertising/campaign-current','/api/advertising/target-suggestions/ensure','/api/advertising/term-translations','/api/listings/ratings/read'):action='view'
  if path.endswith('/search-actions/suggestions') or re.fullmatch(r'/api/listings/\d+/editor/resolve',path):action='view'
  if path.startswith('/api/todos/') and path.endswith('/seen'):action='view'
  if keys==[]:return False

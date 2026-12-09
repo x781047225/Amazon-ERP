@@ -1,0 +1,42 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>移动端回归验证（模拟数据）</title></head><body><div id="mobile-ads-switch"></div><div id="mobile-ads-filters"></div><div id="app"></div><script type="module">
+import {createApp,h,ref} from 'vue'
+import DataTrend from '../src/DataTrend.vue'
+import LiveAds from '../src/LiveAds.vue'
+import '../src/style.css'
+import '../src/live.css'
+const points=Array.from({length:7},(_,i)=>({date:`2026-12-0${i+1}`,units:i+1}))
+const user={is_admin:true,stores:['DemoStore'],default_store:'DemoStore'}
+const context={store:'DemoStore',country:'UK',mode:'campaigns'}
+let actual=.4,job=null,remoteWrites=0
+const requests=ref([]),pending=ref(false),currentWaiting=ref(false)
+let releaseCurrent=null,checkedCurrent=false
+// Every request is intercepted. This fixture never connects to an API.
+window.fetch=async(path,options={})=>{
+ const url=new URL(path,location.origin),p=url.pathname,body=options.body?JSON.parse(options.body):null
+ requests.value.push(p)
+ let data
+ if(p==='/api/advertising/profiles')data={profiles:[{id:'test-profile',account:'DemoStore',country:'UK',currency:'GBP',timezone:'Europe/London'}]}
+ else if(p==='/api/advertising/campaign-current'){
+  if(!checkedCurrent){currentWaiting.value=true;await new Promise(resolve=>releaseCurrent=resolve);currentWaiting.value=false;checkedCurrent=true}
+  const stamp=new Date().toISOString()
+  data={status:'succeeded',checked_at:stamp,rows:body.campaign_ids.map(id=>({id,profile_id:'test-profile',state:id==='paused'?'PAUSED':'ENABLED',state_updated_at:stamp,servingStatus:id==='campaign'?'OUT_OF_BUDGET':id==='paused'?'PAUSED':'STATUS_ENABLED',budget:10,spend_date:stamp.slice(0,10),spend_status:'updating',today_spend:id==='campaign'?10:id==='paused'?2:null,spend_updated_at:id==='unknown'?null:stamp}))}
+ }else if(p.includes('/workspace')){
+  const level=url.searchParams.get('level'),base={profile_id:'test-profile',state:'ENABLED',metrics:{clicks:10,cost:2,purchases:1,sales:8,impressions:100,cpc:.2,ctr:10,acos:25},running:true}
+  const row=level==='campaign'?{...base,id:'campaign',kind:'campaign',name:'测试广告活动—自动投放—长名称示例',budget:10,state:'PAUSED',state_updated_at:'2026-01-01T00:00:00Z',today_spend:3.5,spend_date:new Date().toISOString().slice(0,10),spend_updated_at:'2026-01-01T00:00:00Z'}:level==='adgroup'?{...base,id:'group',kind:'adgroup',name:'测试广告组',campaign_id:'campaign'}:{...base,id:'keyword',kind:'keyword',name:'测试关键词',bid:job&&!pending.value?actual:.48,campaign_id:'campaign',adgroup_id:'group'}
+  data={rows:level==='campaign'?[row,{...row,id:'paused',name:'测试广告活动—手动投放—长名称示例'},{...row,id:'unknown',name:'花费待同步活动',state:'ENABLED',today_spend:null,spend_updated_at:null}]:[row],total:level==='campaign'?3:1,currency:'GBP',metrics_ready:true,summary:base.metrics,trend:[],coverage:{days:7,expected:7,complete:true}}
+ }else if(p==='/api/advertising/edit/bulk-bid-submit'){
+  job={id:'test-job',after:body.items[0].changes.bid,before:actual};pending.value=true;data={id:job.id,status:'sending'}
+ }else if(p==='/api/advertising/edit/bulk-status/test-job'){
+  if(pending.value)data={id:job.id,status:'sending'}
+  else data={id:job.id,status:'succeeded',items:[{profile_id:'test-profile',kind:'keyword',entity_id:'keyword',status:'succeeded',before_value:job.before,after_value:job.after,message:job.before===job.after?'竞价已是目标值，无须修改':''}]}
+ }else throw new Error('Fixture blocked unexpected request: '+p)
+ return new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}})
+}
+createApp({setup(){const ads=ref(false);return()=>h('main',{class:'business-studio',style:'max-width:440px;margin:auto;padding:14px'},[
+ h('p','仅模拟数据，不连接后台'),h('button',{onClick:()=>ads.value=!ads.value},ads.value?'查看趋势':'验证竞价'),
+ ads.value?h(LiveAds,{user,context,availableMarkets:['UK']}):h('section',{class:'card'},[h('h3','近7天销量'),h(DataTrend,{points,field:'units',unit:'件',localAligned:true})]),
+ currentWaiting.value?h('button',{class:'mobile-primary',onClick:()=>releaseCurrent?.()},'模拟状态更新'):null,
+ pending.value?h('button',{class:'mobile-primary',onClick:()=>{if(actual!==job.after)remoteWrites++;actual=job.after;pending.value=false}},'模拟后台完成'):null,
+ h('output',{'data-testid':'fixture-status'},`远端写入次数：${remoteWrites}；预览调用次数：${requests.value.filter(x=>x.endsWith('/preview')).length}`)
+ ])}}).mount('#app')
+</script></body></html>

@@ -205,7 +205,8 @@ def _compute(db,at):
    amount=min(quantity,reserved[pid]);r['dispatch_reserved']+=amount;r['dispatch_pending']+=quantity-amount
    days=max(0,(task.ship_date-r['today']).days)+TIMES[r['region']][task.channel]
    if amount:
-    r['dispatch_events'].append({'day':days,'quantity':amount,'source':f'发货计划 PL{task.created_at:%y%m%d}{task.id:06d}（已锁定）'})
+    task_number=(task.source_refs or {}).get('document_number') or f'PL{task.created_at:%y%m%d}{task.id:06d}'
+    r['dispatch_events'].append({'day':days,'quantity':amount,'source':f'发货计划 {task_number}（已锁定）'})
     if days<=r['horizon']:r['dispatch_eligible']+=amount
     else:r['dispatch_late']+=amount
    if amount and task.ship_date<r['today']:r['issues'].append('发货计划日期已过，暂按今天发出估算，请核对实际发货时间')

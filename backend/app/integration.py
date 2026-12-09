@@ -17,10 +17,11 @@ from .integration_warehouse import TOOLS as WAREHOUSE_TOOLS, DESTRUCTIVE as WARE
 DESTRUCTIVE=DESTRUCTIVE|PLANNING_DESTRUCTIVE|PRICING_DESTRUCTIVE|LOGISTICS_DESTRUCTIVE|WAREHOUSE_DESTRUCTIVE
 from .integration_listing import TOOLS as LISTING_TOOLS, DESTRUCTIVE as LISTING_DESTRUCTIVE, router as listing_router
 DESTRUCTIVE=DESTRUCTIVE|LISTING_DESTRUCTIVE
-from .integration_document_tags import TOOLS as TAG_TOOLS
+from .integration_document_tags import TOOLS as TAG_TOOLS,packing_router
 from .document_tags import router as tags_router
 router=APIRouter()
 router.include_router(tags_router)
+router.include_router(packing_router)
 router.include_router(listing_router)
 from .integration_settlements import TOOLS as SETTLEMENT_TOOLS,DESTRUCTIVE as SETTLEMENT_DESTRUCTIVE,router as settlement_router
 DESTRUCTIVE=DESTRUCTIVE|SETTLEMENT_DESTRUCTIVE

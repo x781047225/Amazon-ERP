@@ -23,7 +23,7 @@ def packing_template(t,title,boxes):
  for c in range(4,end+1):s.cell(total,c,f'=SUM({get_column_letter(c)}3:{get_column_letter(c)}{total-1})')
  for r,label in enumerate(['Weight of box (kg)','Length of box (cm)','Width of box (cm)','Height of box (cm)'],total+1):s.merge_cells(start_row=r,start_column=4,end_row=r,end_column=5);s.cell(r,4,label)
  s.cell(total+6,1,'填写各箱数量及重量、尺寸后上传。可增加“第N箱”列；超出计划的装箱数量会在出库时补齐计划。')
- s.cell(total+7,1,'任务编号');s.cell(total+7,2,f'PL{t.created_at:%y%m%d}{t.id:06d}')
+ s.cell(total+7,1,'任务编号');s.cell(total+7,2,((getattr(t,'source_refs',None) or {}).get('document_number') or f'PL{t.created_at:%y%m%d}{t.id:06d}'))
  s.freeze_panes='F3';s.print_title_rows='1:2';s.sheet_properties.pageSetUpPr.fitToPage=True;s.page_setup.orientation='landscape';s.page_setup.paperSize=s.PAPERSIZE_A4;s.page_setup.fitToWidth=1;s.page_setup.fitToHeight=0
  for c,width in enumerate([43,18,44,14,14]+[12]*boxes,1):s.column_dimensions[get_column_letter(c)].width=width
  for row in s.iter_rows(min_row=1,max_row=total+4,max_col=end):
@@ -197,4 +197,4 @@ def packing_from_boxes(t,title,boxes):
   for row,i in enumerate(t.items,3):s.cell(row,col,quantities.get(i['sku'],0))
   for row,key in enumerate(['weight_kg','length_cm','width_cm','height_cm'],4+len(t.items)):s.cell(row,col,b[key])
  raw=BytesIO();w.save(raw);content=raw.getvalue()
- return content,parse_packing(content,t.items,f'PL{t.created_at:%y%m%d}{t.id:06d}')
+ return content,parse_packing(content,t.items,((getattr(t,'source_refs',None) or {}).get('document_number') or f'PL{t.created_at:%y%m%d}{t.id:06d}'))

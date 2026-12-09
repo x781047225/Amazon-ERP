@@ -84,3 +84,36 @@ def test_document_permissions_do_not_expose_other_store_siblings(monkeypatch):
  monkeypatch.setattr(auth,'resolve_session',lambda r:{**business_reader([]),'id':1,'username':'member','is_admin':False,'stores':['DemoStoreA']})
  assert client.get(f"/api/procurement/orders/{orders[0]['id']}/logs?whole=true").status_code==404
  assert post(f"/orders/{orders[0]['id']}/document",payload(orders)).status_code==403
+
+
+def test_historical_shipping_gap_zero_and_excluded_from_current_demand():
+ w,p=setup()
+ with Session.begin() as db:
+  db.add(StockLot(warehouse_id=w,product_id=p,quantity=100,locked=0,pending=0,unit_cost=2))
+  ids=[]
+  for quantity in (20,300):
+   task=ShippingTask(store='DemoStoreA',country='UK',channel='sea',warehouse_id=w,ship_date=now().date(),actor='test',items=[{'product_id':p,'quantity':quantity,'code':'CODE','name':'NAME','sku':'SKU','fnsku':'FN'}],lock_inventory=False)
+   db.add(task);db.flush();ids.append(task.id)
+ ordinary,historical=ids
+ def detail(pk):return client.get(f'/api/shipping/{pk}/detail').json()
+ assert detail(ordinary)['items'][0]['total_plan_difference']==-220
+ marked=client.post(f'/api/document-tags/shipping_plan/{historical}',json={'historical':True,'revision':0},headers={'X-ERP-Client':'web'})
+ assert marked.status_code==200,marked.text
+ for result in [detail(historical),next(r for r in client.get('/api/shipping').json()['rows'] if r['id']==historical)]:
+  assert result['historical'] and result['items'][0]['total_plan_difference']==0
+  assert result['quantity']==300 and result['locked']==0
+  assert result['inventory_status']=='outbound' and result['outbound_at'] is None
+ assert detail(ordinary)['inventory_status']=='unlocked'
+ assert [r['id'] for r in client.get('/api/shipping?status=outbound').json()['rows']]==[historical]
+ assert detail(ordinary)['items'][0]['total_plan_difference']==80
+ assert detail(ordinary)['items'][0]['total_planned_quantity']==20
+ # Current label state matters: removing it restores the ordinary calculation.
+ cleared=client.post(f'/api/document-tags/shipping_plan/{historical}',json={'historical':False,'revision':marked.json()['revision']},headers={'X-ERP-Client':'web'})
+ assert cleared.status_code==200,cleared.text
+ assert not detail(historical)['historical']
+ assert detail(historical)['inventory_status']=='unlocked'
+ assert detail(historical)['items'][0]['total_plan_difference']==-220
+ with Session() as db:
+  assert db.scalar(select(func.sum(StockLot.quantity)))==100
+  assert db.scalar(select(func.sum(StockLot.locked)))==0
+  assert db.scalar(select(func.count()).select_from(StockMovement))==0

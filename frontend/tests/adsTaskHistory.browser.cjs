@@ -9,6 +9,7 @@ const {chromium,expect}=require('@playwright/test');
  await page.addInitScript(jobs=>{if(!localStorage.getItem('seeded')){localStorage.setItem('seeded','yes');localStorage.setItem('erp-keyword-jobs:999',JSON.stringify(jobs))}},seeded);
  await page.route('**/api/**',async route=>{
   const req=route.request(),p=new URL(req.url()).pathname;requests.push({p,method:req.method()});let d;
+  if(p==='/api/finance/summary/jobs'){await route.fulfill({json:[]});return}
   if(req.method()==='POST'){
    const body=req.postDataJSON();d={id:body.request_id,status:'succeeded',items:(body.items||body.products||[]).map(i=>({...i,status:'succeeded'}))};
   }else if(p.endsWith('/legacy'))d={...legacy,created_at:'2026-12-07T11:00:00Z'};
@@ -17,7 +18,7 @@ const {chromium,expect}=require('@playwright/test');
   await route.fulfill({json:d});
  });
  await page.goto('http://127.0.0.1:5174/tests/adsTaskHistory.html');
- const toggle=page.getByRole('button',{name:'查看广告后台任务'}),articles=page.locator('.keyword-tasks:visible article');
+ const toggle=page.getByRole('button',{name:'查看后台任务'}),articles=page.locator('.keyword-tasks:visible article');
  await toggle.click();await expect(articles).toHaveCount(10);
  await expect(articles.nth(0).locator('strong')).toHaveText('pending-new');await expect(articles.nth(1).locator('strong')).toHaveText('legacy');
  await expect(articles.nth(1).locator('.keyword-task-time')).toContainText('2026/12/7 19:00:00');
@@ -33,12 +34,12 @@ const {chromium,expect}=require('@playwright/test');
  await page.reload();await toggle.click();await expect(articles).toHaveCount(2);
  // New account remains isolated; all three submission paths record operation time.
  await page.evaluate(async()=>{const {session}=window.__adsTaskFixture;session.value={...session.value,id:1000};});
- await expect(page.getByText('暂无广告任务',{exact:true})).toBeVisible();
+ await expect(page.getByText('暂无任务',{exact:true})).toBeVisible();
  await page.evaluate(async()=>{const jobs=window.__adsTaskFixture.taskJobs;jobs.submitSearchKeywords({profile_id:'test',adgroup_id:'g',mode:'negative',items:[{text:'B0DEMO9001',match:'ASIN'}]},'new-negative');jobs.submitBulkEdits([{profile_id:'test',id:'campaign',name:'demo',before:1,after:2}], 'new-bulk',false);jobs.submitAdProducts({profile_id:'test',adgroup_id:'g',products:[{sku:'DEMO-SKU'}]},'new-products');});
  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('erp-keyword-jobs:1000')||'[]').filter(j=>j.status==='succeeded').length)).toBe(3);
  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('erp-keyword-jobs:1000')).every(j=>Number.isFinite(Date.parse(j.created_at))))).toBe(true);
  await page.mouse.move(20,900);await expect(page.locator('.el-notification')).toHaveCount(0,{timeout:10000});
- await page.getByRole('button',{name:'一键清空',exact:true}).click();await expect(page.getByText('暂无广告任务',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'一键清空',exact:true}).click();await expect(page.getByText('暂无任务',{exact:true})).toBeVisible();
  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('erp-keyword-jobs:999')).length)).toBe(2);
  expect(requests.filter(r=>r.method==='POST')).toHaveLength(3);expect(errors).toEqual([]);
  console.log('PASS time ordering, latest 10, legacy time lookup, expand/collapse, refresh stability, clear/reload, unresolved protection, account isolation and all submission timestamps; mocked APIs only.');
