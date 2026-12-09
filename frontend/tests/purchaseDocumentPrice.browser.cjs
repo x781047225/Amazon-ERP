@@ -1,0 +1,41 @@
+const {chromium,expect}=require('@playwright/test');
+(async()=>{const browser=await chromium.launch({headless:true,channel:'chrome'});try{
+ const page=await browser.newPage({viewport:{width:1600,height:1100}}),errors=[];let saved=null,lastBody=null;
+ page.setDefaultTimeout(10000);page.setDefaultNavigationTimeout(15000);
+ page.on('pageerror',e=>errors.push(e.message));
+ const line={id:1,product_id:1,warehouse_id:1,store:'Demo',warehouse_name:'测试仓',number:'PO-DEMO-001',code:'ITEM-A',name:'商品A',quantity:10,received:0,unit_cost:'5',goods_value:'50',received_value:'0',extra_cost:'0',supplier:'测试供应商',expected_date:'2026-12-15',revision:1,status:'pending_purchase',allocations:[],plan_batch_codes:[],planned_quantity:0};
+ await page.route('**/api/**',async route=>{const req=route.request(),u=new URL(req.url());let json={};
+ if(u.pathname==='/api/procurement/options')json={stores:['Demo'],warehouses:[{id:1,name:'测试仓'}],buyers:[],countries:{UK:'英国'},channels:{air:'空派'},states:{pending_purchase:'待采购',waiting:'待到货',arrived:'已到货'}};
+ else if(u.pathname==='/api/procurement/plans')json={rows:[],total:0};
+ else if(u.pathname==='/api/procurement/orders'){
+  const filtered=!!u.searchParams.get('q'),second=u.searchParams.get('page')==='2';
+  const fees=saved||{freight:0,extra_cost:7,actual_total:null};
+  json={rows:[{...line,number:second?'PO-DEMO-026':line.number,actual_total:fees.actual_total,freight:fees.freight,document_extra_cost:fees.extra_cost}],total:filtered?1:26,summary:{documents:filtered?1:26,calculated_total:filtered?50+fees.freight+fees.extra_cost:2607,actual_total:fees.actual_total??0,priced_documents:fees.actual_total==null?0:1,unpriced_documents:(filtered?1:26)-(fees.actual_total==null?0:1)}};
+ }else if(u.pathname==='/api/procurement/orders/1/document'&&req.method()==='POST'){lastBody=req.postDataJSON();saved={freight:lastBody.freight,extra_cost:lastBody.extra_cost,actual_total:lastBody.actual_total};json={updated:1,received_delta:0};}
+ else if(u.pathname.startsWith('/api/document-tags/'))json={rows:{}};
+ else throw Error('Unexpected API '+u.pathname);
+ await route.fulfill({json});});
+ await page.goto('http://127.0.0.1:5174/tests/documentHistory.html?panel=procurement');
+ await page.locator('.el-radio-button').filter({hasText:'采购单'}).click();
+ const summary=page.locator('.purchase-summary');await expect(summary).toContainText('26 张采购单');await expect(summary).toContainText('2,607.00');
+ await page.locator('.el-pagination .btn-next').click();await expect(page.getByRole('button',{name:'PO-DEMO-026',exact:true})).toBeVisible();await expect(summary).toContainText('2,607.00');
+ const search=page.getByPlaceholder('搜索采购单号 / 计划批次号 / 标品编码 / 品名 / 供应商');await search.fill('ITEM-A');await page.getByRole('button',{name:'查询',exact:true}).click();await expect(summary).toContainText('1 张采购单');await expect(summary).toContainText('57.00');
+ await page.getByRole('button',{name:'编辑',exact:true}).click();const dialog=page.getByRole('dialog');
+ await expect(dialog.getByRole('spinbutton',{name:'实际成交价',exact:true})).toHaveValue('');
+ expect((await dialog.locator('th').allTextContents()).some(t=>t.includes('其他费用'))).toBe(false);
+ const inputs=['整单运费','整单其他费用','实际成交价'].map(name=>dialog.getByRole('spinbutton',{name,exact:true}));
+ const boxes=await Promise.all(inputs.map(el=>el.boundingBox()));expect(Math.max(...boxes.map(b=>b.y))-Math.min(...boxes.map(b=>b.y))).toBeLessThan(2);
+ await inputs[0].fill('10');await inputs[1].fill('2');await inputs[2].fill('59');await inputs[2].blur();
+ await expect(dialog.locator('.document-total')).toContainText('62.00');
+ await page.evaluate(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))));
+ await page.screenshot({animations:'disabled',path:'../docs/purchase-document-price-editor.png',fullPage:true});
+ await dialog.getByRole('button',{name:'保存整张采购单'}).click();await expect(dialog).toBeHidden();
+ expect(lastBody.freight).toBe(10);expect(lastBody.extra_cost).toBe(2);expect(lastBody.actual_total).toBe(59);
+ await expect(summary).toContainText('59.00');await page.reload();await page.locator('.el-radio-button').filter({hasText:'采购单'}).click();
+ await page.getByRole('button',{name:'编辑',exact:true}).click();await expect(inputs[2]).toHaveValue('59.00');
+ await inputs[2].fill('');await inputs[2].blur();await dialog.getByRole('button',{name:'保存整张采购单'}).click();await expect(dialog).toBeHidden();expect(lastBody.actual_total).toBeNull();
+ await page.getByRole('button',{name:'编辑',exact:true}).click();await inputs[2].fill('1');await dialog.getByRole('button',{name:'取消',exact:true}).click();await expect(dialog).toBeHidden();expect(saved.actual_total).toBeNull();
+ await page.evaluate(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))));
+ await page.screenshot({animations:'disabled',path:'../docs/purchase-document-price-list.png',fullPage:true});expect(errors).toEqual([]);
+ console.log('PASS: existing actual-price column, header fees, blank/manual/save/clear/cancel, reload, all-page and filtered summaries. Mocked requests only.');
+}finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

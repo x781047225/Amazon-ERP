@@ -12,7 +12,7 @@ from sqlalchemy import select,func,or_,and_,exists,text,String
 from .db import Session
 from .models import LocalProduct as Product,now,AccessAudit,User
 from .warehouse_models import Warehouse,StockLot as Lot,StockMovement as Movement
-from .procurement_models import PurchasePlan as Plan,PurchaseOrder as Order,PurchaseBatch as Batch,PurchaseEvent as Event,new_plan_batch_code
+from .procurement_models import PurchasePlan as Plan,PurchaseOrder as Order,PurchaseBatch as Batch,PurchaseEvent as Event,PurchaseDocumentPrice as DocumentPrice,new_plan_batch_code
 from .auth import principal,allowed_stores,require_admin,require_store
 from .products import product_images,pattern,audit
 router=APIRouter(prefix='/api/procurement')
@@ -26,6 +26,12 @@ def order_scope():
  base=[Order.deleted_at.is_(None)]
  return base if admin() else base+[~exists(select(Plan.__table__.c.id).where(Plan.__table__.c.order_id==Order.id,Plan.__table__.c.store.notin_(allowed_stores()))),or_(Order.store.in_(allowed_stores()),exists(select(Plan.id).where(Plan.order_id==Order.id,Plan.store.in_(allowed_stores()))))]
 def order_number(o):return o.document_number or f'PO{o.created_at:%Y%m%d}-{o.id:06d}'
+def document_number_expression():
+ return func.coalesce(Order.document_number,func.concat('PO',func.to_char(Order.created_at,'YYYYMMDD'),'-',func.lpad(Order.id.cast(String),6,'0')))
+
+def document_prices(db,numbers):
+ return {p.document_number:{'actual_total':p.actual_total,'freight':p.freight,'document_extra_cost':p.extra_cost} for p in db.scalars(select(DocumentPrice).where(DocumentPrice.document_number.in_(numbers)))}
+
 def supplier_key(s,product_id,warehouse_id):
  name=s.strip()
  return ('unknown',product_id,warehouse_id) if name in ('','无','暂无','未填写') else ('supplier',name)
@@ -295,6 +301,13 @@ def list_orders(grouped:bool=False,q:str='',store:str='',country:str='',channel:
    records.sort(key=lambda r:(ranks[r[0].document_number or f'line:{r[0].id}'],r[0].id))
   else:
    total=db.scalar(select(func.count()).select_from(query.subquery()));records=db.execute(query.order_by(Order.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
+  # Match the same complete documents as grouped pagination, then aggregate BEFORE pagination.
+  number=document_number_expression()
+  summary_cond=[*order_scope(),number.in_(select(number).where(*cond))] if grouped else cond
+  documents=select(number.label('number'),func.sum(Order.quantity*Order.unit_cost+Order.extra_cost).label('calculated_total')).where(*summary_cond).group_by(number).subquery()
+  summary_row=db.execute(select(func.count(),func.coalesce(func.sum(documents.c.calculated_total+func.coalesce(DocumentPrice.extra_cost,0)+func.coalesce(DocumentPrice.freight,0)),0),func.count(DocumentPrice.actual_total),func.coalesce(func.sum(DocumentPrice.actual_total),0)).select_from(documents).outerjoin(DocumentPrice,DocumentPrice.document_number==documents.c.number)).one()
+  summary={'documents':summary_row[0],'calculated_total':summary_row[1],'priced_documents':summary_row[2],'unpriced_documents':summary_row[0]-summary_row[2],'actual_total':summary_row[3]}
+  prices=document_prices(db,[order_number(o) for o,_,_ in records])
   from .shipping import planned_by_order
   planned=planned_by_order(db)
   from .document_tags import ACTION
@@ -303,7 +316,7 @@ def list_orders(grouped:bool=False,q:str='',store:str='',country:str='',channel:
   history={e.target:bool(e.detail['historical']) for e in db.scalars(select(AccessAudit).where(AccessAudit.id.in_(last_ids)))}
   image=product_images(db,[p for _,p,_ in records]);by_order={}
   for p in db.scalars(select(Plan).where(Plan.order_id.in_([o.id for o,_,_ in records])).order_by(Plan.id)):by_order.setdefault(p.order_id,[]).append(p)
-  return {'total':total,'rows':[order_data(o)|{'historical':history.get('purchase_order:'+order_number(o),False),'planned_quantity':planned.get(o.id,0),'unplanned_quantity':max(0,o.quantity-planned.get(o.id,0)),'planning_status':'已计划' if planned.get(o.id,0)>=o.quantity else ('部分已计划' if planned.get(o.id,0) else ''),'image_url':image.get(p.id),'warehouse_name':w,'plan_batch_codes':sorted({a.batch_code for a in by_order.get(o.id,[])}),'allocations':allocations(by_order.get(o.id,[]))} for o,p,w in records]}
+  return {'total':total,'summary':summary,'rows':[order_data(o)|{**prices.get(order_number(o),{'actual_total':None,'freight':0,'document_extra_cost':0}),'historical':history.get('purchase_order:'+order_number(o),False),'planned_quantity':planned.get(o.id,0),'unplanned_quantity':max(0,o.quantity-planned.get(o.id,0)),'planning_status':'已计划' if planned.get(o.id,0)>=o.quantity else ('部分已计划' if planned.get(o.id,0) else ''),'image_url':image.get(p.id),'warehouse_name':w,'plan_batch_codes':sorted({a.batch_code for a in by_order.get(o.id,[])}),'allocations':allocations(by_order.get(o.id,[]))} for o,p,w in records]}
 class UpdateOrder(Body):
  arrived_at:AwareDatetime|None=Field(default=None,description="本次历史实际到货时间，含时区；仅已标记历史采购单可传")
  quantity:int|None=Field(default=None,gt=0,le=100000000,strict=True)
@@ -414,9 +427,8 @@ def receive_order(pk:int,b:ReceiveOrder):
 def document_lines(db,pk,lock=False):
  original=get_order(db,pk,lock)
  if not original.document_number:return [original]
- q=select(Order).where(Order.document_number==original.document_number).order_by(Order.id)
+ q=select(Order).where(Order.document_number==original.document_number,Order.deleted_at.is_(None)).order_by(Order.id)
  lines=list(db.scalars(q.with_for_update() if lock else q))
- if not admin() and len(lines)!=db.scalar(select(func.count()).select_from(Order.__table__).where(Order.__table__.c.document_number==original.document_number)):raise HTTPException(404,'采购单不存在或无权限')
  allowed=set(db.scalars(select(Order.id).where(Order.id.in_([o.id for o in lines]),*order_scope())))
  if len(allowed)!=len(lines):raise HTTPException(404,'采购单不存在或无权限')
  return lines
@@ -425,7 +437,7 @@ def document_lines(db,pk,lock=False):
 def order_detail(pk:int):
  with Session() as db:
   lines=document_lines(db,pk)
-  return {'number':order_number(lines[0]),'items':[order_data(o) for o in lines]}
+  return {'number':order_number(lines[0]),**document_prices(db,[order_number(lines[0])]).get(order_number(lines[0]),{'actual_total':None,'freight':0,'document_extra_cost':0}),'items':[order_data(o) for o in lines]}
 
 class DocumentLine(Body):
  quantity:int|None=Field(default=None,gt=0,le=100000000,strict=True)
@@ -443,6 +455,9 @@ class AddedDocumentLine(Body):
  unit_cost:Decimal=Field(ge=0,le=100000000,max_digits=18,decimal_places=4)
  extra_cost:Decimal=Field(default=0,ge=0,le=100000000,max_digits=18,decimal_places=4)
 class UpdateDocument(Body):
+ freight:Decimal|None=Field(default=None,ge=0,le=100000000,max_digits=18,decimal_places=4,description='整单运费；省略保留原值')
+ extra_cost:Decimal|None=Field(default=None,ge=0,le=100000000,max_digits=18,decimal_places=4,description='整单其他费用；替换原明细其他费用合计，省略保留原值')
+ actual_total:Decimal|None=Field(default=None,ge=0,le=9999999999999999,max_digits=18,decimal_places=2,description='整张采购单含其他费用的实际成交总额，手动填写；null清空，省略保留原值，不改变库存成本')
  additions:list[AddedDocumentLine]=Field(default_factory=list,max_length=200)
  request_id:UUID
  supplier:str=Field(min_length=1,max_length=500)
@@ -465,7 +480,9 @@ def update_document(pk:int,b:UpdateDocument):
   result={'updated':len(lines),'received_delta':0,'replayed':False}
   for o in lines:
    item=items[o.id]
-   update=UpdateOrder(request_id=uuid5(b.request_id,str(o.id)),supplier=b.supplier,expected_date=b.expected_date,note=b.note,**item.model_dump(exclude={'id'}))
+   values=item.model_dump(exclude={'id'})
+   if b.extra_cost is not None:values['extra_cost']=Decimal(0)
+   update=UpdateOrder(request_id=uuid5(b.request_id,str(o.id)),supplier=b.supplier,expected_date=b.expected_date,note=b.note,**values)
    result['received_delta']+=apply_order_update(db,o.id,update)['received_delta']
   if b.additions:
    if len(lines)+len(b.additions)>200:raise HTTPException(422,'每张采购单最多200条明细')
@@ -477,11 +494,19 @@ def update_document(pk:int,b:UpdateDocument):
     if not db.get(Warehouse,item.warehouse_id):raise HTTPException(422,'收货仓库无效')
     if item.store:require_store(item.store)
     if not admin() and not item.store:raise HTTPException(422,'请选择店铺')
-    o=Order(batch_id=lines[0].batch_id,document_number=document,product_id=p.id,product_code=p.code,product_name=p.name,warehouse_id=item.warehouse_id,store=item.store,quantity=item.quantity,unit_cost=item.unit_cost,extra_cost=item.extra_cost,supplier=b.supplier,expected_date=b.expected_date)
+    o=Order(batch_id=lines[0].batch_id,document_number=document,product_id=p.id,product_code=p.code,product_name=p.name,warehouse_id=item.warehouse_id,store=item.store,quantity=item.quantity,unit_cost=item.unit_cost,extra_cost=Decimal(0) if b.extra_cost is not None else item.extra_cost,supplier=b.supplier,expected_date=b.expected_date)
     db.add(o);db.flush()
     db.add(Event(request_id=str(uuid5(b.request_id,'add:'+str(index))),order_id=o.id,actor=actor(),kind='created',detail={'source':'document_edit','quantity':o.quantity,'unit_cost':str(o.unit_cost),'supplier':o.supplier}))
     apply_order_update(db,o.id,UpdateOrder(request_id=uuid5(b.request_id,'add-state:'+str(index)),revision=o.revision,status='waiting',received=0,unit_cost=o.unit_cost,extra_cost=o.extra_cost,supplier=o.supplier,expected_date=o.expected_date,note=b.note))
    result['added']=len(b.additions)
+  fields={k:getattr(b,k) for k in ('actual_total','freight','extra_cost') if k in b.model_fields_set and (k=='actual_total' or getattr(b,k) is not None)}
+  if fields:
+   number=order_number(lines[0]);price=db.get(DocumentPrice,number)
+   before={k:getattr(price,k) if price else (None if k=='actual_total' else Decimal(0)) for k in fields}
+   if before!=fields:
+    if not price:price=DocumentPrice(document_number=number);db.add(price)
+    for k,v in fields.items():setattr(price,k,v)
+    db.add(Event(request_id=str(uuid5(b.request_id,'actual-price')),order_id=lines[0].id,actor=actor(),kind='price_updated',detail={'before':{k:str(v) if v is not None else None for k,v in before.items()},'after':{k:str(v) if v is not None else None for k,v in fields.items()}}))
   audit(db,'purchase_document_update',str(b.request_id),{'anchor':pk,'request':payload,'response':result})
   return result
 

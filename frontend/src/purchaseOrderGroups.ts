@@ -13,12 +13,12 @@ export function groupPurchaseOrders(lines: Record<string, any>[]) {
   return [...documents].map(([number, items]) => {
     const quantity = sum(items, 'quantity'), planned = sum(items, 'planned_quantity')
     return {
-      number, items, quantity, received: sum(items, 'received'),
+      number, items, quantity, actual_total:items[0]?.actual_total??null, received: sum(items, 'received'),
       planned_quantity: planned,
       planning_status: planned >= quantity && quantity > 0 ? '已计划' : planned > 0 ? '部分已计划' : '',
       products:[...new Map(items.map(i=>[i.product_id,i])).values()],
       stores:unique(items.flatMap(i=>[i.store,...(i.allocations||[]).map((a:any)=>a.store)])),
-      received_value:amount(items,'received_value'),goods_value: amount(items, 'goods_value'), extra_cost: amount(items, 'extra_cost'),
+      received_value:amount(items,'received_value'),goods_value: amount(items, 'goods_value'), extra_cost: amount(items, 'extra_cost')+Number(items[0]?.document_extra_cost||0), freight:Number(items[0]?.freight||0),
       suppliers: unique(items.map(i => i.supplier)), warehouses: unique(items.map(i => i.warehouse_name)),
       expected_dates: unique(items.map(i => i.expected_date)), statuses: unique(items.map(i => i.status)),
       plan_batch_codes: unique(items.flatMap(i => i.plan_batch_codes || [])),

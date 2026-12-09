@@ -73,3 +73,11 @@ class PurchaseEvent(Base):
  kind=Column(String(20),nullable=False)
  detail=Column(JSONB,nullable=False)
  created_at=Column(DateTime(timezone=True),nullable=False,default=now)
+
+class PurchaseDocumentPrice(Base):
+ __tablename__='purchase_document_prices'
+ document_number=Column(String(40),primary_key=True)
+ actual_total=Column(Numeric(18,2),nullable=True)
+ freight=Column(Numeric(18,4),nullable=False,default=0,server_default='0')
+ extra_cost=Column(Numeric(18,4),nullable=False,default=0,server_default='0')
+ __table_args__=(CheckConstraint('(actual_total IS NULL OR actual_total >= 0) AND freight >= 0 AND extra_cost >= 0',name='ck_purchase_document_actual_total'),)
