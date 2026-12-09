@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {refreshUserNames} from './userNames'
 import CountryMultiSelect from './CountryMultiSelect.vue'
 import {asyncPage} from './asyncPage'
 import {useTableWidths} from './tableWidths'
@@ -196,7 +197,7 @@ async function retry(job:Job){try{await api('/sync/jobs/'+job.id+'/retry',{});El
 async function toggleAuto(value:string|number|boolean){try{await api('/sync/automatic',{enabled:!!value});options.auto_sync=!!value;ElMessage.success(value?'已开启每 5 分钟增量同步（全部店铺、已配置订单站点）':'已关闭自动同步；当前任务仍继续')}catch(e){options.auto_sync=!value;ElMessage.error((e as Error).message)}}
 function openSync(){form.stores=filters.store?[filters.store]:[...options.stores];form.markets=filters.marketplace?filters.marketplace.split(','):['DE','UK'];syncDialog.value=true}
 let timer:ReturnType<typeof setInterval>,polling=false
-onMounted(async()=>{try{const o=await api('/options');Object.assign(options,o,{markets:o.order_markets||o.markets});form.stores=[...options.stores]}catch(e){error.value=(e as Error).message}if(tab.value==='orders')await refresh();timer=setInterval(async()=>{if(polling)return;polling=true;try{const wasActive=activeJobs.value.length>0;await fetchJobs();if(activeJobs.value.length||wasActive||(tab.value==='orders'&&(orderSync.value?.active||orders.value.some(o=>o.estimate?.pending))))await loadOrders(true)}finally{polling=false}},8000)})
+onMounted(async()=>{void refreshUserNames().catch(()=>{});try{const o=await api('/options');Object.assign(options,o,{markets:o.order_markets||o.markets});form.stores=[...options.stores]}catch(e){error.value=(e as Error).message}if(tab.value==='orders')await refresh();timer=setInterval(async()=>{if(polling)return;polling=true;try{const wasActive=activeJobs.value.length>0;await fetchJobs();if(activeJobs.value.length||wasActive||(tab.value==='orders'&&(orderSync.value?.active||orders.value.some(o=>o.estimate?.pending))))await loadOrders(true)}finally{polling=false}},8000)})
 onUnmounted(()=>clearInterval(timer))
 
 const titles:Record<string,string>={home:'首页',todos:'待办事项',orders:'订单中心',listing:'Listing',fba:'FBA 货件',finance:'财务分析',users:'用户管理',products:'产品管理',warehouse:'仓库',logistics:'物流中心',settings:'设置',procurement:'采购管理',shipping:'发货计划',replenishment:'补货建议',advertising:'广告活动'}
@@ -264,7 +265,7 @@ async function logout(){try{await ElMessageBox.confirm('退出会清除本次会
       <el-button type="primary" native-type="submit" :icon="Search">查询</el-button><el-button @click="reset">重置</el-button><el-button :icon="Refresh" @click="refresh">刷新页面</el-button>
      <TableReset table-key="OrderRows/orders"/></form>
      <OrderRows :orders="orders" :loading="loading" :statuses="statuses" :names="names" @detail="detail" @calculate="calculatorOrder=$event" @sync="openSync"/>
-     <div class="table-footer"><span>下单时间按北京时间显示</span><AppPagination v-model:current-page="page" v-model:page-size="pageSize" :total="total" @change="fetchOrders"/></div>
+     <div class="table-footer"><AppPagination v-model:current-page="page" v-model:page-size="pageSize" :total="total" @change="fetchOrders"/></div>
     </section>
    </div>
    <div v-if="hasTab('home')" v-show="tab==='home'"><DashboardPanel :key="currentStore" :store="currentStore" :visible="tab==='home'" @navigate="navigate"/></div><div v-if="hasTab('todos') && can('todos')" v-show="tab==='todos'"><TodoPanel :active="tab==='todos'"/></div><div v-if="hasTab('users') && can('users')" v-show="tab==='users'"><UserPanel/></div><div v-if="hasTab('finance')" v-show="tab==='finance'"><FinancePanel :key="currentStore" :store="currentStore"/></div><div v-if="hasTab('fba')" v-show="tab==='fba'"><FbaPanel ref="fbaPanel" @open-shipping="openShipping" @open-invoice="openInvoice" :active="tab==='fba'" :target="fbaTarget" @settlement="openSettlement" @open-sta="openSta" :key="currentStore" :initial-store="currentStore"/></div>
@@ -279,7 +280,7 @@ async function logout(){try{await ElMessageBox.confirm('退出会清除本次会
    <div v-for="entry in opened.filter(t=>t.listingId)" :key="entry.key" v-show="tab===entry.key" :data-listing-tab="entry.listingId"><ListingPanel :listing-id="entry.listingId" :initial-store="entry.listingStore" :ref="el=>el?listingEditors.set(entry.key,el):listingEditors.delete(entry.key)" @back="backToListings(entry.key)" @listing-updated="listingPanel?.refresh()" @open-ads="openListingAds" @open-listing="openListing" @open-product="openListingProduct"/></div>
    <div v-if="hasTab('logistics')" v-show="tab==='logistics'"><LogisticsPanel :shipment="settlementTarget" @open-shipment="openShipment"/></div><div v-if="hasTab('settings')" v-show="tab==='settings'"><SettingsPanel/></div>
    <StaPanel v-for="t in opened.filter(x=>x.key.startsWith('sta-'))" :key="t.key" v-show="tab===t.key" :shipping-id="t.shippingId" :task-id="t.taskId" :active="tab===t.key" @created="staCreated(t,$event)" @completed="closeTab(t.key)"/>
-   <footer v-if="tab!=='advertising'&&!tab.startsWith('ads-')" class="page-footer"><span>Amazon ERP · 本地业务工作台</span><span>本地存储，按需同步</span></footer>
+
   </div>
  </main>
  

@@ -239,6 +239,8 @@ class User(Base):
     __tablename__='users'
     id=Column(Integer,primary_key=True)
     username=Column(String(64),nullable=False,unique=True)
+    name=Column(String(100),nullable=False,default='',server_default='')
+    email=Column(String(254),nullable=False,default='',server_default='')
     password_hash=Column(Text,nullable=False)
     is_admin=Column(Integer,nullable=False,default=0)
     active=Column(Integer,nullable=False,default=1)

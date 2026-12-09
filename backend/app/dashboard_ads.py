@@ -9,11 +9,12 @@ from .dashboard import router
 from .models import AdsProfile,Order,Item,Listing,now
 from .db import Session
 from .auth import require_store,allowed_stores
+from .list_filters import store_names
 from .listing_business import ZONES
 from . import exchange_rates
 
 def advertising_days(db,store,market,a,b,fx):
-    profiles=list(db.scalars(select(AdsProfile).where(AdsProfile.account==store)))
+    profiles=list(db.scalars(select(AdsProfile).where(AdsProfile.account.in_(store if isinstance(store,list) else [store]))))
     if market:profiles=[p for p in profiles if p.country==market or (market=='UK' and p.country=='GB')]
     if not profiles:return {},[]
     currencies={p.id:p.currency for p in profiles};result={}
@@ -53,7 +54,7 @@ def range_for(at,market,trend):
 
 @router.get('/trend')
 def trend_data(store:str,marketplace:str='',trend:str='7',currency:str='EUR'):
-    require_store(store)
+    stores=store_names(store)
     if marketplace and marketplace not in ZONES:raise HTTPException(422,'站点无效')
     if currency not in ['EUR','GBP','CNY']:raise HTTPException(422,'币种无效')
     at=now();a,b,monthly=range_for(at,marketplace,trend)
@@ -65,10 +66,10 @@ def trend_data(store:str,marketplace:str='',trend:str='7',currency:str='EUR'):
         day+=timedelta(days=1)
     with Session() as db:
         fx=exchange_rates.snapshot(db,currency)
-        ads,profiles=advertising_days(db,store,marketplace,min(a,overview_start)-timedelta(days=1),today+timedelta(days=1),fx)
+        ads,profiles=advertising_days(db,stores,marketplace,min(a,overview_start)-timedelta(days=1),today+timedelta(days=1),fx)
         local=func.date(func.timezone(case(ZONES,value=Order.marketplace,else_='Europe/Berlin'),Order.purchased_at))
         bucket=func.date(func.date_trunc('month',local)) if monthly else local
-        filters=[Order.store==store,Order.status.notin_(['CANCELLED','CANCELED']),Order.purchased_at<at,Order.purchased_at>=datetime.combine(a-timedelta(days=1),time.min,ZoneInfo('UTC')),local>=a,local<=b]
+        filters=[Order.store.in_(stores),Order.status.notin_(['CANCELLED','CANCELED']),Order.purchased_at<at,Order.purchased_at>=datetime.combine(a-timedelta(days=1),time.min,ZoneInfo('UTC')),local>=a,local<=b]
         if marketplace:filters.append(Order.marketplace==marketplace)
         for label,units in db.execute(select(bucket,func.sum(Order.quantity)).where(*filters).group_by(bucket)):
             key=str(label)[:7] if monthly else str(label)
@@ -112,12 +113,13 @@ def bestseller_rows(stores,period='today',marketplace='',q='',page=1,limit=100):
         return {'rows':[{**r,'image_url':images.get((r['store'],r['marketplace'],r['asin']))} for r in rows],'total':total,'page':page,'period':period}
 
 @router.get('/today-best')
-def today_best(page:int=Query(1,ge=1,le=10)):
-    return bestseller_rows(allowed_stores(),page=page)
+def today_best(page:int=Query(1,ge=1,le=10),store:str='',marketplace:str=''):
+    if marketplace and marketplace not in ZONES:raise HTTPException(422,'站点无效')
+    return bestseller_rows(store_names(store) if store else allowed_stores(),page=page,marketplace=marketplace)
 
 @router.get('/store-best')
 def store_best(store:str,marketplace:str='',period:str='30',q:str=Query('',max_length=200)):
-    require_store(store)
+    stores=store_names(store)
     if marketplace and marketplace not in ZONES:raise HTTPException(422,'站点无效')
     if period not in ('today','yesterday','7','30'):raise HTTPException(422,'畅销榜日期范围无效')
-    return bestseller_rows([store],period,marketplace,q,limit=10)
+    return bestseller_rows(stores,period,marketplace,q,limit=10)

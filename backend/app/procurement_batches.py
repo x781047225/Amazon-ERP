@@ -124,18 +124,21 @@ def logs(code:str,page:int=Query(1,ge=1),page_size:int=Query(100,ge=1,le=100)):
   return {'rows':result,'total':total+int(historical)}
 
 @router.get('/export')
-def export(view:str='plans',q:str='',store:str='',country:str='',channel:str='',warehouse_id:int|None=None,status:str=''):
+def export(view:str='plans',q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,status:str=''):
  from openpyxl import Workbook
  from openpyxl.styles import Font,PatternFill
  if view not in ('plans','orders'):raise HTTPException(422,'请选择采购计划或采购单')
  valid={'','pending','processed'} if view=='plans' else {'','pending_purchase','waiting','arrived','planned','partial_planned'}
  if status not in valid:raise HTTPException(422,'状态筛选无效')
- data=(list_plans if view=='plans' else list_orders)(grouped=True,q=q,store=store,country=country,channel=channel,warehouse_id=warehouse_id,status=status,page=1,page_size=10001)
+ data=(list_plans if view=='plans' else list_orders)(grouped=True,q=q,created_by=created_by,store=store,country=country,channel=channel,warehouse_id=warehouse_id,status=status,page=1,page_size=10001)
  if data['total']>10000:raise HTTPException(422,'导出超过10000张单据，请缩小筛选范围')
+ from .models import User
+ with Session() as db:names=dict(db.execute(select(User.username,User.name)).all())
+ def display_user(value):return names.get(value) or value
  wb=Workbook();ws=wb.active;ws.title='采购计划' if view=='plans' else '采购单'
  if view=='plans':
   from .procurement_links import listing_refs
-  entries=[r for batch in data['rows'] for r in batch['children']]
+  entries=[r for batch in data['rows'] for r in batch.get('visible_children',batch['children'])]
   with Session() as db:refs=listing_refs(db,[(r['product_id'],r['store']) for r in entries])
   groups={}
   for r in entries:groups.setdefault(r['name'],[]).append(r)
@@ -146,10 +149,10 @@ def export(view:str='plans',q:str='',store:str='',country:str='',channel:str='',
    for pair in dict.fromkeys((r['product_id'],r['store']) for r in items):links+=refs.get(pair,[])
    def link_text(key):return '\n'.join(dict.fromkeys(f"{l['store']}: {l[key]}" for l in links if l[key]))
    states={'已处理' if r['status']=='processed' else '未处理' for r in items}
-   ws.append([name,joined(items,'code'),sum(r['quantity'] for r in items),joined(items,'store'),link_text('sku'),link_text('fnsku'),joined(items,'warehouse_name'),joined(items,'batch_code'),joined(items,'created_by'),joined(items,'buyer'),' / '.join(sorted(states)),joined(items,'order_number'),joined(items,'created_at'),joined(items,'note')])
+   ws.append([name,joined(items,'code'),sum(r['quantity'] for r in items),joined(items,'store'),link_text('sku'),link_text('fnsku'),joined(items,'warehouse_name'),joined(items,'batch_code'),' / '.join(dict.fromkeys(display_user(r['created_by']) for r in items if r['created_by'])),' / '.join(dict.fromkeys(display_user(r['buyer']) for r in items if r['buyer'])),' / '.join(sorted(states)),joined(items,'order_number'),joined(items,'created_at'),joined(items,'note')])
  else:
-  ws.append(['采购单号','计划批次','标品编码','品名','供应商','收货仓库','预计到货','计划采购量','单价','到货量','价格','其他费用','已计划数量','未计划数量','状态'])
-  for r in data['rows']:ws.append([r['number'],' / '.join(r['plan_batch_codes']),r['code'],r['name'],r['supplier'],r['warehouse_name'],str(r['expected_date']),r['quantity'],r['unit_cost'],r['received'],r['goods_value'],r['extra_cost'],r['planned_quantity'],r['unplanned_quantity'],r['status']])
+  ws.append(['采购单号','计划批次','标品编码','品名','供应商','收货仓库','预计到货','计划采购量','单价','到货量','价格','其他费用','已计划数量','未计划数量','状态','创建人'])
+  for r in (r for r in data['rows'] if r.get('matched',True)):ws.append([r['number'],' / '.join(r['plan_batch_codes']),r['code'],r['name'],r['supplier'],r['warehouse_name'],str(r['expected_date']),r['quantity'],r['unit_cost'],r['received'],r['goods_value'],r['extra_cost'],r['planned_quantity'],r['unplanned_quantity'],r['status'],display_user(r['created_by'])])
  for row in ws:
   for cell in row:
    if isinstance(cell.value,str):cell.data_type='s'  # Treat user-entered values as text, never Excel formulas.

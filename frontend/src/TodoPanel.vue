@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {displayUser} from './userNames'
 import {computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {api,can,session} from './session'
@@ -130,11 +131,11 @@ onUnmounted(()=>{alive=false;seq++;detailRequest++;completionSeq++;window.remove
  </el-dialog>
  <el-drawer v-model="detailOpen" title="待办详情" size="min(820px, 96vw)" :before-close="closeDetail" :close-on-click-modal="false" destroy-on-close><div v-loading="detailBusy">
   <el-alert v-if="actionError" :title="actionError" type="error" :closable="false"/>
-  <template v-if="detail"><h2 class="todo-detail-title">{{detail.title}}</h2><div class="todo-detail-meta"><span v-if="detail.store||detail.marketplace">{{detail.store||'未指定店铺'}} / {{marketLabel(detail.marketplace)}}</span><el-tag :type="priorityColors[detail.priority]">{{priorities[detail.priority]}}优先级</el-tag><el-tag :type="colors[detail.status]">{{labels[detail.status]}}</el-tag><el-tag v-if="detail.overdue" type="danger">已逾期</el-tag><span>{{detail.creator}} 发起 → {{detail.assignee}} 负责</span><span>截止 {{format(detail.deadline)}}（北京时间）</span><span v-if="detail.cc_users?.length">抄送：{{detail.cc_users.map((u:any)=>u.username).join('、')}}（可查看和留言）</span></div>
+  <template v-if="detail"><h2 class="todo-detail-title">{{detail.title}}</h2><div class="todo-detail-meta"><span v-if="detail.store||detail.marketplace">{{detail.store||'未指定店铺'}} / {{marketLabel(detail.marketplace)}}</span><el-tag :type="priorityColors[detail.priority]">{{priorities[detail.priority]}}优先级</el-tag><el-tag :type="colors[detail.status]">{{labels[detail.status]}}</el-tag><el-tag v-if="detail.overdue" type="danger">已逾期</el-tag><span>{{displayUser(detail.creator)}} 发起 → {{detail.assignee}} 负责</span><span>截止 {{format(detail.deadline)}}（北京时间）</span><span v-if="detail.cc_users?.length">抄送：{{detail.cc_users.map((u:any)=>u.username).join('、')}}（可查看和留言）</span></div>
    <div class="todo-conversation" aria-label="事项对话记录">
     <article v-for="event in detail.events" :key="event.id" class="todo-message" :class="{mine:event.actor_id===session?.id}">
-     <div class="todo-message-avatar">{{event.actor.slice(0,1).toUpperCase()}}</div>
-     <div class="todo-message-content"><div class="todo-message-meta"><b>{{event.actor}}</b><time>{{format(event.created_at)}}</time><el-tag size="small" :type="colors[event.status]">{{actions[event.action]}}</el-tag></div>
+     <div class="todo-message-avatar">{{displayUser(event.actor).slice(0,1).toUpperCase()}}</div>
+     <div class="todo-message-content"><div class="todo-message-meta"><b>{{displayUser(event.actor)}}</b><time>{{format(event.created_at)}}</time><el-tag size="small" :type="colors[event.status]">{{actions[event.action]}}</el-tag></div>
       <div class="todo-bubble"><template v-if="event.action==='create'"><b>事件详情</b><p class="todo-prose">{{detail.initial_description??detail.description}}</p><b>处理要求 / 验收标准</b><p class="todo-prose">{{detail.initial_instructions??detail.instructions}}</p></template><p v-else-if="event.note" class="todo-prose">{{event.note}}</p><span v-else class="metrics-note">{{actions[event.action]}}</span><TodoImages v-if="event.images.length" :model-value="event.images" readonly/></div>
      </div>
     </article>

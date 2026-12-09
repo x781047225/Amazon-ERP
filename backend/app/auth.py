@@ -3,7 +3,7 @@ import hashlib,hmac,secrets,re,os
 from contextvars import ContextVar
 from datetime import timedelta
 from fastapi import APIRouter,HTTPException,Request,Response,Query
-from pydantic import BaseModel,Field
+from pydantic import BaseModel,Field,field_validator
 from sqlalchemy import select,delete,event
 from sqlalchemy.orm import Session as OrmSession,with_loader_criteria
 from sqlalchemy.exc import IntegrityError
@@ -37,7 +37,7 @@ def public_user(u,current=None):
     from .permissions import grants
     access=grants(u.id)
     allowed=list(STORE_NAMES) if u.is_admin else [s for s in u.stores if s in STORE_NAMES]
-    return {**access,'warehouse_ids':u.warehouse_ids or [],'id':u.id,'username':u.username,'is_admin':bool(u.is_admin),'active':bool(u.active),'stores':allowed,'default_store':u.default_store if u.default_store in allowed else next(iter(allowed),''),'current_store':current if current in allowed else u.default_store if u.default_store in allowed else next(iter(allowed),'')}
+    return {**access,'warehouse_ids':u.warehouse_ids or [],'id':u.id,'username':u.username,'name':u.name,'email':u.email,'is_admin':bool(u.is_admin),'active':bool(u.active),'stores':allowed,'default_store':u.default_store if u.default_store in allowed else next(iter(allowed),''),'current_store':current if current in allowed else u.default_store if u.default_store in allowed else next(iter(allowed),'')}
 def resolve_session(request):
     raw=request.cookies.get(COOKIE,'')
     if not raw:return None
@@ -189,7 +189,25 @@ def change_store(body:StoreChoice,request:Request):
         if not s:raise HTTPException(401,'请重新登录')
         s.current_store=body.store
     return {**principal.get(),'current_store':body.store}
+@router.get('/auth/user-names')
+def user_names():
+    if not principal.get():raise HTTPException(401,'请先登录')
+    # A display-only directory: never expose contact details or access settings here.
+    with Session() as db:return {username:name for username,name in db.execute(select(m.User.username,m.User.name)) if name}
+
 class UserConfig(BaseModel):
+    name:str=Field(default='',max_length=100)
+    email:str=Field(default='',max_length=254)
+    @field_validator('name','email',mode='before')
+    @classmethod
+    def trim_profile(cls,value):return value.strip() if isinstance(value,str) else value
+    @field_validator('email')
+    @classmethod
+    def valid_email(cls,value):
+        import re
+        if value and not re.fullmatch(r"[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+",value):raise ValueError('邮箱格式不正确')
+        return value
+
     stores:list[str]=Field(min_length=1,max_length=20)
     default_store:str
     active:bool=True
@@ -215,7 +233,7 @@ def create_user(body:NewUser):
     actor=require_admin();validate_config(body)
     try:
         with Session.begin() as db:
-            u=m.User(username=body.username.lower(),password_hash=hash_password(body.password),warehouse_ids=list(set(body.warehouse_ids)),stores=list(dict.fromkeys(body.stores)),default_store=body.default_store,active=int(body.active),is_admin=0);db.add(u);db.flush()
+            u=m.User(username=body.username.lower(),name=body.name,email=body.email,password_hash=hash_password(body.password),warehouse_ids=list(set(body.warehouse_ids)),stores=list(dict.fromkeys(body.stores)),default_store=body.default_store,active=int(body.active),is_admin=0);db.add(u);db.flush()
             from .access import assign
             assign(db,u,body.role_ids);db.flush()
             db.add(m.AccessAudit(actor=actor['username'],action='create_user',target=u.username,detail={'stores':u.stores,'default_store':u.default_store,'warehouse_ids':u.warehouse_ids,'role_ids':body.role_ids}));result={**public_user(u),'roles':[{'id':i} for i in body.role_ids]}
@@ -231,6 +249,8 @@ def settings(pk:int,body:UserConfig):
         if u.is_admin and not body.active:raise HTTPException(422,'管理员账号不能停用')
         from .access import assign
         assign(db,u,body.role_ids);db.flush()
+        for field in ('name','email'):
+            if field in body.model_fields_set:setattr(u,field,getattr(body,field))
         u.warehouse_ids=list(set(body.warehouse_ids));u.stores=list(dict.fromkeys(body.stores));u.default_store=body.default_store;u.active=int(body.active)
         db.execute(delete(m.LoginSession).where(m.LoginSession.user_id==pk))
         db.add(m.AccessAudit(actor=actor['username'],action='set_access',target=u.username,detail={'stores':u.stores,'default_store':u.default_store,'active':u.active,'warehouse_ids':u.warehouse_ids,'role_ids':body.role_ids}))

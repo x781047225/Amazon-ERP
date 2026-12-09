@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {displayUser} from './userNames'
 import {operationSource} from './operationSource'
 import {computed,ref,watch,onUnmounted} from 'vue'
 const props=defineProps<{change?:{before:unknown,after:unknown,changed_at:string,actor?:string,source?:string},currency?:string,field?:string}>()
@@ -20,7 +21,7 @@ function value(v:unknown){
 </script>
 <template>
  <el-tooltip v-if="visible&&change" placement="top">
-  <template #content><div>修改人：{{change.actor||'历史记录未保存'}}</div><div v-if="change.source">来源：{{operationSource(change.source)}}</div><div>最近修改：{{time}}（北京时间）</div><div>从 {{value(change.before)}} 修改为 {{value(change.after)}}</div></template>
+  <template #content><div>修改人：{{displayUser(change.actor)||'历史记录未保存'}}</div><div v-if="change.source">来源：{{operationSource(change.source)}}</div><div>最近修改：{{time}}（北京时间）</div><div>从 {{value(change.before)}} 修改为 {{value(change.after)}}</div></template>
   <span class="ads-recent-change" tabindex="0" aria-label="最近24小时内已修改">*</span>
  </el-tooltip>
 </template>

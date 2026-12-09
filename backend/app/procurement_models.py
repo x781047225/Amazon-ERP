@@ -38,7 +38,7 @@ class PurchaseOrder(Base):
  pending_lot_id=Column(Integer,ForeignKey('local_stock_lots.id'))
  revision=Column(Integer,nullable=False,default=1)
  created_at=Column(DateTime(timezone=True),nullable=False,default=now)
- updated_at=Column(DateTime(timezone=True),nullable=False,default=now)
+ updated_at=Column(DateTime(timezone=True),nullable=False,default=now,onupdate=now)
  __table_args__=(CheckConstraint("quantity > 0 AND received >= 0 AND received <= quantity AND unit_cost >= 0 AND extra_cost >= 0",name='ck_purchase_order_values'),CheckConstraint("(status='pending_purchase' AND received=0) OR (status='waiting' AND received<quantity) OR (status='arrived' AND received=quantity)",name='ck_purchase_order_state'))
 def plan_creator():
  from .auth import principal
@@ -63,6 +63,7 @@ class PurchasePlan(Base):
  source_ref=Column(String(200))
  revision=Column(Integer,nullable=False,default=1)
  created_at=Column(DateTime(timezone=True),nullable=False,default=now)
+ updated_at=Column(DateTime(timezone=True),nullable=False,default=now,onupdate=now)
  __table_args__=(CheckConstraint("quantity > 0 AND country IN ('UK','DE') AND channel IN ('air','truck','sea')",name='ck_purchase_plan_values'),Index('ix_purchase_plan_pair','product_id','warehouse_id'))
 class PurchaseEvent(Base):
  __tablename__='purchase_events'

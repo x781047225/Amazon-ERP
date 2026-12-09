@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import {nextTick} from 'vue'
-const props=defineProps<{currentPage:number,pageSize:number,total:number}>()
+import {nextTick,ref} from 'vue'
+import {usePageListChrome} from './pageListChrome'
+const props=defineProps<{currentPage:number,pageSize:number,total:number,embedded?:boolean}>()
+const paginationRoot=ref<HTMLElement>()
+usePageListChrome(paginationRoot,()=>!!props.embedded)
 const emit=defineEmits<{'update:currentPage':[number],'update:pageSize':[number],change:[]}>()
 let pending=false,resetting=false
 function changed(){
@@ -20,7 +23,7 @@ function setSize(value:number){
 </script>
 
 <template>
- <div class="app-pagination">
+ <div ref="paginationRoot" class="app-pagination">
   <el-pagination :current-page="currentPage" :page-size="pageSize" :total="total"
    :page-sizes="[25,50,100]" :pager-count="7" layout="total, sizes, prev, pager, next"
    @update:current-page="setPage" @update:page-size="setSize"/>

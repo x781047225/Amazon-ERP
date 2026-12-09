@@ -156,11 +156,12 @@ def finalize(value):
     return {k:str(v.quantize(Decimal('.01'))) if isinstance(v,Decimal) else v for k,v in d.items()}
 
 def calculate(db, store, market, start, end, currency, at, today=False):
+    stores=store if isinstance(store,list) else [store]
     fx=exchange_rates.snapshot(db,currency)
     days={str(start+timedelta(days=i)):empty_day(str(start+timedelta(days=i))) for i in range((end-start).days+1)}
     starts,_=boundaries(at,'today')
     day=local_day(Order.purchased_at,Order.marketplace)
-    filters=[Order.store==store,Order.status.notin_(['CANCELLED','CANCELED']),Order.purchased_at<at]
+    filters=[Order.store.in_(stores),Order.status.notin_(['CANCELLED','CANCELED']),Order.purchased_at<at]
     filters += [Order.purchased_at>=case(starts,value=Order.marketplace)] if today else [day>=start,day<=end]
     if market:filters.append(Order.marketplace==market)
     orders=list(db.scalars(select(Order).where(*filters)))
@@ -176,14 +177,14 @@ def calculate(db, store, market, start, end, currency, at, today=False):
             if value is None:d[missing]+=1
             else:d[field]+=Decimal(value)
     t=FinanceTransaction;day=local_day(t.posted_at,t.marketplace)
-    filters=[t.store==store,t.status=='RELEASED',t.posted_at<at]
+    filters=[t.store.in_(stores),t.status=='RELEASED',t.posted_at<at]
     filters += [t.posted_at>=case(starts,value=t.marketplace,else_=starts['DE'])] if today else [day>=start,day<=end]
     if market:filters.append(t.marketplace==market)
     records=db.execute(select(t,category_expression()).where(*filters)).all()
     categories={r.id:c for r,c in records}
     # Business identifiers are only unique within an order and market.
     groups=defaultdict(list)
-    for r,_ in records:groups[(r.order_id,r.marketplace)].append(r)
+    for r,_ in records:groups[(r.store,r.order_id,r.marketplace)].append(r)
     rows=[r for group in groups.values() for r in canonical(group)]
     enriched=enrich(db,[r for r in rows if categories[r.id] in ('sales','refund')],categories,fx)
     compositions={'income':defaultdict(lambda:ZERO),'expense':defaultdict(lambda:ZERO)}
@@ -216,7 +217,7 @@ def calculate(db, store, market, start, end, currency, at, today=False):
     # Freight is an expense of the local settlement date, not per-unit product estimates.
     from .operations_models import LogisticsSettlement
     freight_day=func.date(func.timezone('Asia/Shanghai',LogisticsSettlement.settled_at))
-    freight_filters=[LogisticsSettlement.store==store,LogisticsSettlement.status=='settled',
+    freight_filters=[LogisticsSettlement.store.in_(stores),LogisticsSettlement.status=='settled',
                      LogisticsSettlement.settled_at<at]
     freight_filters += [LogisticsSettlement.settled_at>=min(starts.values())] if today else [freight_day>=start,freight_day<=end]
     for freight in db.scalars(select(LogisticsSettlement).where(*freight_filters)):
@@ -245,7 +246,8 @@ def calculate(db, store, market, start, end, currency, at, today=False):
 
 @router.get('/financials')
 def financials(store:str,marketplace:str='',currency:str='EUR',period:str='yesterday',start:date|None=None,end:date|None=None,refresh:bool=False):
-    require_store(store)
+    from .list_filters import store_names
+    stores=store_names(store)
     if marketplace and marketplace not in ZONES:raise HTTPException(422,'站点无效')
     if currency not in ('EUR','GBP','CNY'):raise HTTPException(422,'币种无效')
     at=now();a,b=window(period,start,end,marketplace,at)
@@ -253,14 +255,14 @@ def financials(store:str,marketplace:str='',currency:str='EUR',period:str='yeste
     dates=tuple((m,at.astimezone(ZoneInfo(z)).date()) for m,z in ZONES.items() if not marketplace or m==marketplace) if today else ()
     if today:a,b=min(d for _,d in dates),max(d for _,d in dates)
     # Different markets can cross midnight independently, even within a cached request.
-    key=(store,marketplace,currency,a,b,today,dates)
+    key=(tuple(sorted(stores)),marketplace,currency,a,b,today,dates)
     # A short cache shares overlapping cards without computing every historical preset.
     with _cache_lock:
         lock=_locks[key]
     with lock:
         saved=_cache.get(key)
         if not refresh and saved and monotonic()-saved[0]<120:return saved[1]
-        with Session() as db:result=calculate(db,store,marketplace,a,b,currency,at,today=today)
+        with Session() as db:result=calculate(db,stores,marketplace,a,b,currency,at,today=today)
         with _cache_lock:
             if len(_cache)>=64:
                 oldest=min(_cache,key=lambda k:_cache[k][0]);_cache.pop(oldest,None)
@@ -269,13 +271,34 @@ def financials(store:str,marketplace:str='',currency:str='EUR',period:str='yeste
 
 @router.get('/shell')
 def shell(store:str,marketplace:str='',currency:str='EUR'):
-    require_store(store)
+    from .list_filters import store_names
+    stores=store_names(store)
     if marketplace and marketplace not in ZONES:raise HTTPException(422,'站点无效')
     if currency not in ('EUR','GBP','CNY'):raise HTTPException(422,'币种无效')
     with Session() as db:
-        q=select(Listing.listing_data['issues'],Listing.catalog_error).where(Listing.store==store)
+        q=select(Listing.listing_data['issues'],Listing.catalog_error).where(Listing.store.in_(stores))
         if marketplace:q=q.where(Listing.marketplace==marketplace)
         listings=list(db.execute(q));fx=exchange_rates.snapshot(db,currency)
-        failed=sum(db.scalar(select(func.count()).select_from(model).where(model.store==store,model.status=='failed')) for model in (SyncJob,FbaJob,FinanceJob))
-        return {'fx':{k:v for k,v in fx.items() if k!='rates'},'inventory':inventory_snapshot(db,store,marketplace)[0],
+        failed=sum(db.scalar(select(func.count()).select_from(model).where(model.store.in_(stores),model.status=='failed')) for model in (SyncJob,FbaJob,FinanceJob))
+        return {'fx':{k:v for k,v in fx.items() if k!='rates'},'inventory':combined_inventory(db,stores,marketplace),
                 'todos':{'listing_errors':sum(any(i.get('severity')=='ERROR' for i in issues or []) for issues,_ in listings),'missing_catalog':sum(bool(e) for _,e in listings),'failed_syncs':failed}}
+
+
+def combined_inventory(db,stores,marketplace):
+    snapshots=[inventory_snapshot(db,store,marketplace)[0] for store in stores]
+    if len(snapshots)==1:return snapshots[0]
+    def totals(rows):
+        keys=('available','in_stock','shipped','receiving','transfer','processing','total')
+        return {k:sum(r[k] for r in rows) if rows and all(r.get(k) is not None for r in rows) else None for k in keys}
+    groups=[]
+    for region in ('UK','EU'):
+        entries=[g for s in snapshots for g in s['groups'] if g['region']==region]
+        if entries:groups.append(dict(region=region,**totals(entries),records=sum(g['records'] for g in entries),unknown_fields=sum(g['unknown_fields'] for g in entries)))
+    return dict(totals=totals([s['totals'] for s in snapshots]),groups=groups,
+        sync_status='running' if any(s['sync_status'] in ('queued','running') for s in snapshots) else 'idle',
+        sync_error='；'.join(s['sync_error'] for s in snapshots if s['sync_error']) or None,
+        note='所选店铺分别去重后汇总；不同店铺的相同 SKU 不合并去重。',
+        stale=any(s['stale'] for s in snapshots),approximate=not bool(marketplace),
+        records=sum(s['records'] for s in snapshots),unavailable_listing_rows=sum(s['unavailable_listing_rows'] for s in snapshots),
+        covered_markets=sorted({m for s in snapshots for m in s['covered_markets']}),
+        as_of=min((s['as_of'] for s in snapshots if s['as_of']),default=None))

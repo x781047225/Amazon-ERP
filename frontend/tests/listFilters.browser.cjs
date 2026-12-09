@@ -1,0 +1,50 @@
+const {chromium,expect}=require('@playwright/test');
+(async()=>{const browser=await chromium.launch({headless:true,channel:'chrome'});try{
+const page=await browser.newPage({viewport:{width:1600,height:1000}}),errors=[],requests=[];
+page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(10000);
+const child=(id,code='TARGET')=>({id,product_id:id,code,name:code,store:'DemoStoreA',country:'UK',channel:'air',warehouse_id:1,warehouse_name:'Demo warehouse',quantity:10,revision:1,status:'pending',created_at:'2026-12-09T01:00:00Z',updated_at:'2026-12-09T02:00:00Z',buyer:'',created_by:'tester',note:'',shipping_quantity:0});
+const batch=(id,filtered=false)=>{const a=child(id*2),b=child(id*2+1,'OTHER');const products=[a,b].map(c=>({...c,children:[c],routes:{UK_air:10}}));return {id:'PP'+id,batch_code:'PP'+id,children:[a,b],products,visible_children:filtered?[a]:[a,b],visible_products:filtered?products.slice(0,1):products,visible_quantity:filtered?10:20,quantity:20,editable:true,product_count:2,created_at:a.created_at,updated_at:a.updated_at}};
+const ship=id=>({id,number:'PL'+id,store:'DemoStoreA',country:'UK',channel:'air',warehouse_id:1,warehouse_name:'Demo warehouse',quantity:20,visible_quantity:10,packed:0,boxes:0,remaining:20,items:[child(id*2),child(id*2+1,'OTHER')],visible_items:[{...child(id*2),original_index:0}],status:'pending',workflow_status:'pending',inventory_status:'unlocked',source:'manual',source_refs:{},created_at:'2026-12-09T01:00:00Z',updated_at:'2026-12-09T02:00:00Z',ship_date:'2026-12-10',revision:1});
+await page.route('**/api/**',async route=>{const req=route.request(),u=new URL(req.url());requests.push(u.pathname+'?'+u.searchParams);if(req.method()!=='GET')throw Error('Unexpected write');let json={};
+if(u.pathname.endsWith('/options'))json={stores:['DemoStoreA','DemoStoreB'],warehouses:[{id:1,name:'Warehouse A',store:'DemoStoreA'},{id:2,name:'Warehouse B',store:'DemoStoreB'}],countries:{UK:'英国',DE:'德国'},channels:{air:'空派',sea:'海运'},buyers:[],states:{pending_purchase:'待采购'}};
+else if(u.pathname==='/api/procurement/plans'){const q=u.searchParams.get('q'),rows=q==='empty'?[]:q?[batch(1,true)]:Array.from({length:25},(_,i)=>batch(i+1));json={rows,total:q==='empty'?0:q?1:30,summary:{documents:q==='empty'?0:q?1:30,quantity:q==='empty'?0:q?10:600,goods_value:q==='empty'?0:q?20:1200}}}
+else if(u.pathname==='/api/settings/stores')json=[];
+else if(u.pathname==='/api/warehouse/options')json={warehouses:[]};
+else if(u.pathname==='/api/procurement/orders')json={rows:[],total:0,summary:{documents:0,quantity:0,received:0,goods_value:0,calculated_total:0,actual_total:0,priced_documents:0,unpriced_documents:0}};
+else if(u.pathname==='/api/shipping')json={rows:u.searchParams.get('q')==='empty'?[]:[ship(1)],total:1,counts:{all:1,pending:1},summary:{documents:1,quantity:10,packed:0,boxes:0}};
+else if(u.pathname==='/api/dashboard/shell')json={inventory:{totals:{total:0,in_stock:0,shipped:0},groups:[],sync_status:'idle',note:''},todos:{}};
+else if(u.pathname==='/api/dashboard/trend')json={trend:{points:[],complete:true},ads:{}};
+else if(u.pathname==='/api/dashboard/financials')json={summary:{units:0,sales:0},composition:{income:{rows:[],total:0},expense:{rows:[],total:0}},points:[],start:'2026-12-01',end:'2026-12-08'};
+else if(u.pathname==='/api/dashboard/today-best')json={rows:[{asin:'TODAY-'+(u.searchParams.get('page')||'1'),store:'DemoStoreB',marketplace:'DE',units:12,title:'Global bestseller'}],total:20};
+else if(u.pathname.startsWith('/api/dashboard/'))json={rows:[],total:0};
+else if(u.pathname.startsWith('/api/document-tags/'))json={rows:{}};
+else if(u.pathname==='/api/shipping/label-profiles')json={rows:[]};
+else throw Error('Unexpected API '+u.pathname);
+await route.fulfill({json});});
+await page.goto('http://127.0.0.1:5174/tests/listFilters.html');await expect(page.locator('[data-width-key="ProcurementPanel/table-1"] > .el-table__inner-wrapper > .el-table__body-wrapper tr.el-table__row')).toHaveCount(25);
+await page.locator('.main').evaluate(e=>e.scrollTop=450);await page.waitForTimeout(100);
+const header=page.locator('[data-width-key="ProcurementPanel/table-1"] > .el-table__inner-wrapper > .el-table__header-wrapper');const rect=await header.boundingBox();const filterRect=await page.locator('.erp-page-filter').boundingBox();expect(Math.abs(rect.y-(46+filterRect.height))).toBeLessThan(2);
+await page.screenshot({path:'../docs/list-sticky-header.png'});
+await page.locator('.main').evaluate(e=>e.scrollTop=0);
+const input=page.getByPlaceholder('搜索批次号 / 标品编码 / 中文品名');await input.fill('TARGET');await input.press('Enter');await expect(page.locator('.erp-page-summary')).toContainText('10');
+await page.getByRole('button',{name:'PP1',exact:true}).click();await expect(page.locator('.plan-details')).toContainText('TARGET');await expect(page.locator('.plan-details')).not.toContainText('OTHER');
+await page.getByRole('button',{name:'PP1',exact:true}).click();const footer=page.locator('.document-list-bottom .app-pagination');const before=await footer.boundingBox();expect(before.y).toBeGreaterThan(750);
+await input.fill('empty');await input.press('Enter');await expect(page.locator('.el-table__empty-text')).toBeVisible();const after=await footer.boundingBox();expect(Math.abs(before.y-after.y)).toBeLessThan(3);
+for(const name of ['采购店铺筛选','采购国家筛选','采购渠道筛选','采购仓库筛选']){await page.getByRole('combobox',{name,exact:true}).locator('xpath=ancestor::div[contains(@class,"el-select__wrapper")][1]').click();const options=page.locator('.el-select-dropdown:visible .el-select-dropdown__item');await expect(options.first()).toBeVisible();for(let i=0;i<await options.count();i++){if(!(await options.nth(i).getAttribute('class')).includes('is-selected'))await options.nth(i).click()}await page.keyboard.press('Escape');await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0)}
+
+await expect.poll(()=>requests.some(u=>u.includes('store=DemoStoreA%2CDemoStoreB')&&u.includes('country=UK%2CDE')&&u.includes('channel=air%2Csea')&&u.includes('warehouse_id=1%2C2'))).toBe(true);
+await page.screenshot({path:'../docs/list-filters-empty.png'});
+await page.goto('http://127.0.0.1:5174/tests/listFilters.html?panel=shipping');await expect(page.getByLabel('发货筛选结果统计')).toContainText('10');await expect(page.getByRole('combobox',{name:'发货店铺筛选'})).toBeVisible();expect((await page.locator('.document-list-bottom .app-pagination').boundingBox()).y).toBeGreaterThan(750);
+await page.goto('http://127.0.0.1:5174/tests/listFilters.html?panel=home');await expect(page.locator('.today-best')).toContainText('TODAY-1');await page.locator('.today-best .el-pager li').filter({hasText:/^2$/}).click();await expect(page.locator('.today-best')).toContainText('TODAY-2');const todayRequests=()=>requests.filter(u=>u.startsWith('/api/dashboard/today-best?'));const beforeFilters=todayRequests().length;const home=page.getByRole('combobox',{name:'首页店铺筛选'});await home.focus();await home.press('ArrowDown');await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').filter({hasText:'DemoStoreB'}).click();await page.keyboard.press('Escape');
+for(const endpoint of ['shell','financials','trend','store-best'])await expect.poll(()=>requests.some(u=>u.startsWith('/api/dashboard/'+endpoint+'?')&&u.includes('store=DemoStoreA%2CDemoStoreB'))).toBe(true);
+await page.locator('.dashboard-toolbar .el-select').nth(1).click();await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').filter({hasText:'英国'}).click();
+await expect.poll(()=>requests.some(u=>u.startsWith('/api/dashboard/store-best?')&&u.includes('marketplace=UK'))).toBe(true);
+await page.getByRole('combobox',{name:'展示币种'}).focus();await page.getByRole('combobox',{name:'展示币种'}).press('ArrowDown');await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').filter({hasText:'人民币 CNY'}).click();
+await expect.poll(()=>requests.some(u=>u.startsWith('/api/dashboard/shell?')&&u.includes('currency=CNY'))).toBe(true);
+expect(todayRequests().length).toBe(beforeFilters);await expect(page.locator('.today-best')).toContainText('TODAY-2');
+await page.locator('.today-best').getByRole('button',{name:'刷新列表'}).click();await expect.poll(()=>todayRequests().length).toBe(beforeFilters+1);
+expect(todayRequests().every(u=>!u.includes('store=')&&!u.includes('marketplace=')&&!u.includes('currency='))).toBe(true);
+await page.goto('http://127.0.0.1:5174/tests/listFilters.html?panel=settings&operator');await expect(page.getByRole('button',{name:'添加店铺',exact:true})).toBeDisabled();await expect(page.getByText('仅管理员可添加店铺', {exact:true})).toBeVisible();
+await page.goto('http://127.0.0.1:5174/tests/listFilters.html?panel=settings');await page.locator('.el-radio-button').filter({hasText:'店铺授权管理'}).click();await page.getByRole('button',{name:'添加店铺',exact:true}).click();await expect(page.getByRole('dialog',{name:'添加店铺',exact:true})).toBeVisible();await page.getByRole('button',{name:'取消',exact:true}).click();
+expect(errors).toEqual([]);console.log('PASS: sticky headers, matched detail, fixed footer at empty results, four multi-selects, multi-store home requests; today ranking independent of store, country and currency with pagination preserved; no writes.');
+}finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

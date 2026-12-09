@@ -75,10 +75,10 @@
 .content.compact-content .el-table td .cell:has(>.el-checkbox){text-overflow:clip;padding-left:8px;padding-right:8px}
 
 /* Purchase actions share the filter row; child grids are visually subordinate. */
-.content.compact-content .purchase-filters{flex-wrap:nowrap;overflow-x:auto}
-.content.compact-content .purchase-filters>.el-input{flex:0 0 250px;min-width:250px;width:250px}
-.content.compact-content .purchase-filters>.el-select{flex:0 0 115px;width:115px}
-.content.compact-content .purchase-filters>.el-button{flex-shrink:0;margin-left:0}
+.content.compact-content .purchase-filters{flex-wrap:nowrap;overflow-x:auto;gap:6px}
+.content.compact-content .purchase-filters>.el-input{flex:0 1 180px;min-width:140px;width:180px}
+.content.compact-content .purchase-filters>.el-select{flex:0 0 110px;width:110px}
+.content.compact-content .purchase-filters .el-button{flex-shrink:0;margin-left:0;padding-left:10px;padding-right:10px}
 /* Shared subordinate grids: no outer/top or vertical rules. Keep row separators. */
 .content.compact-content .plan-details,.content.compact-content .order-lines-wrap{padding:10px 18px 14px 44px}
 .content.compact-content .nested-detail,.content.compact-content td.el-table__expanded-cell:has(.nested-detail){background:#f2f6f4}
@@ -174,3 +174,47 @@
 /* Consistent text size across list search controls, including checkbox labels. */
 :is(.filters,.ads-filters,.apply-filters,.summary-filters,.purchase-filters,.shipping-filters,.todo-filters,.catalog-filters,.sta-list-filters,.replenish-filters,.label-filters,.warehouse-filters,.best-filters,.settings-tools,.product-tools,.hub-tools,.mail-tools,.code-tools,.compliance-tools,.customs-tools,.access-tools,.log-toolbar,.queue-toolbar,.warehouse-toolbar,.finance-toolbar,.fba-toolbar,.procurement-toolbar,.picker-toolbar,.tools){--el-font-size-base:12px;--el-font-size-small:12px;font-size:12px}
 :is(.filters,.ads-filters,.apply-filters,.summary-filters,.purchase-filters,.shipping-filters,.todo-filters,.catalog-filters,.sta-list-filters,.replenish-filters,.label-filters,.warehouse-filters,.best-filters,.settings-tools,.product-tools,.hub-tools,.mail-tools,.code-tools,.compliance-tools,.customs-tools,.access-tools,.log-toolbar,.queue-toolbar,.warehouse-toolbar,.finance-toolbar,.fba-toolbar,.procurement-toolbar,.picker-toolbar,.tools) :is(.el-input__inner,.el-select__wrapper,.el-select__placeholder,.el-select__selected-item,.el-button,.el-checkbox__label,.el-radio__label,.el-radio-button__inner,.el-date-editor,.el-range-input,.el-range-separator,.el-tag,.table-width-reset){font-size:12px!important}
+
+/* Sticky table headers: clip without making panels artificial scrolling containers. */
+.panel{overflow:clip}
+.el-table:not(.el-table--scrollable-y){overflow:clip}
+.el-table>.el-table__inner-wrapper>.el-table__header-wrapper{position:sticky;top:var(--table-sticky-top,0px);z-index:5;background:var(--el-table-header-bg-color)}
+.el-table__expanded-cell .el-table>.el-table__inner-wrapper>.el-table__header-wrapper{position:static;z-index:auto}
+.document-list-panel{display:flex;flex-direction:column;min-height:calc(100dvh - 132px)}
+.document-list-panel>.el-table{flex-shrink:0}
+.document-list-bottom{margin-top:auto;padding-top:0}
+.list-filter-summary{display:flex;flex-wrap:wrap;gap:12px 28px;padding:18px 20px;background:#f2f8f5;border-top:1px solid #dfeae4;color:#456155;font-size:14px}
+.document-list-bottom>.app-pagination{padding:6px 12px}
+
+.shell>.main:has(>.workspace-bar){--table-sticky-top:46px}
+.el-dialog,.el-drawer,.el-table--scrollable-y{--table-sticky-top:0px}
+.catalog-card{overflow:clip!important}
+
+.content.compact-content .purchase-filters>.erp-multi-filter{flex:0 1 130px;min-width:120px;width:130px}
+
+/* Compact procurement tabs and list totals/footer. */
+.content.compact-content .procurement-toolbar>.el-radio-group{display:inline-flex;gap:0}
+.procurement-toolbar .el-radio-button{margin:0}
+.content.compact-content .document-list-bottom .list-filter-summary,.content.compact-content .document-list-bottom .purchase-summary{padding:8px 12px;gap:6px 24px;font-size:12px;line-height:20px}
+.content.compact-content .purchase-footer{padding:6px 12px;gap:6px}
+.content.compact-content .purchase-footer>.app-pagination{padding:0}
+.content.compact-content .purchase-footer .app-pagination .el-pagination{margin:0}
+.content.compact-content .page-footer{padding:6px 2px;line-height:16px}
+.content.compact-content:has(.document-list-panel){padding-bottom:4px}
+
+/* Shared primary-list chrome. Dialog/expanded/embedded lists remain in normal flow. */
+.erp-page-list{position:relative;overflow:visible!important;padding-bottom:var(--page-dock-height,76px)!important}
+.erp-list-overflow{overflow:visible!important}
+.erp-page-filter{position:sticky!important;top:var(--page-filter-top,46px)!important;z-index:902!important;background:#fff!important;flex-shrink:0}
+.erp-page-table,.erp-page-table>.el-table__inner-wrapper{overflow:visible!important}
+.erp-page-header{position:sticky!important;top:var(--page-header-top,46px)!important;z-index:901!important;background:#f7faf8;box-shadow:0 2px 4px #183d2910}
+.erp-page-pagination{position:fixed!important;left:var(--page-dock-left);width:var(--page-dock-width)!important;bottom:0;z-index:904;box-sizing:border-box;background:#fff;border-top:1px solid #e0e8e3;padding:10px 12px!important;margin:0!important}
+.erp-page-pagination .el-pagination{margin:0!important}
+.erp-page-summary{position:fixed!important;display:block!important;left:var(--page-dock-left);width:var(--page-dock-width)!important;bottom:var(--page-summary-bottom,52px);box-sizing:border-box;z-index:903;background:#f1f7f3;box-shadow:0 -2px 8px #183d2914}
+.erp-page-summary:not(.el-table__footer-wrapper){display:flex!important;flex-wrap:wrap;gap:6px 24px;padding:8px 12px!important;margin:0!important;font-size:12px;line-height:20px}
+.erp-page-summary.el-table__footer-wrapper{overflow-x:auto}
+.erp-page-summary .el-table__footer td{background:#f1f7f3;font-weight:600;padding:10px 0;text-align:center}
+.erp-page-footer-shell{padding:0!important;margin:0!important;min-height:0!important}
+
+/* Keep the space between a primary list and its docked pager on the same canvas. */
+.shell>.main:has(.erp-page-list),.content:has(.erp-page-list),.erp-page-list{background:#fff}

@@ -61,7 +61,7 @@ watch(()=>props.initialStore,v=>{filters.store=v;search()})
  <el-table-column :column-key="'column-15'" :width="tableWidths.width('table-1', 'column-15', undefined)" label="补货状态" min-width="160"><template #default="{row}"><el-tag :type="row.risk==='库存充足'?'success':row.risk==='海运来不及'?'danger':'warning'">{{row.risk}}</el-tag><small v-if="row.shortage_date" class="muted">预计缺货 {{row.shortage_date}}</small><small v-if="row.issues.length" class="muted">{{row.issues.length}} 项需留意</small></template></el-table-column>
  <el-table-column :column-key="'column-16'" label="操作" :width="tableWidths.width('table-1', 'column-16', '145')" fixed="right"><template #default="{row}"><el-button link type="primary" @click="detail=row">计算明细</el-button><el-button v-if="admin" link type="primary" :disabled="!row.can_generate||loading" @click="preview(row)">采购</el-button></template></el-table-column>
  </el-table></template>
- <div class="replenish-footer"><span>计算时间：{{stamp(data?.calculated_at)}}</span><AppPagination v-model:current-page="page" :total="data?.total||0" @change="load" v-model:page-size="pageSize"/></div>
+ <div class="replenish-footer"><AppPagination v-model:current-page="page" :total="data?.total||0" @change="load" v-model:page-size="pageSize"/></div>
  </section>
  <p class="replenish-note">发货计划已锁定的库存按计划发货日期＋渠道时效计入供应；未配货部分不重复计数。本地可用量已扣除锁定量，并在店铺及区域间分配一次。采购途中只计入预计能赶上本轮的部分；日期不明的 FBA 在途暂不抵扣，并提示核对。新采购生产等待时间另计，备货时长从本地仓可发货时开始。</p>
  <el-dialog :model-value="!!detail" @update:model-value="(v:boolean)=>{if(!v)detail=null}" title="补货计算明细" width="min(900px,95vw)">

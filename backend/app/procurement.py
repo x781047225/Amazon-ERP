@@ -1,6 +1,8 @@
 from pydantic import AwareDatetime
 """Local purchasing. Receiving and its stock journal commit atomically."""
 from .country_filters import country_codes
+from .list_filters import store_names
+from .shipping_destinations import channel_codes,warehouse_ids,COUNTRIES as SELLING_COUNTRIES
 from datetime import date,timedelta
 from zoneinfo import ZoneInfo
 from decimal import Decimal
@@ -68,8 +70,10 @@ def options():
    for u in db.scalars(select(User).where(User.active==1).order_by(User.username)):
     visible_stores=[s for s in stores if s in (u.stores or [])]
     if admin() or u.is_admin or visible_stores:
-     buyers.append({'username':u.username,'stores':u.stores if admin() else visible_stores,'is_admin':bool(u.is_admin)})
-  return {'stores':stores,'countries':COUNTRIES,'channels':CHANNELS,'states':STATES,'buyers':buyers,'warehouses':[{'id':w.id,'name':w.name} for w in db.scalars(select(Warehouse).order_by(Warehouse.id))]}
+     buyers.append({'username':u.username,'name':u.name,'stores':u.stores if admin() else visible_stores,'is_admin':bool(u.is_admin)})
+  creators=set(db.scalars(select(Plan.created_by).where(*plan_scope())))|set(db.scalars(select(Batch.actor).join(Order,Order.batch_id==Batch.id).where(*order_scope())))
+  names=dict(db.execute(select(User.username,User.name)).all())
+  return {'creators':[{'username':u,'name':names.get(u) or u} for u in sorted(creators) if u],'filter_countries':SELLING_COUNTRIES,'stores':stores,'countries':COUNTRIES,'channels':CHANNELS,'states':STATES,'buyers':buyers,'warehouses':[{'id':w.id,'name':w.name} for w in db.scalars(select(Warehouse).order_by(Warehouse.id))]}
 def validate_plan(db,b):
  require_store(b.store)
  p=db.get(Product,b.product_id)
@@ -109,27 +113,32 @@ def update_plan(pk:int,b:PlanBody):
   p.revision+=1;audit(db,'purchase_plan_update',pk,{'before':before,'after':b.model_dump(mode='json')});audit(db,'purchase_plan_batch_edit',p.batch_code,{'plan_ids':[pk],'before':before,'after':b.model_dump(mode='json')})
  return {'ok':True}
 @router.get('/plans')
-def list_plans(grouped:bool=False,q:str='',store:str='',country:str='',channel:str='',warehouse_id:int|None=None,status:Literal['','pending','processed']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+def list_plans(grouped:bool=False,q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:Literal['created_at','updated_at']='created_at',status:Literal['','pending','processed']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  cond=plan_scope()
+ if created_by:cond.append(Plan.created_by==created_by)
+ stores=store_names(store);countries=country_codes(country);channels=channel_codes(channel);warehouses=warehouse_ids(warehouse_id)
  if q.strip():cond.append(or_(Product.code.ilike(pattern(q),escape='\\'),Product.name.ilike(pattern(q),escape='\\'),Plan.batch_code.ilike(pattern(q),escape='\\')))
- for key,value in [('store',store),('country',country),('channel',channel),('warehouse_id',warehouse_id)]:
-  if value:cond.append(Plan.country.in_(country_codes(value)) if key=='country' else getattr(Plan,key)==value)
+ for key,values in [('store',stores),('country',countries),('channel',channels),('warehouse_id',warehouses)]:
+  if values:cond.append(getattr(Plan,key).in_(values))
  if status:cond.append(and_(Plan.order_id.is_(None),Plan.processed_at.is_(None)) if status=='pending' else or_(Plan.order_id.is_not(None),Plan.processed_at.is_not(None)))
  with Session() as db:
   query=select(Plan,Product,Warehouse.name.label('warehouse_name'),Order).join(Product,Product.id==Plan.product_id).join(Warehouse,Warehouse.id==Plan.warehouse_id).outerjoin(Order,Order.id==Plan.order_id).where(*cond)
   count=db.scalar(select(func.count()).select_from(query.subquery()))
+  matched_ids=set(db.scalars(select(Plan.id).join(Product,Product.id==Plan.product_id).where(*cond)))
+  sums=db.execute(select(func.count(func.distinct(Plan.batch_code)),func.coalesce(func.sum(Plan.quantity),0),func.coalesce(func.sum(Plan.quantity*Product.cost_cny),0)).join(Product,Product.id==Plan.product_id).where(*cond)).one()
+  summary={'documents':sums[0],'quantity':sums[1],'goods_value':sums[2]}
   if grouped:
    products=select(Plan.batch_code,func.max(Plan.id).label('latest')).join(Product,Product.id==Plan.product_id).where(*cond).group_by(Plan.batch_code)
    count=db.scalar(select(func.count()).select_from(products.subquery()))
-   ids=list(db.scalars(products.order_by(func.max(Plan.id).desc()).offset((page-1)*page_size).limit(page_size)))
+   ids=list(db.scalars(products.order_by(func.max(getattr(Plan,sort_by)).desc(),func.max(Plan.updated_at).desc(),func.max(Plan.id).desc()).offset((page-1)*page_size).limit(page_size)))
    # Filters select batches; display their complete authorized contents.
    batch_query=select(Plan,Product,Warehouse.name.label('warehouse_name'),Order).join(Product,Product.id==Plan.product_id).join(Warehouse,Warehouse.id==Plan.warehouse_id).outerjoin(Order,Order.id==Plan.order_id).where(*plan_scope(),Plan.batch_code.in_(ids))
    records=db.execute(batch_query.order_by(Plan.id)).all()
-  else:records=db.execute(query.order_by(Plan.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
+  else:records=db.execute(query.order_by(getattr(Plan,sort_by).desc(),Plan.updated_at.desc(),Plan.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
   images=product_images(db,[p for _,p,_,_ in records])
   from .procurement_flow import plan_usage
   usage=plan_usage(db)
-  result={'total':count,'rows':[{k:getattr(plan,k) for k in ['id','batch_code','product_id','store','country','channel','warehouse_id','quantity','revision','order_id','source','created_at','created_by','buyer','note']}|{'code':p.code,'name':p.name,'image_url':images.get(p.id),'warehouse_name':w,'shipping_quantity':usage.get(plan.id,0),'status':'processed' if plan.order_id or plan.processed_at else 'pending','processed_at':plan.processed_at,'processed_by':plan.processed_by,'order_number':order_number(o) if o else None} for plan,p,w,o in records]}
+  result={'total':count,'summary':summary,'rows':[{k:getattr(plan,k) for k in ['id','batch_code','product_id','store','country','channel','warehouse_id','quantity','revision','order_id','source','created_at','updated_at','created_by','buyer','note']}|{'goods_value':plan.quantity*p.cost_cny,'matched':plan.id in matched_ids,'code':p.code,'name':p.name,'image_url':images.get(p.id),'warehouse_name':w,'shipping_quantity':usage.get(plan.id,0),'status':'processed' if plan.order_id or plan.processed_at else 'pending','processed_at':plan.processed_at,'processed_by':plan.processed_by,'order_number':order_number(o) if o else None} for plan,p,w,o in records]}
   if grouped:
    groups={}
    for row in result['rows']:
@@ -143,6 +152,11 @@ def list_plans(grouped:bool=False,q:str='',store:str='',country:str='',channel:s
     route=row['country']+'_'+row['channel'];product['routes'][route]=product['routes'].get(route,0)+row['quantity']
    for batch in groups.values():
     batch['products']=list(batch['products'].values());batch['product_count']=len(batch['products'])
+    batch['updated_at']=max(r['updated_at'] for r in batch['children'])
+    batch['visible_children']=[r for r in batch['children'] if r['matched']]
+    batch['visible_products']=[{**p,'children':[r for r in p['children'] if r['matched']],'quantity':sum(r['quantity'] for r in p['children'] if r['matched']),'routes':{route:sum(r['quantity'] for r in p['children'] if r['matched'] and r['country']+'_'+r['channel']==route) for route in p['routes']}} for p in batch['products'] if any(r['matched'] for r in p['children'])]
+    batch['visible_quantity']=sum(r['quantity'] for r in batch['visible_children'])
+    batch['goods_value']=sum(r['goods_value'] for r in batch['visible_children'])
     batch['created_by']=' / '.join(dict.fromkeys(r['created_by'] for r in batch['children'] if r['created_by']))
     batch['note']=' / '.join(dict.fromkeys(r['note'] for r in batch['children'] if r['note']))
     batch['buyer']=' / '.join(dict.fromkeys(r['buyer'] for r in batch['children'] if r['buyer']))
@@ -268,24 +282,26 @@ def generate(b:Generate):
   for code in {p.batch_code for p in plans}:audit(db,'purchase_plan_batch_generate',code,{'plan_ids':[p.id for p in plans if p.batch_code==code],'orders':[o['number'] for o in orders],'quantity':sum(p.quantity for p in plans if p.batch_code==code)})
  return {'orders':orders,'replayed':False}
 @router.get('/orders')
-def list_orders(grouped:bool=False,q:str='',store:str='',country:str='',channel:str='',warehouse_id:int|None=None,status:Literal['','pending_purchase','waiting','arrived','planned','partial_planned']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+def list_orders(grouped:bool=False,q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:Literal['created_at','updated_at']='created_at',status:Literal['','pending_purchase','waiting','arrived','planned','partial_planned']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  cond=order_scope()
+ if created_by:cond.append(exists(select(Batch.id).where(Batch.id==Order.batch_id,Batch.actor==created_by)))
+ stores=store_names(store);countries=country_codes(country);channels=channel_codes(channel);warehouses=warehouse_ids(warehouse_id)
  if q.strip():
   matches=[Order.product_code.ilike(pattern(q),escape='\\'),Order.product_name.ilike(pattern(q),escape='\\'),Order.supplier.ilike(pattern(q),escape='\\')]
   # Order numbers end with the numeric primary key; full number must still match.
   if q.startswith('PO') and '-' in q and q.rsplit('-',1)[-1].isdigit():matches.append(func.concat('PO',func.to_char(Order.created_at,'YYYYMMDD'),'-',func.lpad(Order.id.cast(String),6,'0'))==q)
   matches.extend([Order.document_number.ilike(pattern(q),escape='\\'),exists(select(Plan.id).where(Plan.order_id==Order.id,Plan.batch_code.ilike(pattern(q),escape='\\')))])
   cond.append(or_(*matches))
- if warehouse_id:cond.append(Order.warehouse_id==warehouse_id)
+ if warehouses:cond.append(Order.warehouse_id.in_(warehouses))
  if status in ['planned','partial_planned']:
   planned_qty=text("(SELECT coalesce(sum((a->>'quantity')::int),0) FROM shipping_tasks t CROSS JOIN LATERAL jsonb_array_elements(t.allocations) a WHERE t.status <> 'deleted' AND (a->>'order_id')::int=purchase_orders.id)")
   cond.append(text(str(planned_qty)+(" >= purchase_orders.quantity" if status=='planned' else " > 0 AND "+str(planned_qty)+" < purchase_orders.quantity")))
  elif status:cond.append(Order.status==status)
- plan_filters=[Plan.country.in_(country_codes(v)) if k=='country' else getattr(Plan,k)==v for k,v in [('store',store),('country',country),('channel',channel)] if v]
+ plan_filters=[getattr(Plan,k).in_(v) for k,v in [('store',stores),('country',countries),('channel',channels)] if v]
  if plan_filters:
-  standalone=[Order.store==store] if store else []
+  standalone=[Order.store.in_(stores)] if stores else []
   if country or channel:
-   keys=[c+'_'+ch for c in COUNTRIES for ch in CHANNELS if (not country or c in country_codes(country)) and (not channel or ch==channel)]
+   keys=[c+'_'+ch for c in SELLING_COUNTRIES for ch in CHANNELS if (not countries or c in countries) and (not channels or ch in channels)]
    standalone.append(or_(*[Order.routes[k].as_integer()>0 for k in keys]))
   cond.append(or_(exists(select(Plan.id).where(Plan.order_id==Order.id,*plan_filters)),~exists(select(Plan.id).where(Plan.order_id==Order.id)) & and_(*standalone)))
  with Session() as db:
@@ -293,20 +309,24 @@ def list_orders(grouped:bool=False,q:str='',store:str='',country:str='',channel:
   if grouped:
    # Paginate complete supplier documents, so one purchase order never splits across pages.
    doc=func.coalesce(Order.document_number,func.concat('line:',Order.id))
-   matched=select(doc.label('document'),func.max(Order.id).label('latest')).where(*cond).group_by(doc).subquery()
+   matched=select(doc.label('document'),func.max(getattr(Order,sort_by)).label('latest'),func.max(Order.updated_at).label('modified'),func.max(Order.id).label('last_id')).where(*cond).group_by(doc).subquery()
    total=db.scalar(select(func.count()).select_from(matched))
-   codes=list(db.scalars(select(matched.c.document).order_by(matched.c.latest.desc()).offset((page-1)*page_size).limit(page_size)))
+   codes=list(db.scalars(select(matched.c.document).order_by(matched.c.latest.desc(),matched.c.modified.desc(),matched.c.last_id.desc()).offset((page-1)*page_size).limit(page_size)))
    records=db.execute(select(Order,Product,Warehouse.name).join(Product,Product.id==Order.product_id).join(Warehouse,Warehouse.id==Order.warehouse_id).where(*order_scope(),doc.in_(codes))).all()
    ranks={c:i for i,c in enumerate(codes)}
    records.sort(key=lambda r:(ranks[r[0].document_number or f'line:{r[0].id}'],r[0].id))
   else:
-   total=db.scalar(select(func.count()).select_from(query.subquery()));records=db.execute(query.order_by(Order.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
+   total=db.scalar(select(func.count()).select_from(query.subquery()));records=db.execute(query.order_by(getattr(Order,sort_by).desc(),Order.updated_at.desc(),Order.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
   # Match the same complete documents as grouped pagination, then aggregate BEFORE pagination.
   number=document_number_expression()
   summary_cond=[*order_scope(),number.in_(select(number).where(*cond))] if grouped else cond
-  documents=select(number.label('number'),func.sum(Order.quantity*Order.unit_cost+Order.extra_cost).label('calculated_total')).where(*summary_cond).group_by(number).subquery()
-  summary_row=db.execute(select(func.count(),func.coalesce(func.sum(documents.c.calculated_total+func.coalesce(DocumentPrice.extra_cost,0)+func.coalesce(DocumentPrice.freight,0)),0),func.count(DocumentPrice.actual_total),func.coalesce(func.sum(DocumentPrice.actual_total),0)).select_from(documents).outerjoin(DocumentPrice,DocumentPrice.document_number==documents.c.number)).one()
-  summary={'documents':summary_row[0],'calculated_total':summary_row[1],'priced_documents':summary_row[2],'unpriced_documents':summary_row[0]-summary_row[2],'actual_total':summary_row[3]}
+  documents=select(number.label('number'),func.sum(Order.quantity*Order.unit_cost+Order.extra_cost).label('calculated_total'),func.sum(Order.extra_cost).label('line_extra_cost')).where(*summary_cond).group_by(number).subquery()
+  summary_row=db.execute(select(func.count(),func.coalesce(func.sum(documents.c.calculated_total+func.coalesce(DocumentPrice.extra_cost,0)+func.coalesce(DocumentPrice.freight,0)),0),func.count(DocumentPrice.actual_total),func.coalesce(func.sum(DocumentPrice.actual_total),0),func.coalesce(func.sum(DocumentPrice.freight),0),func.coalesce(func.sum(documents.c.line_extra_cost+func.coalesce(DocumentPrice.extra_cost,0)),0)).select_from(documents).outerjoin(DocumentPrice,DocumentPrice.document_number==documents.c.number)).one()
+  summary={'documents':summary_row[0],'calculated_total':summary_row[1],'priced_documents':summary_row[2],'unpriced_documents':summary_row[0]-summary_row[2],'actual_total':summary_row[3],'freight':summary_row[4],'extra_cost':summary_row[5]}
+  matched_ids=set(db.scalars(select(Order.id).where(*cond)))
+  quantities=db.execute(select(func.coalesce(func.sum(Order.quantity),0),func.coalesce(func.sum(Order.received),0),func.coalesce(func.sum(Order.quantity*Order.unit_cost),0)).where(*cond)).one()
+  summary.update(quantity=quantities[0],received=quantities[1],goods_value=quantities[2])
+  creators=dict(db.execute(select(Batch.id,Batch.actor).where(Batch.id.in_({o.batch_id for o,_,_ in records}))).all())
   prices=document_prices(db,[order_number(o) for o,_,_ in records])
   from .shipping import planned_by_order
   planned=planned_by_order(db)
@@ -316,7 +336,7 @@ def list_orders(grouped:bool=False,q:str='',store:str='',country:str='',channel:
   history={e.target:bool(e.detail['historical']) for e in db.scalars(select(AccessAudit).where(AccessAudit.id.in_(last_ids)))}
   image=product_images(db,[p for _,p,_ in records]);by_order={}
   for p in db.scalars(select(Plan).where(Plan.order_id.in_([o.id for o,_,_ in records])).order_by(Plan.id)):by_order.setdefault(p.order_id,[]).append(p)
-  return {'total':total,'summary':summary,'rows':[order_data(o)|{**prices.get(order_number(o),{'actual_total':None,'freight':0,'document_extra_cost':0}),'historical':history.get('purchase_order:'+order_number(o),False),'planned_quantity':planned.get(o.id,0),'unplanned_quantity':max(0,o.quantity-planned.get(o.id,0)),'planning_status':'已计划' if planned.get(o.id,0)>=o.quantity else ('部分已计划' if planned.get(o.id,0) else ''),'image_url':image.get(p.id),'warehouse_name':w,'plan_batch_codes':sorted({a.batch_code for a in by_order.get(o.id,[])}),'allocations':allocations(by_order.get(o.id,[]))} for o,p,w in records]}
+  return {'total':total,'summary':summary,'rows':[order_data(o)|{'created_by':creators.get(o.batch_id,''),'matched':o.id in matched_ids,**prices.get(order_number(o),{'actual_total':None,'freight':0,'document_extra_cost':0}),'historical':history.get('purchase_order:'+order_number(o),False),'planned_quantity':planned.get(o.id,0),'unplanned_quantity':max(0,o.quantity-planned.get(o.id,0)),'planning_status':'已计划' if planned.get(o.id,0)>=o.quantity else ('部分已计划' if planned.get(o.id,0) else ''),'image_url':image.get(p.id),'warehouse_name':w,'plan_batch_codes':sorted({a.batch_code for a in by_order.get(o.id,[])}),'allocations':allocations(by_order.get(o.id,[]))} for o,p,w in records]}
 class UpdateOrder(Body):
  arrived_at:AwareDatetime|None=Field(default=None,description="本次历史实际到货时间，含时区；仅已标记历史采购单可传")
  quantity:int|None=Field(default=None,gt=0,le=100000000,strict=True)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {displayUser} from './userNames'
 import {ref,watch} from 'vue'
 import {api} from './session'
 import {readDocumentHistory} from './documentHistory'
@@ -24,7 +25,7 @@ watch(()=>[props.kind,props.documentKey,props.refresh,props.logs],()=>{page.valu
   <template v-if="info?.historical&&(details||logs)&&kind!=='purchase_order'"><small v-for="(value,key) in info.business_times" :key="key">{{names[key]||key}}：{{display(String(key),String(value))}}</small></template>
   <template v-if="logs&&(info?.historical||events.length)">
    <p class="history-note">以下为历史导入和时间补录日志；操作时间为实际录入时间，原业务时间单独保留。</p>
-   <article v-for="event in events" :key="event.id"><b>{{event.title}}</b> · {{event.actor}} · 操作时间 {{display('created_at',event.created_at)}}
+   <article v-for="event in events" :key="event.id"><b>{{event.title}}</b> · {{displayUser(event.actor)}} · 操作时间 {{display('created_at',event.created_at)}}
     <small v-if="event.detail.line_id">商品明细：{{event.detail.product_code||event.detail.line_id}}</small>
     <small v-for="(value,key) in event.detail.business_times" :key="key">{{names[key]||key}}：{{display(String(key),String(value))}}<template v-if="event.detail.before?.business_times?.[key]&&event.detail.before.business_times[key]!==value">（修改前：{{display(String(key),String(event.detail.before.business_times[key]))}}）</template></small>
    </article>

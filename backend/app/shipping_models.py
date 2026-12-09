@@ -37,7 +37,7 @@ class ShippingTask(Base):
  packing_id=Column(Integer)
  label_prints=Column(Integer,nullable=False,default=0)
  created_at=Column(DateTime(timezone=True),nullable=False,default=now)
- updated_at=Column(DateTime(timezone=True),nullable=False,default=now)
+ updated_at=Column(DateTime(timezone=True),nullable=False,default=now,onupdate=now)
  __table_args__=(CheckConstraint("channel IN ('air','truck','rail','sea') AND status IN ('pending','packing','packed','deleted')",name='ck_shipping_task_state'),)
 class ShippingReceipt(Base):
  __tablename__='shipping_receipts'
@@ -60,7 +60,7 @@ class ShippingLabelProfile(Base):
  country=Column(String(2),primary_key=True)
  detail=Column(JSONB,nullable=False,default=dict)
  revision=Column(Integer,nullable=False,default=1)
- updated_at=Column(DateTime(timezone=True),nullable=False,default=now)
+ updated_at=Column(DateTime(timezone=True),nullable=False,default=now,onupdate=now)
 
 class ShippingOrderAllocation(Base):
  """Whole purchase order already assigned, including goods not yet received."""

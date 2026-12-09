@@ -1,5 +1,5 @@
 import {ref} from 'vue'
-export type User={id:number,username:string,is_admin:boolean,active:boolean,stores:string[],default_store:string,current_store:string,roles?:{id:number,name:string}[],permissions?:string[],warehouse_ids?:number[]}
+export type User={id:number,username:string,name?:string,email?:string,is_admin:boolean,active:boolean,stores:string[],default_store:string,current_store:string,roles?:{id:number,name:string}[],permissions?:string[],warehouse_ids?:number[]}
 export const session=ref<User|null>(null)
 export async function api(path:string,body?:unknown,options?:{signal?:AbortSignal}){
  let r:Response

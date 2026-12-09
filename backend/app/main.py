@@ -84,9 +84,13 @@ async def authenticate(request:Request,call_next):
             p["mobile_audit_id"]=mobile_audit_id
         if p.get('token_id') and request.method not in ('GET','HEAD','OPTIONS') and path!='/mcp':audit_id=access.begin_token_audit(p,request,body)
         if path!='/mcp':permissions.operation_grant.set(permissions.enforce(request,p,body if isinstance(body,dict) else {}))
-        if request.query_params.get('store'):auth.require_store(request.query_params['store'])
+        if request.query_params.get('store'):
+            if path in ('/api/procurement/plans','/api/procurement/orders','/api/procurement/export','/api/shipping','/api/dashboard/shell','/api/dashboard/trend','/api/dashboard/financials','/api/dashboard/store-best','/api/dashboard/today-best'):
+                from .list_filters import store_names
+                store_names(request.query_params['store'])
+            else:auth.require_store(request.query_params['store'])
         if request.query_params.get('warehouse_id'):
-            if path=='/api/shipping':
+            if path in ('/api/shipping','/api/procurement/plans','/api/procurement/orders','/api/procurement/export'):
                 from .shipping_destinations import warehouse_ids
                 for wid in warehouse_ids(request.query_params['warehouse_id']):auth.require_warehouse(wid)
             else:

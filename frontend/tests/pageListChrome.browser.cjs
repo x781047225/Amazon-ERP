@@ -1,0 +1,47 @@
+const {chromium,expect}=require('@playwright/test');
+(async()=>{const browser=await chromium.launch({headless:true,channel:'chrome'});try{
+const page=await browser.newPage({viewport:{width:1600,height:1000}}),errors=[],requests=[];
+page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(10000);
+const child=(id,code='TARGET')=>({id,product_id:id,code,name:code,store:'DemoStoreA',country:'UK',channel:'air',warehouse_id:1,warehouse_name:'Demo warehouse',quantity:10,revision:1,status:'pending',created_at:'2026-12-09T01:00:00Z',updated_at:'2026-12-09T02:00:00Z',buyer:'',created_by:'tester',note:'',shipping_quantity:0});
+const batch=(id,filtered=false)=>{const a=child(id*2),b=child(id*2+1,'OTHER');const products=[a,b].map(c=>({...c,children:[c],routes:{UK_air:10}}));return {id:'PP'+id,batch_code:'PP'+id,children:[a,b],products,visible_children:filtered?[a]:[a,b],visible_products:filtered?products.slice(0,1):products,visible_quantity:filtered?10:20,quantity:20,editable:true,product_count:2,created_at:a.created_at,updated_at:a.updated_at}};
+const ship=id=>({id,number:'PL'+id,store:'DemoStoreA',country:'UK',channel:'air',warehouse_id:1,warehouse_name:'Demo warehouse',quantity:20,visible_quantity:10,packed:0,boxes:0,remaining:20,items:[child(id*2),child(id*2+1,'OTHER')],visible_items:[{...child(id*2),original_index:0}],status:'pending',workflow_status:'pending',inventory_status:'unlocked',source:'manual',source_refs:{},created_at:'2026-12-09T01:00:00Z',updated_at:'2026-12-09T02:00:00Z',ship_date:'2026-12-10',revision:1});
+await page.route('**/api/**',async route=>{const req=route.request(),u=new URL(req.url());requests.push(u.pathname+'?'+u.searchParams);if(req.method()!=='GET')throw Error('Unexpected write');let json={};
+if(u.pathname.endsWith('/options'))json={stores:['DemoStoreA','DemoStoreB'],warehouses:[{id:1,name:'Warehouse A',store:'DemoStoreA'},{id:2,name:'Warehouse B',store:'DemoStoreB'}],countries:{UK:'英国',DE:'德国'},channels:{air:'空派',sea:'海运'},buyers:[],states:{pending_purchase:'待采购'}};
+else if(u.pathname==='/api/procurement/plans'){const q=u.searchParams.get('q'),rows=q==='empty'?[]:q?[batch(1,true)]:Array.from({length:25},(_,i)=>batch(i+1));json={rows,total:q==='empty'?0:q?1:30,summary:{documents:q==='empty'?0:q?1:30,quantity:q==='empty'?0:q?10:600,goods_value:q==='empty'?0:q?20:1200}}}
+else if(u.pathname==='/api/fba/shipments')json={shipments:Array.from({length:25},(_,i)=>({id:i+1,shipment_id:'FBA-DEMO-'+i,name:'Example',store:'DemoStoreA',status:'SHIPPED',shipped:100,received:80,remaining:20,over_received:0,preview_items:[],markets:['UK'],tracking_codes:[],details_synced_at:'2026-12-09T00:00:00Z'})),total:50,summary:{shipped:5000,received:4000,remaining:1000,over_received:0,difference:1000,unknown:0}};
+else if(u.pathname==='/api/fba/jobs')json=[];
+else if(u.pathname==='/api/logistics/status')json={documents:[],settlements:[]};
+else if(u.pathname==='/api/settings/stores')json=[];
+else if(u.pathname==='/api/warehouse/options')json={warehouses:[]};
+else if(u.pathname==='/api/procurement/orders')json={rows:[],total:0,summary:{documents:0,quantity:0,received:0,goods_value:0,calculated_total:0,actual_total:0,priced_documents:0,unpriced_documents:0}};
+else if(u.pathname==='/api/shipping')json={rows:u.searchParams.get('q')==='empty'?[]:[ship(1)],total:1,counts:{all:1,pending:1},summary:{documents:1,quantity:10,packed:0,boxes:0}};
+else if(u.pathname==='/api/dashboard/shell')json={inventory:{totals:{total:0,in_stock:0,shipped:0},groups:[],sync_status:'idle',note:''},todos:{}};
+else if(u.pathname==='/api/dashboard/trend')json={trend:{points:[],complete:true},ads:{}};
+else if(u.pathname==='/api/dashboard/financials')json={summary:{units:0,sales:0},composition:{income:{rows:[],total:0},expense:{rows:[],total:0}},points:[],start:'2026-12-01',end:'2026-12-08'};
+else if(u.pathname.startsWith('/api/dashboard/'))json={rows:[],total:0};
+else if(u.pathname.startsWith('/api/document-tags/'))json={rows:{}};
+else if(u.pathname==='/api/shipping/label-profiles')json={rows:[]};
+else throw Error('Unexpected API '+u.pathname);
+await route.fulfill({json});});
+const url='http://127.0.0.1:5174/tests/listFilters.html';
+await page.goto(url);await expect(page.locator('.erp-page-pagination')).toHaveCount(1);await expect(page.locator('.erp-page-header')).toHaveCount(1);
+const main=page.locator('.main'),pager=page.locator('.erp-page-pagination'),filter=page.locator('.erp-page-filter'),header=page.locator('.erp-page-header');
+expect(Math.abs((await pager.boundingBox()).y+(await pager.boundingBox()).height-1000)).toBeLessThan(2);
+await main.evaluate(e=>e.scrollTop=500);await expect.poll(async()=>Math.round((await filter.boundingBox()).y)).toBe(46);
+await expect.poll(async()=>Math.round((await header.boundingBox()).y)).toBe(Math.round(46+(await filter.boundingBox()).height));
+await page.screenshot({path:'../docs/page-list-sticky.png'});
+await main.evaluate(e=>e.scrollTop=0);await page.getByRole('button',{name:'PP1',exact:true}).click();expect(await page.locator('.el-table__expanded-cell .erp-page-header').count()).toBe(0);
+await page.getByRole('button',{name:'PP1',exact:true}).click();await page.getByPlaceholder('搜索批次号 / 标品编码 / 中文品名').fill('empty');await page.getByPlaceholder('搜索批次号 / 标品编码 / 中文品名').press('Enter');await expect(page.locator('.el-table__empty-text')).toBeVisible();expect(Math.abs((await pager.boundingBox()).y+(await pager.boundingBox()).height-1000)).toBeLessThan(2);
+await page.locator('.el-radio-button').filter({hasText:'采购单'}).click();await expect(page.locator('.erp-page-pagination')).toHaveCount(1);await expect(page.locator('.erp-page-header')).toHaveCount(1);
+await page.goto(url+'?panel=settings');await expect(page.locator('.erp-page-pagination')).toHaveCount(1);await page.locator('.el-radio-button').filter({hasText:'店铺授权管理'}).click();await page.getByRole('button',{name:'添加店铺',exact:true}).click();expect(await page.locator('.el-dialog .erp-page-pagination').count()).toBe(0);await page.getByRole('button',{name:'取消',exact:true}).click();
+await page.goto(url+'?panel=fba');await expect(page.locator('.erp-page-summary .el-table__footer')).toBeVisible();await expect(page.locator('.erp-page-summary')).toContainText('5,000');await expect(page.locator('.erp-page-summary')).toContainText('4,000');
+const table=page.locator('.fba-shipment-table'),body=table.locator('.el-table__body-wrapper .el-scrollbar__wrap'),summary=table.locator('.erp-page-summary');
+await body.evaluate(e=>e.scrollLeft=600);await expect.poll(async()=>Math.round(await summary.evaluate(e=>e.scrollLeft))).toBe(Math.round(await body.evaluate(e=>e.scrollLeft)));
+const headers=await table.locator('.el-table__header th').allTextContents();const values=await table.locator('.el-table__footer td').allTextContents();for(const [label,value] of [['申报','5,000'],['已接收','4,000'],['差异','1,000']]){const i=headers.findIndex(s=>s.trim()===label);expect(values[i].trim()).toBe(value);const a=await table.locator('.el-table__header th').nth(i).boundingBox(),b=await table.locator('.el-table__footer td').nth(i).boundingBox();expect(Math.abs(a.x-b.x)).toBeLessThan(2);expect(Math.abs(a.width-b.width)).toBeLessThan(2)}
+await main.evaluate(e=>e.scrollTop=600);await expect.poll(async()=>Math.round((await page.locator('.erp-page-header').boundingBox()).y)).toBe(Math.round(46+(await page.locator('.erp-page-filter').boundingBox()).height));
+await page.screenshot({path:'../docs/fba-aligned-summary.png'});
+await summary.evaluate(e=>e.scrollLeft=300);await expect.poll(async()=>Math.round(await body.evaluate(e=>e.scrollLeft))).toBe(300);
+await page.setViewportSize({width:1280,height:800});await expect.poll(async()=>Math.round((await page.locator('.erp-page-pagination').boundingBox()).y+(await page.locator('.erp-page-pagination').boundingBox()).height)).toBe(800);
+await page.goto(url+'?panel=home');await expect(page.locator('.dashboard-toolbar')).toBeVisible();expect(await page.locator('.erp-page-pagination').count()).toBe(0);
+expect(errors).toEqual([]);console.log('PASS: search+header stick together; primary pagination and summaries dock; tab changes, empty results, embedded exclusions, FBA column alignment and bidirectional horizontal scrolling, resize.');
+}finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

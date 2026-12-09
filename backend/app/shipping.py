@@ -461,7 +461,7 @@ def data(db,t,full=False,stock_totals=None,historical_ids=None):
  from .sta_models import StaTask
  sta=db.scalar(select(StaTask).where(StaTask.shipping_id==t.id,StaTask.status!='cancelled'))
  p=db.get(Packing,t.packing_id) if t.packing_id else None
- d={k:getattr(t,k) for k in ['id','store','country','channel','warehouse_id','ship_date','status','items','note','actor','packer','source','revision','packing_id','label_prints','created_at','outbound_at','lock_inventory']}
+ d={k:getattr(t,k) for k in ['id','store','country','channel','warehouse_id','ship_date','status','items','note','actor','packer','source','revision','packing_id','label_prints','created_at','updated_at','outbound_at','lock_inventory']}
  if historical_ids is None:historical_ids=historical_plan_ids(db)
  d['historical']=t.id in historical_ids
  d['source_refs']=t.source_refs or {}
@@ -483,12 +483,16 @@ def data(db,t,full=False,stock_totals=None,historical_ids=None):
  if full:d['packing']=p.detail if p else None;d['packing_history']=[{'id':h.id,'filename':h.filename,'actor':h.actor,'created_at':h.created_at} for h in db.scalars(select(Packing).where(Packing.task_id==t.id).order_by(Packing.id.desc()))]
  return d
 @router.get('')
-def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,status:str='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:str='created_at',status:str='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  cond=[Task.store.in_(allowed_stores()),Task.status!='deleted']
- if store:cond.append(Task.store==store)
+ from .list_filters import store_names
+ stores=store_names(store)
+ if stores:cond.append(Task.store.in_(stores))
+ if sort_by not in ('created_at','updated_at'):raise HTTPException(422,'排序字段无效')
  for column,values in [(Task.country,country_codes(country,max_count=len(COUNTRIES))),(Task.channel,channel_codes(channel)),(Task.warehouse_id,warehouse_ids(warehouse_id))]:
   if values:cond.append(column.in_(values))
- if q.strip():cond.append(or_(Task.source_refs.cast(Text).ilike(pattern(q),escape='\\'),Task.items.cast(Text).ilike(pattern(q),escape='\\'),Task.note.ilike(pattern(q),escape='\\'),func.concat('PL',func.to_char(Task.created_at,'YYMMDD'),func.lpad(Task.id.cast(Text),6,'0')).ilike(pattern(q),escape='\\')))
+ document_match=or_(Task.source_refs.cast(Text).ilike(pattern(q),escape='\\'),Task.note.ilike(pattern(q),escape='\\'),func.concat('PL',func.to_char(Task.created_at,'YYMMDD'),func.lpad(Task.id.cast(Text),6,'0')).ilike(pattern(q),escape='\\'))
+ if q.strip():cond.append(or_(document_match,text("EXISTS (SELECT 1 FROM jsonb_array_elements(shipping_tasks.items) item WHERE item->>'code' ILIKE :item_search OR item->>'name' ILIKE :item_search OR item->>'sku' ILIKE :item_search OR item->>'fnsku' ILIKE :item_search)").bindparams(item_search=pattern(q))))
  from .sta_models import StaTask
  active_sta=select(StaTask.id).where(StaTask.shipping_id==Task.id,StaTask.status!='cancelled').exists()
  completed_sta=select(StaTask.id).where(StaTask.shipping_id==Task.id,StaTask.status!='cancelled',StaTask.completed_at.is_not(None)).exists()
@@ -500,8 +504,20 @@ def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str
   elif status=='outbound':cond.append(or_(Task.outbound_at.is_not(None),Task.id.in_(historical_plan_ids(db))))
   elif status=='packing':cond.append(Task.status==status) # Compatibility with older clients.
   elif status:raise HTTPException(422,'发货计划状态无效')
-  tasks=list(db.scalars(select(Task).where(*cond).order_by(Task.created_at.desc(),Task.id.desc()).offset((page-1)*page_size).limit(page_size)));historical_ids=historical_plan_ids(db);totals=plan_stock_totals(db,tasks,historical_ids)
-  return {'total':db.scalar(select(func.count()).select_from(Task).where(*cond)),'counts':counts,'rows':[data(db,t,stock_totals=totals,historical_ids=historical_ids) for t in tasks]}
+  tasks=list(db.scalars(select(Task).where(*cond).order_by(getattr(Task,sort_by).desc(),Task.updated_at.desc(),Task.id.desc()).offset((page-1)*page_size).limit(page_size)));historical_ids=historical_plan_ids(db);totals=plan_stock_totals(db,tasks,historical_ids)
+  summaries={};needle=q.strip().casefold()
+  def visible(items,document_hit):
+   return [dict(i,original_index=index) for index,i in enumerate(items) if not needle or document_hit or any(needle in str(i.get(k) or '').casefold() for k in ('code','name','sku','fnsku'))]
+  for pk,items,detail,document_hit in db.execute(select(Task.id,Task.items,Packing.detail,document_match).outerjoin(Packing,Packing.id==Task.packing_id).where(*cond)):
+   matches=visible(items,document_hit);packed={i['sku']:i['packed'] for i in (detail or {}).get('items',[])}
+   summaries[pk]={'quantity':sum(i['quantity'] for i in matches),'packed':sum(packed.get(i.get('sku'),0) for i in matches),'boxes':len((detail or {}).get('boxes',[])),'visible_items':matches}
+  result=[]
+  for task in tasks:
+   row=data(db,task,stock_totals=totals,historical_ids=historical_ids);matched=summaries[task.id]
+   row['visible_items']=[dict(row['items'][i['original_index']],original_index=i['original_index']) for i in matched['visible_items']]
+   row['visible_quantity']=matched['quantity'];row['visible_packed']=matched['packed'];result.append(row)
+  summary={'documents':len(summaries),**{k:sum(s[k] for s in summaries.values()) for k in ('quantity','packed','boxes')}}
+  return {'total':len(summaries),'counts':counts,'summary':summary,'rows':result}
 @router.get('/{pk}/detail')
 def detail(pk:int):
  with Session() as db:return data(db,get_task(db,pk),True)

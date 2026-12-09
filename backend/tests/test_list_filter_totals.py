@@ -1,0 +1,103 @@
+from datetime import datetime,timedelta,timezone
+from decimal import Decimal
+from sqlalchemy import select
+from app.db import Session
+from app.models import LocalProduct,Order,Item,now
+from app.procurement_models import PurchasePlan,PurchaseOrder
+from app.shipping_models import ShippingTask
+from app import auth,dashboard_financials,dashboard_ads
+from test_procurement import setup,plan,create,post,client
+from test_shipping import body as shipping_body,post as shipping_post
+from conftest import business_reader
+
+
+def test_procurement_matching_multi_filters_totals_and_time_order():
+ w,p=setup()
+ with Session.begin() as db:
+  other=LocalProduct(code='OTHER-PRODUCT',name='Another item',cost_cny=3,primary_supplier='纸品厂');db.add(other);db.flush();p2=other.id
+ a=plan(w,p,10);b=plan(w,p2,90,store='DemoStoreB',country='DE',channel='sea')
+ assert post('/plan-batches/merge',{'plans':[a,b]}).status_code==200
+ d=client.get('/api/procurement/plans',params={'grouped':True,'q':'GM-Cup','store':'DemoStoreA,DemoStoreB','country':'UK,DE','channel':'air,sea','warehouse_id':str(w)}).json()
+ assert d['summary']['quantity']==10 and Decimal(d['summary']['goods_value'])==20
+ assert d['rows'][0]['visible_quantity']==10 and len(d['rows'][0]['visible_products'])==1
+ assert len(d['rows'][0]['children'])==2 # Full versions still available for whole-document editing.
+ create([{k:r[k] for k in ('id','revision')} for r in d['rows'][0]['children']])
+ d=client.get('/api/procurement/orders',params={'grouped':True,'q':'GM-Cup','store':'DemoStoreA,DemoStoreB','channel':'air,sea','country':'UK,DE','page_size':1}).json()
+ assert d['summary']['quantity']==10 and d['summary']['received']==0 and Decimal(d['summary']['goods_value'])==20
+ assert len([r for r in d['rows'] if r['matched']])==1
+ assert len(d['rows'])==2
+ c=plan(w,p,4);e=plan(w,p,5)
+ with Session.begin() as db:
+  first=db.get(PurchasePlan,c['id']);second=db.get(PurchasePlan,e['id'])
+  first.created_at=now()-timedelta(days=4);first.updated_at=now()
+  second.created_at=now()-timedelta(days=1);second.updated_at=now()-timedelta(days=1)
+ for field,expected in [('created_at',e['id']),('updated_at',c['id'])]:
+  r=client.get('/api/procurement/plans',params={'status':'pending','sort_by':field,'page_size':1}).json()
+  assert r['rows'][0]['id']==expected and r['summary']['quantity']==9
+ assert client.get('/api/procurement/plans?channel=bad').status_code==422
+ assert client.get('/api/procurement/orders?warehouse_id=1,invalid').status_code==422
+ assert client.get('/api/procurement/plans?q=nonexistent').json()['summary']['quantity']==0
+
+
+def test_shipping_product_match_index_and_all_page_summary():
+ w,p=setup()
+ with Session.begin() as db:
+  item=LocalProduct(code='OTHER',name='Other');db.add(item);db.flush();p2=item.id
+ for i in range(2):
+  req=shipping_body(w,p,lock_inventory=False,store='DemoStoreA' if i==0 else 'DemoStoreB')
+  req['items']=[{'product_id':p2,'quantity':99},{'product_id':p,'quantity':10+i}]
+  result=shipping_post('',req);assert result.status_code==200,result.text
+ d=client.get('/api/shipping',params={'q':'GM-Cup','store':'DemoStoreA,DemoStoreB','channel':'air,sea','country':'UK,DE','warehouse_id':str(w),'page_size':1}).json()
+ assert d['total']==2 and len(d['rows'])==1
+ assert d['summary']=={'documents':2,'quantity':21,'packed':0,'boxes':0}
+ row=d['rows'][0];assert len(row['items'])==2 and len(row['visible_items'])==1
+ assert row['visible_items'][0]['original_index']==1
+ assert client.get('/api/shipping?q=does-not-exist').json()['summary']['quantity']==0
+ assert client.get('/api/shipping?sort_by=bad').status_code==422
+
+
+def test_multi_store_permissions_are_checked_individually(monkeypatch):
+ setup()
+ reader={'id':1,'username':'reader','is_admin':False,'stores':['DemoStoreA'],'default_store':'DemoStoreA',**business_reader()}
+ monkeypatch.setattr(auth,'resolve_session',lambda r:reader)
+ for path in ['/procurement/plans','/procurement/orders','/shipping','/dashboard/financials','/dashboard/trend','/dashboard/shell','/dashboard/store-best','/dashboard/today-best']:
+  assert client.get('/api'+path,params={'store':'DemoStoreA,DemoStoreB'}).status_code==403,path
+
+
+def test_home_multi_store_money_ratios_and_same_order_keys(monkeypatch):
+ at=datetime(2026,12,8,12,tzinfo=timezone.utc)
+ monkeypatch.setattr(dashboard_financials,'now',lambda:at)
+ monkeypatch.setattr(dashboard_ads,'now',lambda:at)
+ dashboard_financials.invalidate_cache()
+ with Session.begin() as db:
+  for index,store in enumerate(['DemoStoreA','DemoStoreB','DemoStoreC']):
+   o=Order(store=store,order_id='SAME-ORDER',marketplace='UK',purchased_at=at-timedelta(hours=1),updated_at=at,status='SHIPPED',quantity=index+1,amount=100*(index+1),currency='EUR');db.add(o);db.flush()
+   db.add(Item(order_pk=o.id,item_id='one',sku='SAME-SKU',asin='B0TEST0001',quantity=index+1,title='Example',amount=o.amount,currency='EUR'))
+ monkeypatch.setattr(dashboard_financials,'estimate_orders',lambda db,orders,items,queue:{o.id:{'display_amount':str(o.amount),'display_currency':'EUR','gross_profit':'10' if o.store=='DemoStoreA' else '40'} for o in orders})
+ d=client.get('/api/dashboard/financials',params={'store':'DemoStoreA,DemoStoreB,DemoStoreA','marketplace':'UK','currency':'EUR','period':'today'});assert d.status_code==200,d.text
+ s=d.json()['summary'];assert s['units']==3 and Decimal(s['sales'])==300 and Decimal(s['estimated_profit'])==50 and Decimal(s['estimated_margin'])==Decimal('16.67')
+ best=client.get('/api/dashboard/store-best',params={'store':'DemoStoreA,DemoStoreB','period':'today','marketplace':'UK'}).json()
+ assert best['total']==2 and sum(r['units'] for r in best['rows'])==3
+ assert client.get('/api/dashboard/shell',params={'store':'DemoStoreA,DemoStoreB'}).status_code==200
+ assert client.get('/api/dashboard/trend',params={'store':'DemoStoreA,DemoStoreB'}).status_code==200
+
+
+def test_plan_timestamp_migration_preserves_existing_rows():
+ import importlib.util
+ from pathlib import Path
+ from alembic.migration import MigrationContext
+ from alembic.operations import Operations
+ from sqlalchemy import text
+ from app.db import engine
+ w,p=setup();created=plan(w,p,7)
+ assert engine.url.database=='amazon_erp_test'
+ path=Path(__file__).parents[1]/'migrations/versions/0067_plan_updated_at.py'
+ spec=importlib.util.spec_from_file_location('plan_time_migration',path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+ with engine.begin() as conn:
+  conn.execute(text('ALTER TABLE purchase_plans DROP COLUMN updated_at'))
+  with Operations.context(MigrationContext.configure(conn)):module.upgrade()
+ with Session.begin() as db:
+  row=db.get(PurchasePlan,created['id'])
+  assert row.quantity==7 and row.updated_at==row.created_at
+  before=row.updated_at;row.note='timestamp verification';db.flush()
+  assert row.updated_at>before
