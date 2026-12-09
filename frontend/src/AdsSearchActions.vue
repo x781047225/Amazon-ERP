@@ -115,9 +115,11 @@ function submitKeywords(){
  if(items.length>300){error.value='单次最多添加300项关键词与匹配类型组合，请减少选择';return}
  if(items.some(e=>e.bid==null||!Number.isFinite(e.bid)||e.bid<.01||e.bid>10000)){error.value='请给每个关键词填写0.01至10000之间的竞价';return}
  busy.value=true
- const profile=props.profiles.find(p=>p.id===targetProfile.value)
- submitSearchKeywords({profile_id:targetProfile.value,adgroup_id:targetGroup.value,mode:'keyword',items},`${profile?.account} / ${profile?.country} · ${groups.value.find((g:any)=>g.id===gid.value)?.name}`)
- emit('close')
+ try{
+  const profile=props.profiles.find(p=>p.id===targetProfile.value)
+  submitSearchKeywords({profile_id:targetProfile.value,adgroup_id:targetGroup.value,mode:'keyword',items},`${profile?.account} / ${profile?.country} · ${groups.value.find((g:any)=>g.id===gid.value)?.name}`)
+  emit('close')
+ }catch{error.value='任务未能全部提交，请查看右上角任务结果后再处理。'}finally{busy.value=false}
 }
 function submitNegatives(){
  if(!canSubmit.value)return
@@ -130,8 +132,10 @@ function submitNegatives(){
   if(invalid){error.value=invalid.text+'：'+keywordError(invalid.text);return}
  }
  busy.value=true
- for(const {label,...body} of plans)submitSearchKeywords(body,label)
- emit('close')
+ try{
+  for(const {label,...body} of plans)submitSearchKeywords(body,label)
+  emit('close')
+ }catch{error.value='任务未能全部提交，请查看右上角任务结果后再处理。'}finally{busy.value=false}
 }
 onMounted(()=>{if(props.mode==='keyword')void loadOptions()})
 </script>

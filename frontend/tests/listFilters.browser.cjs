@@ -11,7 +11,7 @@ else if(u.pathname==='/api/procurement/plans'){const q=u.searchParams.get('q'),r
 else if(u.pathname==='/api/settings/stores')json=[];
 else if(u.pathname==='/api/warehouse/options')json={warehouses:[]};
 else if(u.pathname==='/api/procurement/orders')json={rows:[],total:0,summary:{documents:0,quantity:0,received:0,goods_value:0,calculated_total:0,actual_total:0,priced_documents:0,unpriced_documents:0}};
-else if(u.pathname==='/api/shipping')json={rows:u.searchParams.get('q')==='empty'?[]:[ship(1)],total:1,counts:{all:1,pending:1},summary:{documents:1,quantity:10,packed:0,boxes:0}};
+else if(u.pathname==='/api/shipping'){const hidden=u.searchParams.get('hide_history')==='true';json={rows:hidden?[ship(1)]:[ship(1),{...ship(2),historical:true}],total:hidden?1:2,counts:{all:hidden?1:2,pending:hidden?1:2},summary:{documents:hidden?1:2,quantity:hidden?10:20,packed:0,boxes:0}}}
 else if(u.pathname==='/api/dashboard/shell')json={inventory:{totals:{total:0,in_stock:0,shipped:0},groups:[],sync_status:'idle',note:''},todos:{}};
 else if(u.pathname==='/api/dashboard/trend')json={trend:{points:[],complete:true},ads:{}};
 else if(u.pathname==='/api/dashboard/financials')json={summary:{units:0,sales:0},composition:{income:{rows:[],total:0},expense:{rows:[],total:0}},points:[],start:'2026-12-01',end:'2026-12-08'};
@@ -22,6 +22,23 @@ else if(u.pathname==='/api/shipping/label-profiles')json={rows:[]};
 else throw Error('Unexpected API '+u.pathname);
 await route.fulfill({json});});
 await page.goto('http://127.0.0.1:5174/tests/listFilters.html');await expect(page.locator('[data-width-key="ProcurementPanel/table-1"] > .el-table__inner-wrapper > .el-table__body-wrapper tr.el-table__row')).toHaveCount(25);
+const procurementHistory=page.getByRole('checkbox',{name:'隐藏历史',exact:true});
+await expect(procurementHistory).toBeChecked();
+await expect.poll(()=>requests.filter(u=>u.startsWith('/api/procurement/plans?')).at(-1)).toContain('hide_history=true');
+await page.locator('.purchase-filters label.el-checkbox').filter({hasText:'隐藏历史'}).click();
+await expect(procurementHistory).not.toBeChecked();
+await expect.poll(()=>requests.filter(u=>u.startsWith('/api/procurement/plans?')).at(-1)).toContain('hide_history=false');
+await page.getByRole('button',{name:'重置',exact:true}).click();await expect(procurementHistory).toBeChecked();
+await page.locator('.el-radio-button').filter({hasText:/^采购单$/}).click();
+await expect(procurementHistory).toBeChecked();
+await expect.poll(()=>requests.filter(u=>u.startsWith('/api/procurement/orders?')).at(-1)).toContain('hide_history=true');
+await page.locator('.purchase-filters label.el-checkbox').filter({hasText:'隐藏历史'}).click();
+await expect.poll(()=>requests.filter(u=>u.startsWith('/api/procurement/orders?')).at(-1)).toContain('hide_history=false');
+await page.getByRole('button',{name:'重置',exact:true}).click();await expect(procurementHistory).toBeChecked();
+await page.screenshot({path:'../docs/purchase-orders-hide-history.png'});
+await page.locator('.el-radio-button').filter({hasText:/^采购计划$/}).click();
+await expect(page.locator('[data-width-key="ProcurementPanel/table-1"] > .el-table__inner-wrapper > .el-table__body-wrapper tr.el-table__row')).toHaveCount(25);
+await page.screenshot({path:'../docs/purchase-plans-hide-history.png'});
 await page.locator('.main').evaluate(e=>e.scrollTop=450);await page.waitForTimeout(100);
 const header=page.locator('[data-width-key="ProcurementPanel/table-1"] > .el-table__inner-wrapper > .el-table__header-wrapper');const rect=await header.boundingBox();const filterRect=await page.locator('.erp-page-filter').boundingBox();expect(Math.abs(rect.y-(46+filterRect.height))).toBeLessThan(2);
 await page.screenshot({path:'../docs/list-sticky-header.png'});
@@ -34,7 +51,14 @@ for(const name of ['采购店铺筛选','采购国家筛选','采购渠道筛选
 
 await expect.poll(()=>requests.some(u=>u.includes('store=DemoStoreA%2CDemoStoreB')&&u.includes('country=UK%2CDE')&&u.includes('channel=air%2Csea')&&u.includes('warehouse_id=1%2C2'))).toBe(true);
 await page.screenshot({path:'../docs/list-filters-empty.png'});
-await page.goto('http://127.0.0.1:5174/tests/listFilters.html?panel=shipping');await expect(page.getByLabel('发货筛选结果统计')).toContainText('10');await expect(page.getByRole('combobox',{name:'发货店铺筛选'})).toBeVisible();expect((await page.locator('.document-list-bottom .app-pagination').boundingBox()).y).toBeGreaterThan(750);
+await page.goto('http://127.0.0.1:5174/tests/listFilters.html?panel=shipping');await expect(page.locator('.shipping-plan-table .erp-page-summary')).toContainText('10');await expect(page.getByRole('combobox',{name:'发货店铺筛选'})).toBeVisible();expect((await page.locator('.document-list-bottom .app-pagination').boundingBox()).y).toBeGreaterThan(750);
+const historyCheck=page.getByRole('checkbox',{name:'隐藏历史',exact:true});
+await expect(historyCheck).toBeChecked();await expect.poll(()=>requests.filter(u=>u.startsWith('/api/shipping?')).at(-1)).toContain('hide_history=true');
+await page.locator('.shipping-filters label.el-checkbox').filter({hasText:'隐藏历史'}).click();
+await expect(historyCheck).not.toBeChecked();await expect(page.locator('.shipping-plan-table .erp-page-summary')).toContainText('20');await expect.poll(()=>requests.filter(u=>u.startsWith('/api/shipping?')).at(-1)).toContain('hide_history=false');
+await expect(page.locator('.shipping-plan-table .el-table__row')).toHaveCount(2);
+await page.locator('.shipping-filters label.el-checkbox').filter({hasText:'隐藏历史'}).click();await expect(page.locator('.shipping-plan-table .el-table__row')).toHaveCount(1);await expect(page.locator('.shipping-plan-table .erp-page-summary')).toContainText('10');
+await page.screenshot({path:'../docs/shipping-hide-history.png'});
 await page.goto('http://127.0.0.1:5174/tests/listFilters.html?panel=home');await expect(page.locator('.today-best')).toContainText('TODAY-1');await page.locator('.today-best .el-pager li').filter({hasText:/^2$/}).click();await expect(page.locator('.today-best')).toContainText('TODAY-2');const todayRequests=()=>requests.filter(u=>u.startsWith('/api/dashboard/today-best?'));const beforeFilters=todayRequests().length;const home=page.getByRole('combobox',{name:'首页店铺筛选'});await home.focus();await home.press('ArrowDown');await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').filter({hasText:'DemoStoreB'}).click();await page.keyboard.press('Escape');
 for(const endpoint of ['shell','financials','trend','store-best'])await expect.poll(()=>requests.some(u=>u.startsWith('/api/dashboard/'+endpoint+'?')&&u.includes('store=DemoStoreA%2CDemoStoreB'))).toBe(true);
 await page.locator('.dashboard-toolbar .el-select').nth(1).click();await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').filter({hasText:'英国'}).click();

@@ -101,3 +101,75 @@ def test_plan_timestamp_migration_preserves_existing_rows():
   assert row.quantity==7 and row.updated_at==row.created_at
   before=row.updated_at;row.note='timestamp verification';db.flush()
   assert row.updated_at>before
+
+
+def test_shipping_hide_history_filters_rows_counts_and_all_page_totals():
+ w,p=setup();ids=[]
+ for quantity in [10,20,30]:
+  result=shipping_post('',shipping_body(w,p,lock_inventory=False,items=[{'product_id':p,'quantity':quantity}]))
+  assert result.status_code==200,result.text
+  ids.append(result.json()['id'])
+ path=f'/api/document-tags/shipping_plan/{ids[1]}'
+ label=client.post(path,json={'historical':True,'revision':0},headers={'X-ERP-Client':'web'})
+ assert label.status_code==200,label.text
+ for hide,expected,total in [(True,{ids[0],ids[2]},40),(False,set(ids),60)]:
+  d=client.get('/api/shipping',params={'hide_history':hide,'page_size':1,'q':'GM-Cup'}).json()
+  assert d['total']==len(expected) and d['counts']['all']==len(expected) and d['counts']['pending']==len(expected)
+  assert d['summary']=={'documents':len(expected),'quantity':total,'packed':0,'boxes':0}
+  pages=[client.get('/api/shipping',params={'hide_history':hide,'page_size':1,'page':page}).json()['rows'][0]['id'] for page in range(1,len(expected)+1)]
+  assert set(pages)==expected
+ assert client.get('/api/shipping').json()['total']==3 # Existing API/MCP callers still include history.
+ assert client.post(path,json={'historical':False,'revision':label.json()['revision']},headers={'X-ERP-Client':'web'}).status_code==200
+ assert client.get('/api/shipping?hide_history=true').json()['summary']['quantity']==60
+
+
+def test_procurement_hide_history_filters_whole_documents_summaries_and_exports():
+ from io import BytesIO
+ from openpyxl import load_workbook
+ w,p=setup();batches=[];orders=[]
+ with Session.begin() as db:
+  other=LocalProduct(code='OTHER-HISTORY',name='Other history item',cost_cny=2,primary_supplier='纸品厂');db.add(other);db.flush();p2=other.id
+ for quantity in [10,20,30]:
+  entries=[plan(w,p,quantity)]
+  if quantity==20:
+   entries.append(plan(w,p2,5))
+   assert post('/plan-batches/merge',{'plans':entries}).status_code==200
+   entries=[{'id':r['id'],'revision':r['revision']} for r in client.get('/api/procurement/plans').json()['rows'] if r['id'] in {x['id'] for x in entries}]
+  with Session() as db:batches.append(db.get(PurchasePlan,entries[0]['id']).batch_code)
+  generated,_=create(entries);orders.append(generated)
+ labels=[]
+ for kind,key in [('purchase_plan',batches[1]),('purchase_order',orders[1][0]['id'])]:
+  path=f'/api/document-tags/{kind}/{key}'
+  r=client.post(path,json={'historical':True,'revision':0},headers={'X-ERP-Client':'web'})
+  assert r.status_code==200,r.text
+  labels.append((path,r.json()['revision']))
+ for view in ['plans','orders']:
+  path='/api/procurement/'+view
+  for grouped in [True,False]:
+   for hide,quantity,documents in [(True,40,2),(False,65,3)]:
+    params={'grouped':grouped,'hide_history':hide,'page_size':1}
+    r=client.get(path,params=params);assert r.status_code==200,r.text
+    d=r.json();assert d['summary']['quantity']==quantity and d['summary']['documents']==documents
+    assert Decimal(d['summary']['goods_value'])==quantity*2
+    assert d['total']==(documents if grouped else (2 if hide else 4))
+    seen=[]
+    for page in range(1,d['total']+1):
+     rows=client.get(path,params={**params,'page':page}).json()['rows']
+     seen.extend(c['id'] for row in rows for c in (row['children'] if view=='plans' and grouped else [row]))
+    assert len(set(seen))==(2 if hide else 4)
+  assert client.get(path).json()['total']==4 # API default stays backwards compatible.
+  assert client.get(path,params={'hide_history':True,'q':'OTHER-HISTORY'}).json()['total']==0
+  for hide,quantity in [(True,40),(False,65)]:
+   r=client.get('/api/procurement/export',params={'view':view,'hide_history':hide});assert r.status_code==200,r.text
+   sheet=load_workbook(BytesIO(r.content),read_only=True).active
+   assert sum(row[2 if view=='plans' else 7] for row in sheet.iter_rows(min_row=2,values_only=True))==quantity
+ # Legacy orders without a document_number use the same canonical number as history tags.
+ with Session.begin() as db:db.get(PurchaseOrder,orders[2][0]['id']).document_number=None
+ r=client.post(f"/api/document-tags/purchase_order/{orders[2][0]['id']}",json={'historical':True,'revision':0},headers={'X-ERP-Client':'web'})
+ assert r.status_code==200,r.text
+ assert client.get('/api/procurement/orders?hide_history=true').json()['summary']['quantity']==10
+ labels.append((f"/api/document-tags/purchase_order/{orders[2][0]['id']}",r.json()['revision']))
+ for path,revision in labels:
+  r=client.post(path,json={'historical':False,'revision':revision},headers={'X-ERP-Client':'web'});assert r.status_code==200,r.text
+ for view in ['plans','orders']:
+  assert client.get('/api/procurement/'+view,params={'hide_history':True}).json()['summary']['quantity']==65

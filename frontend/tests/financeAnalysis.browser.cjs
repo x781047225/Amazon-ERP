@@ -20,6 +20,10 @@ const columns=require('../../backend/app/profit_columns.json');
  });
  await page.goto('http://127.0.0.1:5174/tests/financeAnalysis.html');
  await expect(page.getByText('SKU-A',{exact:true})).toBeVisible();
+ const profitTable=page.locator('[data-width-key="ProfitAnalysisPanel/sku"]');
+ const profitHeaders=profitTable.locator('.el-table__header th'),profitFooter=profitTable.locator('.el-table__footer td');
+ const profitNames=await profitHeaders.allTextContents();
+ for(const [key,value]of [['c6','65.00'],['c13','90.00']]){const c=columns.find(c=>c.key===key);const i=profitNames.findIndex(t=>t.includes(c.group+' · '+c.label));expect(i).toBeGreaterThan(-1);await expect(profitFooter.nth(i)).toContainText(value);const a=await profitHeaders.nth(i).boundingBox(),b=await profitFooter.nth(i).boundingBox();expect(Math.abs(a.x-b.x)).toBeLessThan(2);expect(Math.abs(a.width-b.width)).toBeLessThan(2);}
  await expect(page.getByText('当前为结算流水测算，尚未与亚马逊利润分析核对一致',{exact:true})).toBeVisible();
  failAnalysis=true;await page.getByRole('button',{name:'查询',exact:true}).click();
  await expect(page.getByText('服务器暂时无法完成请求。',{exact:true})).toBeVisible();

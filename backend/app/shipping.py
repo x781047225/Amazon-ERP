@@ -42,7 +42,7 @@ def is_historical_plan(db,t):
  return bool(marker and marker.detail.get('historical'))
 
 def require_editable_packing(db,t):
- if is_historical_plan(db,t):raise HTTPException(409,'历史发货计划不能编辑或删除装箱单；首次补录请使用历史装箱单导入')
+ if is_historical_plan(db,t):raise HTTPException(409,'历史发货计划不能通过普通接口编辑或删除装箱单；首次补录请使用历史装箱单导入，导入修正请使用 historical_packing_repack')
 
 def shipment_creation_error(db,t):
  if not t or t.status=='deleted':return '发货计划不存在'
@@ -483,7 +483,7 @@ def data(db,t,full=False,stock_totals=None,historical_ids=None):
  if full:d['packing']=p.detail if p else None;d['packing_history']=[{'id':h.id,'filename':h.filename,'actor':h.actor,'created_at':h.created_at} for h in db.scalars(select(Packing).where(Packing.task_id==t.id).order_by(Packing.id.desc()))]
  return d
 @router.get('')
-def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:str='created_at',status:str='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:str='created_at',status:str='',hide_history:bool=False,page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  cond=[Task.store.in_(allowed_stores()),Task.status!='deleted']
  from .list_filters import store_names
  stores=store_names(store)
@@ -498,13 +498,15 @@ def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str
  completed_sta=select(StaTask.id).where(StaTask.shipping_id==Task.id,StaTask.status!='cancelled',StaTask.completed_at.is_not(None)).exists()
  workflow=case((completed_sta,'completed'),(active_sta,'shipping'),(Task.status=='packed','packed'),else_='pending')
  with Session() as db:
+  historical_ids=historical_plan_ids(db)
+  if hide_history:cond.append(Task.id.not_in(historical_ids))
   counts=dict(db.execute(select(workflow,func.count()).select_from(Task).where(*cond).group_by(workflow)).all());counts['all']=sum(counts.values())
   if status in ('pending','packed','shipping','completed'):cond.append(workflow==status)
   elif status in ('ready','shipped'):cond.append(workflow=={'ready':'packed','shipped':'shipping'}[status])
   elif status=='outbound':cond.append(or_(Task.outbound_at.is_not(None),Task.id.in_(historical_plan_ids(db))))
   elif status=='packing':cond.append(Task.status==status) # Compatibility with older clients.
   elif status:raise HTTPException(422,'发货计划状态无效')
-  tasks=list(db.scalars(select(Task).where(*cond).order_by(getattr(Task,sort_by).desc(),Task.updated_at.desc(),Task.id.desc()).offset((page-1)*page_size).limit(page_size)));historical_ids=historical_plan_ids(db);totals=plan_stock_totals(db,tasks,historical_ids)
+  tasks=list(db.scalars(select(Task).where(*cond).order_by(getattr(Task,sort_by).desc(),Task.updated_at.desc(),Task.id.desc()).offset((page-1)*page_size).limit(page_size)));totals=plan_stock_totals(db,tasks,historical_ids)
   summaries={};needle=q.strip().casefold()
   def visible(items,document_hit):
    return [dict(i,original_index=index) for index,i in enumerate(items) if not needle or document_hit or any(needle in str(i.get(k) or '').casefold() for k in ('code','name','sku','fnsku'))]
@@ -521,7 +523,7 @@ def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str
 @router.get('/{pk}/detail')
 def detail(pk:int):
  with Session() as db:return data(db,get_task(db,pk),True)
-LOG_TITLES={'shipping_item_change':'修改发货计划明细','shipping_packing_additions':'通过装箱单新增发货计划','shipping_dispatch_complete':'完成发货','shipping_create':'创建发货计划','shipping_change':'变更发货计划','shipping_merge':'合并发货计划','shipping_delete':'删除发货计划','shipping_packing_download':'下载装箱单','shipping_packing':'上传装箱单','shipping_repack':'删除装箱单','shipping_packing_edit':'编辑装箱单','shipping_release_stock':'释放库存','shipping_remainder':'创建剩货计划','shipping_labels':'打印 FNSKU 标签','shipping_stock_lock':'锁定库存','shipping_stock_unlock':'释放库存','shipping_stock_outbound':'确认发货 / 库存出库','shipping_sta_create':'创建 STA 任务','shipping_sta_action':'提交货件操作','shipping_sta_result':'货件操作结果','shipping_box_labels':'下载箱子标签','shipping_manual_outbound':'出库','shipping_stock_return':'撤销出库 / 恢复可用库存','shipping_sta_delete':'删除货件和费用','shipping_sta_complete':'货件追踪完成'}
+LOG_TITLES={'shipping_historical_repack':'历史重新装箱','shipping_item_change':'修改发货计划明细','shipping_packing_additions':'通过装箱单新增发货计划','shipping_dispatch_complete':'完成发货','shipping_create':'创建发货计划','shipping_change':'变更发货计划','shipping_merge':'合并发货计划','shipping_delete':'删除发货计划','shipping_packing_download':'下载装箱单','shipping_packing':'上传装箱单','shipping_repack':'删除装箱单','shipping_packing_edit':'编辑装箱单','shipping_release_stock':'释放库存','shipping_remainder':'创建剩货计划','shipping_labels':'打印 FNSKU 标签','shipping_stock_lock':'锁定库存','shipping_stock_unlock':'释放库存','shipping_stock_outbound':'确认发货 / 库存出库','shipping_sta_create':'创建 STA 任务','shipping_sta_action':'提交货件操作','shipping_sta_result':'货件操作结果','shipping_box_labels':'下载箱子标签','shipping_manual_outbound':'出库','shipping_stock_return':'撤销出库 / 恢复可用库存','shipping_sta_delete':'删除货件和费用','shipping_sta_complete':'货件追踪完成'}
 @router.get('/{pk}/logs')
 def logs(pk:int,page:int=Query(1,ge=1),page_size:int=Query(100,ge=1,le=100)):
  with Session() as db:

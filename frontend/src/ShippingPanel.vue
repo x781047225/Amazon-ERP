@@ -18,12 +18,18 @@ const emit=defineEmits(['open-sta'])
 const props=defineProps<{initialStore:string,active?:boolean,target?:{id:number,request:number}}>();const admin=computed(()=>can('shipping','operate'))
 const options=reactive<any>({stores:[],countries:{},channels:{},states:{},warehouses:[]});const rows=ref<any[]>([]),total=ref(0),page=ref(1),pageSize=ref(25),loading=ref(false),error=ref(''),busy=ref(false)
 const summary=ref<any>(null)
+function shippingSummaries({columns}:{columns:any[]}){
+ const s=summary.value;if(!s)return columns.map(()=> '')
+ const fmt=(value:number)=>value.toLocaleString('zh-CN')
+ const values:Record<string,string>={'column-3':`筛选合计（${s.documents} 个计划）`,quantity:fmt(s.quantity),'column-10':`${fmt(s.packed)} / ${fmt(s.boxes)} 箱`}
+ return columns.map(column=>values[column.columnKey]??'')
+}
 const selected=ref<any[]>([]),counts=ref<Record<string,number>>({})
 const stateTabs=[{key:'',label:'全部'},{key:'pending',label:'待装箱'},{key:'packed',label:'已装箱'},{key:'shipping',label:'发货中'},{key:'completed',label:'已完成'}]
 const stateLabel:Record<string,string>={pending:'待装箱',packed:'已装箱',shipping:'发货中',completed:'已完成'}
 function sourceNumbers(row:any):string[]{return [...new Set<string>((row.source==='remainder'?row.source_refs?.shipping_numbers:row.source==='purchase_plan'?row.source_refs?.plan_numbers:row.source_refs?.order_numbers)||[])]}
 const inventoryLabel:Record<string,string>={locked:'已锁定',unlocked:'未锁定',outbound:'已出库'}
-const filters=reactive<any>({store:props.initialStore,country:'',channel:'',warehouse_id:'',status:'',sort_by:'created_at',q:''})
+const filters=reactive<any>({store:props.initialStore,country:'',channel:'',warehouse_id:'',status:'',sort_by:'created_at',q:'',hide_history:true})
 const filterWarehouses=computed(()=>warehousesForStore(options.warehouses,filters.store))
 watch(()=>filters.store,()=>{const valid=new Set(filterWarehouses.value.map(w=>String(w.id)));filters.warehouse_id=String(filters.warehouse_id||'').split(',').filter(id=>valid.has(id)).join(',')},{flush:'sync'})
 function uuid(){if(crypto.randomUUID)return crypto.randomUUID();const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;const s=Array.from(b,v=>v.toString(16).padStart(2,'0')).join('');return `${s.slice(0,8)}-${s.slice(8,12)}-${s.slice(12,16)}-${s.slice(16,20)}-${s.slice(20)}`}
@@ -44,6 +50,37 @@ async function destinations(){if(!editId.value)return;try{for(const i of form.it
 async function openEdit(row?:any){if(row&&(row.lock_inventory||row.locked)){ElMessage.warning('请先释放库存再编辑发货计划');return;}editId.value=row?.id||null;dialogError.value='';Object.assign(form,{request_id:uuid(),revision:row?.revision,store:row?.store||singleFilter(filters.store)||options.stores[0],country:row?row.country:singleFilter(filters.country),channel:row?row.channel:singleFilter(filters.channel),warehouse_id:row?.warehouse_id||(singleFilter(filters.warehouse_id)?Number(singleFilter(filters.warehouse_id)):null),ship_date:row?.ship_date||dateToday(),note:row?.note||'',discard_packing:false,lock_inventory:false,items:(row?.items||[]).map((i:any)=>({...i,candidates:[]})),packing_id:row?.packing_id,from_purchase:row?.from_purchase});originalWarehouse.value=row?{id:row.warehouse_id,name:row.warehouse_name,store:row.store}:null;if(!row&&!formWarehouses.value.some(w=>w.id===form.warehouse_id))form.warehouse_id=null;pickerBusy.value=false;addingProducts.value=false;originalProducts.value=(row?.items||[]).map((i:any)=>i.product_id);editor.value=true;await destinations()}
 async function save(){if(busy.value||pickerBusy.value)return;dialogError.value='';if(!options.countries[form.country]){dialogError.value='请选择国家';return}if(!options.channels[form.channel]){dialogError.value='请选择渠道';return}if(!form.items.length||!form.warehouse_id){dialogError.value='请选择仓库并添加商品';return}busy.value=true;try{const body={...(!editId.value?{lock_inventory:form.lock_inventory}:{}),request_id:form.request_id,revision:form.revision,store:form.store,country:form.country,channel:form.channel,warehouse_id:form.warehouse_id,ship_date:form.ship_date,note:form.note,discard_packing:form.discard_packing,items:form.items.map((i:any)=>({product_id:i.product_id,listing_id:i.listing_id,quantity:i.quantity}))};await api(editId.value?`/shipping/${editId.value}/change`:'/shipping',body);editor.value=false;ElMessage.success('发货计划已保存');await load()}catch(e){dialogError.value=(e as Error).message}finally{busy.value=false}}
 const packingEdit=ref<any>(null)
+const packingConfirming=ref(false)
+const packingCommands=[{key:'download',label:'下载'},{key:'upload',label:'上传'},{key:'repack',label:'重装'},{key:'view',label:'查看'},{key:'edit',label:'编辑'},{key:'delete',label:'删除'}]
+function packingReason(row:any,action:string){
+ if(action==='download')return ''
+ if(action==='view')return row.packing_id?'':'尚无装箱单'
+ if(!admin.value)return '没有装箱操作权限'
+ if(row.historical)return '历史装箱单请通过历史装箱修正接口调整'
+ if(row.outbound_at)return '已出库，不能修改装箱单'
+ if(row.sta)return '已关联 STA，请先取消 STA'
+ if(action==='upload')return row.packing_id?'请先重装或删除当前装箱单':''
+ return row.packing_id?'':'尚无装箱单'
+}
+function packingBlocked(row:any,action:string){return busy.value||loading.value||packingConfirming.value||!!packingReason(row,action)}
+async function packingAction(row:any,action:string){
+ if(packingBlocked(row,action))return
+ if(action==='download')return template(row)
+ if(action==='upload')return openUpload(row)
+ if(action==='view')return showDetail(row)
+ if(action==='edit')return editPacking(row)
+ if(!['repack','delete'].includes(action))return
+ packingConfirming.value=true
+ const title=action==='repack'?'重新装箱':'删除装箱单'
+ try{
+  await ElMessageBox.confirm(`清除 ${row.number} 当前装箱单和装箱数量？清除后可重新上传，历史文件和日志保留。`,title,{type:'warning',confirmButtonText:action==='repack'?'清除并重装':'删除',cancelButtonText:'取消'})
+  busy.value=true
+  await api(`/shipping/${row.id}/packing-delete`,{revision:row.revision})
+  ElMessage.success('当前装箱单已清除，可重新上传');await load()
+ }catch(e){if(e instanceof Error){error.value=e.message;ElMessage.error(e.message)}}
+ finally{busy.value=false;packingConfirming.value=false}
+}
+
 const itemEditor=ref(false),itemError=ref(''),itemForm=reactive<any>({})
 function itemBlocked(row:any){return !!(row.lock_inventory||row.locked||row.sta||row.outbound_at)}
 function itemHint(row:any){return row.outbound_at?'已出库，不能修改':row.sta?'已关联 STA，请先取消 STA':row.lock_inventory||row.locked?'请先释放库存':''}
@@ -63,16 +100,15 @@ function inventoryReason(row:any,action:string){
  if(action==='release-stock')return row.lock_inventory||row.locked?'':'当前计划没有锁定库存'
  return row.workflow_status==='completed'?'':'仅已完成计划可出库'
 }
-function inventoryBlocked(action:string){return busy.value||inventoryConfirming.value||loading.value||!selected.value.length||selected.value.some(row=>!!inventoryReason(row,action))}
-function inventoryHint(action:string){return selected.value.map(row=>inventoryReason(row,action)).find(Boolean)||''}
-async function selectedInventoryAction(action:string){
- if(inventoryBlocked(action))return
+function inventoryBlocked(row:any,action:string){return busy.value||inventoryConfirming.value||loading.value||!!inventoryReason(row,action)}
+async function rowInventoryAction(row:any,action:string){
+ if(inventoryBlocked(row,action))return
  const title=inventoryCommands.find(x=>x.key===action)?.label;if(!title)return
- const tasks=selected.value.map(row=>({id:row.id,revision:row.revision})),numbers=selected.value.map(row=>row.number).join('、')
- const messages:Record<string,string>={'lock-stock':'按计划数量校验并锁定可用库存。','release-stock':'释放选中计划的锁定库存，转为可用量。','manual-outbound':'按实际装箱数量出库；库存不足时不会执行。','undo-outbound':'按原出库流水恢复库存为可用量。'}
+ const tasks=[{id:row.id,revision:row.revision}]
+ const messages:Record<string,string>={'lock-stock':'按计划数量校验并锁定可用库存。','release-stock':'释放当前计划的锁定库存，转为可用量。','manual-outbound':'按实际装箱数量出库；库存不足时不会执行。','undo-outbound':'按原出库流水恢复库存为可用量。'}
  inventoryConfirming.value=true
  try{
-  await ElMessageBox.confirm(`${messages[action]}共 ${tasks.length} 个计划：${numbers}。任一计划不符合条件时整批不执行。`,title,{type:'warning',confirmButtonText:`确定${title}`,cancelButtonText:'取消'})
+  await ElMessageBox.confirm(`${messages[action]}发货计划：${row.number}。`,title,{type:'warning',confirmButtonText:`确定${title}`,cancelButtonText:'取消'})
   busy.value=true
   await api('/shipping/inventory-batch',{action,tasks})
   ElMessage.success(`${tasks.length} 个计划${title}成功`);await load()
@@ -112,8 +148,8 @@ onMounted(async()=>{try{Object.assign(options,await api('/shipping/options'));aw
 <div class="shipping-state-tabs"><el-radio-group v-model="filters.status" aria-label="发货计划状态" @change="search"><el-radio-button v-for="s in stateTabs" :key="s.key" :value="s.key">{{s.label}} ({{counts[s.key||'all']||0}})</el-radio-button></el-radio-group></div>
 
 <el-alert v-if="error" :title="error" type="error" :closable="false"/>
-<section class="shipping-list document-list-panel"><form class="shipping-filters" @submit.prevent="search"><el-input v-model="filters.q" placeholder="发货/采购单号 / 采购计划号 / SKU / 品名" clearable/><CountryMultiSelect v-model="filters.store" aria-label="发货店铺筛选" placeholder="全部店铺" clearable><el-option v-for="s in options.stores" :key="s" :value="s" :label="s"/></CountryMultiSelect><CountryMultiSelect class="shipping-multi" aria-label="国家筛选" filterable v-model="filters.country" placeholder="全部国家" clearable><el-option v-for="(v,k) in options.countries" :key="k" :value="k" :label="String(v)"/></CountryMultiSelect><CountryMultiSelect class="shipping-multi" v-model="filters.channel" aria-label="渠道筛选" placeholder="全部渠道"><el-option v-for="(v,k) in options.channels" :key="k" :value="k" :label="String(v)"/></CountryMultiSelect><CountryMultiSelect class="shipping-multi" v-model="filters.warehouse_id" aria-label="发货仓库筛选" filterable placeholder="发货仓库"><el-option v-for="w in filterWarehouses" :key="w.id" :value="String(w.id)" :label="w.name"/></CountryMultiSelect><el-button type="primary" native-type="submit">查询</el-button><el-dropdown v-if="admin" trigger="click" :disabled="!selected.length||busy||inventoryConfirming||loading" @command="selectedInventoryAction"><el-button class="inventory-menu-button" :disabled="!selected.length||busy||inventoryConfirming||loading" aria-label="库存">库存<span v-if="selected.length">（{{selected.length}}）</span><span aria-hidden="true"> ▾</span></el-button><template #dropdown><el-dropdown-menu><el-dropdown-item v-for="action in inventoryCommands" :key="action.key" :command="action.key" :disabled="inventoryBlocked(action.key)" :title="inventoryHint(action.key)">{{action.label}}</el-dropdown-item></el-dropdown-menu></template></el-dropdown><el-button v-if="admin" :disabled="selected.length<2||busy" @click="batchAction('merge')">合并批次</el-button><el-button v-if="admin" type="danger" plain :disabled="!selected.length||selected.some(t=>t.packing_id)||busy" @click="batchAction('delete')">批量删除</el-button><el-button @click="load">刷新列表</el-button><el-button v-if="admin" :disabled="busy" @click="planUploadOpen=true">上传发货计划</el-button><el-button v-if="admin" type="primary" @click="openEdit()">新增发货计划</el-button><el-select v-model="filters.sort_by" aria-label="发货时间排序" @change="search"><el-option value="created_at" label="创建时间降序"/><el-option value="updated_at" label="修改时间降序"/></el-select><TableReset table-key="ShippingPanel/table-1"/></form>
-<template v-if="true"><el-table class="shipping-plan-table" border data-width-key="ShippingPanel/table-1" @header-dragend="(width: number, _old: number, column: any) => tableWidths.resize('table-1', width, column)" @header-contextmenu="(column: any, event: MouseEvent) => tableWidths.resetColumn('table-1', column, event)" :data="rows" v-loading="loading" row-key="id" @selection-change="(v:any[])=>selected=v" empty-text="暂无发货计划。请从采购单选择生成批次，或手动新增。">
+<section class="shipping-list document-list-panel"><form class="shipping-filters" @submit.prevent="search"><el-input v-model="filters.q" placeholder="发货/采购单号 / 采购计划号 / SKU / 品名" clearable/><CountryMultiSelect v-model="filters.store" aria-label="发货店铺筛选" placeholder="全部店铺" clearable><el-option v-for="s in options.stores" :key="s" :value="s" :label="s"/></CountryMultiSelect><CountryMultiSelect class="shipping-multi" aria-label="国家筛选" filterable v-model="filters.country" placeholder="全部国家" clearable><el-option v-for="(v,k) in options.countries" :key="k" :value="k" :label="String(v)"/></CountryMultiSelect><CountryMultiSelect class="shipping-multi" v-model="filters.channel" aria-label="渠道筛选" placeholder="全部渠道"><el-option v-for="(v,k) in options.channels" :key="k" :value="k" :label="String(v)"/></CountryMultiSelect><CountryMultiSelect class="shipping-multi" v-model="filters.warehouse_id" aria-label="发货仓库筛选" filterable placeholder="发货仓库"><el-option v-for="w in filterWarehouses" :key="w.id" :value="String(w.id)" :label="w.name"/></CountryMultiSelect><el-checkbox v-model="filters.hide_history" @change="search">隐藏历史</el-checkbox><el-button type="primary" native-type="submit">查询</el-button><el-button v-if="admin" :disabled="selected.length<2||busy" @click="batchAction('merge')">合并批次</el-button><el-button v-if="admin" type="danger" plain :disabled="!selected.length||selected.some(t=>t.packing_id)||busy" @click="batchAction('delete')">批量删除</el-button><el-button @click="load">刷新列表</el-button><el-button v-if="admin" :disabled="busy" @click="planUploadOpen=true">上传发货计划</el-button><el-button v-if="admin" type="primary" @click="openEdit()">新增发货计划</el-button><el-select v-model="filters.sort_by" aria-label="发货时间排序" @change="search"><el-option value="created_at" label="创建时间降序"/><el-option value="updated_at" label="修改时间降序"/></el-select><TableReset table-key="ShippingPanel/table-1"/></form>
+<template v-if="true"><el-table class="shipping-plan-table" show-summary :summary-method="shippingSummaries" border data-width-key="ShippingPanel/table-1" @header-dragend="(width: number, _old: number, column: any) => tableWidths.resize('table-1', width, column)" @header-contextmenu="(column: any, event: MouseEvent) => tableWidths.resetColumn('table-1', column, event)" :data="rows" v-loading="loading" row-key="id" @selection-change="(v:any[])=>selected=v" empty-text="暂无发货计划。请从采购单选择生成批次，或手动新增。">
 <el-table-column :column-key="'column-1'" v-if="admin" type="selection" :width="tableWidths.width('table-1', 'column-1', '45')"/>
 <el-table-column :column-key="'column-2'" :width="tableWidths.width('table-1', 'column-2', undefined)" type="expand"><template #default="{row}"><div class="shipping-detail-wrap nested-detail"><template v-if="true"><el-table border data-width-key="ShippingPanel/detail-items" :data="row.visible_items||row.items" class="shipping-detail-table" @header-dragend="(width:number,_old:number,column:any)=>tableWidths.resize('detail-items',width,column)" @header-contextmenu="(column:any,event:MouseEvent)=>tableWidths.resetColumn('detail-items',column,event)">
 <el-table-column column-key="image" label="图片" :width="tableWidths.width('detail-items','image',75)"><template #default="{row:i}"><img v-if="i.image_url" :src="i.image_url" class="shipping-detail-image"/><span v-else>—</span></template></el-table-column>
@@ -134,16 +170,15 @@ onMounted(async()=>{try{Object.assign(options,await api('/shipping/options'));aw
 
 <el-table-column :column-key="'column-17'" label="FBA 货件号" :width="tableWidths.width('table-1', 'column-17', '185')"><template #default="{row}"><template v-if="row.sta?.fba_ids?.length"><el-button v-for="id in row.sta.fba_ids" :key="id" link type="primary" @click="emit('open-sta',{shippingId:row.id,taskId:row.sta.id})">{{id}}</el-button></template><el-button v-else-if="row.sta" link type="primary" @click="emit('open-sta',{shippingId:row.id,taskId:row.sta.id})">货件创建中</el-button><span v-else-if="row.historical_fba_id">{{row.historical_fba_id}}</span><span v-else>未创建</span></template></el-table-column><el-table-column :column-key="'column-18'" label="操作" :width="tableWidths.width('table-1', 'column-18', '285')" fixed="right"><template #default="{row}"><div class="shipping-actions">
 <el-button class="action-print" link :disabled="busy" @click="openPrint(row)">打印标签</el-button>
-<el-button class="action-packing" link :disabled="busy" @click="template(row)">下载装箱单</el-button>
-<el-button v-if="admin" class="action-packing" link :disabled="row.historical||!!row.packing_id||!!row.sta||!!row.outbound_at||busy" @click="openUpload(row)">上传装箱单</el-button>
-<el-button v-if="admin" class="action-packing" link :disabled="row.historical||!row.packing_id||!!row.sta||!!row.outbound_at||busy" :title="row.historical?'历史发货计划不能编辑装箱单':''" @click="editPacking(row)">编辑装箱单</el-button>
+<el-dropdown trigger="click" :disabled="busy||loading||packingConfirming" @command="(action:string)=>packingAction(row,action)"><el-button class="action-packing" link :disabled="busy||loading||packingConfirming" aria-label="装箱单">装箱单<span aria-hidden="true"> ▾</span></el-button><template #dropdown><el-dropdown-menu><el-dropdown-item v-for="action in packingCommands.filter(a=>admin||['download','view'].includes(a.key))" :key="action.key" :command="action.key" :disabled="packingBlocked(row,action.key)" :title="packingReason(row,action.key)">{{action.label}}</el-dropdown-item></el-dropdown-menu></template></el-dropdown>
+<el-dropdown v-if="admin" trigger="click" :disabled="busy||inventoryConfirming||loading" @command="(action:string)=>rowInventoryAction(row,action)"><el-button class="action-inventory" link :disabled="busy||inventoryConfirming||loading" aria-label="库存">库存<span aria-hidden="true"> ▾</span></el-button><template #dropdown><el-dropdown-menu><el-dropdown-item v-for="action in inventoryCommands" :key="action.key" :command="action.key" :disabled="inventoryBlocked(row,action.key)" :title="inventoryReason(row,action.key)">{{action.label}}</el-dropdown-item></el-dropdown-menu></template></el-dropdown>
 <el-button v-if="admin" class="action-shipment" link :disabled="!row.packing_id||busy||(!row.sta&&(row.historical||row.inventory_status==='outbound'||!!row.outbound_at||!!row.historical_fba_id))" :title="!row.sta&&(row.historical||row.inventory_status==='outbound'||row.historical_fba_id)?'历史、已出库或已有 FBA 号的计划不能再次做货件':''" @click="emit('open-sta',{shippingId:row.id,taskId:row.sta?.id})">{{row.sta?'查看货件':'做货件'}}</el-button>
 <el-button v-if="admin" class="action-shipment" link :disabled="!row.outbound_at||row.remainder_created||!row.packing_id||!row.remaining||busy" @click="inventoryAction(row,'remainder')">创建剩货计划</el-button>
 <el-button v-if="admin" class="action-edit" link :disabled="!!row.packing_id||!!row.sta||!!row.outbound_at||busy" @click="openEdit(row)">编辑</el-button>
 <el-button v-if="admin" class="action-delete" link :disabled="!!row.packing_id||!!row.outbound_at||!!row.sta||busy" @click="remove(row)">删除</el-button>
 <el-button class="action-log" link :disabled="busy" @click="showLogs(row)">日志</el-button>
 </div></template></el-table-column></el-table></template>
-<div class="document-list-bottom"><div v-if="summary" class="list-filter-summary" aria-label="发货筛选结果统计"><strong>筛选结果合计（{{summary.documents}} 个计划）</strong><span>计划数量：{{summary.quantity}}</span><span>已装箱数量：{{summary.packed}}</span><span>所在计划箱数：{{summary.boxes}}</span></div><AppPagination v-model:current-page="page" :total="total" @change="load" v-model:page-size="pageSize"/></div>
+<div class="document-list-bottom"><AppPagination v-model:current-page="page" :total="total" @change="load" v-model:page-size="pageSize"/></div>
 </section>
 <ShippingPlanUpload v-if="planUploadOpen" :options="options" :initial="filters" @close="planUploadOpen=false" @saved="planUploadOpen=false;load()"/>
 <ShippingPackingEditor v-if="packingEdit" :plan="packingEdit" @close="packingEdit=null" @saved="packingEdit=null;load()"/>
@@ -162,12 +197,12 @@ onMounted(async()=>{try{Object.assign(options,await api('/shipping/options'));aw
 .planned-quantity{display:inline-flex;flex-direction:column;align-items:inherit;gap:2px;white-space:nowrap;font-variant-numeric:tabular-nums}.shipping-panel .original-plan{display:block;font-size:12px;line-height:1.4;margin:0;color:#78877f}
 .shipping-actions .el-button{--el-button-text-color:var(--action-color);--el-button-hover-text-color:var(--action-color);--el-button-active-text-color:var(--action-color)}
 .shipping-actions .el-button.is-disabled{--el-button-disabled-text-color:var(--action-color);opacity:.4}
-.action-print{--action-color:#7c3ab5}.action-packing{--action-color:#246ab5}.action-shipment{--action-color:#21785e}.action-edit{--action-color:#a56a12}.action-delete{--action-color:#d54444}.action-log{--action-color:#566579}
-.inventory-menu-button{--el-button-text-color:#9a600c;--el-button-hover-text-color:#875308;--el-button-hover-border-color:#cfa66c;--el-button-hover-bg-color:#fff7e9;gap:2px}
+ .action-inventory{--action-color:#9a600c}.action-print{--action-color:#7c3ab5}.action-packing{--action-color:#246ab5}.action-shipment{--action-color:#21785e}.action-edit{--action-color:#a56a12}.action-delete{--action-color:#d54444}.action-log{--action-color:#566579}
+.shipping-actions .el-dropdown{display:inline-flex;align-items:center}
 
 .inventory-inline{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}.inventory-count{color:#8a9b92;font-size:12px}.packed-inline{white-space:nowrap;font-variant-numeric:tabular-nums}.shipping-source{display:flex;align-items:center;gap:4px;color:#8a9b92;font-size:12px;margin-top:5px;white-space:nowrap}.source-number{min-width:0;overflow:hidden;text-overflow:ellipsis}.source-more{flex:none;border:0;background:transparent;color:#7d9187;font-size:13px;padding:0 3px;line-height:20px}.source-more:hover{color:#227660;background:#edf6f3;border-radius:3px}.source-list{font-size:12px;line-height:1.8;max-height:240px;overflow:auto;overflow-wrap:anywhere}
 
-.shipping-toolbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.shipping-toolbar p{font-size:13px}.shipping-filters{display:grid;grid-template-columns:minmax(250px,2fr) repeat(4,minmax(110px,1fr)) auto;gap:10px;padding:20px}.shipping-actions{display:flex;flex-wrap:wrap;gap:4px 10px}.shipping-actions .el-button{margin:0}.shipping-panel small{display:block;color:#8a9b92;font-size:12px;margin-top:5px}.shipping-thumb{display:flex;gap:8px;align-items:center}.shipping-thumb img{width:42px;height:42px;object-fit:contain;border:1px solid #e5ece7;border-radius:6px}.shipping-items{padding:10px 30px}.shipping-items>div{display:flex;align-items:center;gap:15px;padding:10px;border-bottom:1px solid #edf2ef}.shipping-items img{width:45px;height:45px;object-fit:contain}.shipping-items strong{margin-left:auto}.shipping-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.shipping-picker{display:flex;gap:10px;margin:15px 0}.shipping-picker .el-select{min-width:300px}.shipping-box{padding:15px;margin:10px 0;background:#f1f7f4;border-radius:8px;line-height:1.8}.el-pagination{padding:20px;justify-content:flex-end}@media(max-width:1200px){.shipping-filters{grid-template-columns:repeat(3,1fr)}.shipping-grid{grid-template-columns:repeat(2,1fr)}}
+.shipping-toolbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.shipping-toolbar p{font-size:13px}.shipping-filters{display:grid;grid-template-columns:minmax(250px,2fr) repeat(4,minmax(110px,1fr)) auto;gap:10px;padding:20px}.shipping-filters>.el-checkbox{flex-shrink:0;margin-right:0}.shipping-actions{display:flex;flex-wrap:wrap;gap:4px 10px}.shipping-actions .el-button{margin:0}.shipping-panel small{display:block;color:#8a9b92;font-size:12px;margin-top:5px}.shipping-thumb{display:flex;gap:8px;align-items:center}.shipping-thumb img{width:42px;height:42px;object-fit:contain;border:1px solid #e5ece7;border-radius:6px}.shipping-items{padding:10px 30px}.shipping-items>div{display:flex;align-items:center;gap:15px;padding:10px;border-bottom:1px solid #edf2ef}.shipping-items img{width:45px;height:45px;object-fit:contain}.shipping-items strong{margin-left:auto}.shipping-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.shipping-picker{display:flex;gap:10px;margin:15px 0}.shipping-picker .el-select{min-width:300px}.shipping-box{padding:15px;margin:10px 0;background:#f1f7f4;border-radius:8px;line-height:1.8}.el-pagination{padding:20px;justify-content:flex-end}@media(max-width:1200px){.shipping-filters{grid-template-columns:repeat(3,1fr)}.shipping-grid{grid-template-columns:repeat(2,1fr)}}
 .shipping-list{border:0;border-radius:0;background:#fff;box-shadow:none}.shipping-state-tabs{background:#fff;padding:0 18px}.shipping-state-tabs :deep(.el-tabs__header){margin-bottom:0}.shipping-state-tabs :deep(.el-tabs__content){display:none}.shipping-toolbar{padding:14px 12px 0;margin-bottom:12px;gap:14px;flex-wrap:wrap}
 
 .shipping-list{container-type:inline-size}.shipping-detail-wrap{box-sizing:border-box;width:100%;margin:0;padding:14px 40px 18px;background:#f2f6f4}.shipping-detail-table{width:min(1360px,calc(100cqw - 80px));min-width:980px}.shipping-detail-image{width:44px;height:44px;object-fit:contain}.plan-difference{font-weight:600;font-variant-numeric:tabular-nums}.plan-difference.positive{color:#21836b}.plan-difference.negative{color:#d94444}@media(max-width:1200px){.shipping-detail-wrap{padding:12px 24px}}

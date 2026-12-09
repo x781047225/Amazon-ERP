@@ -1,6 +1,7 @@
 const {chromium,expect}=require('@playwright/test');
 (async()=>{const browser=await chromium.launch({headless:true,channel:'chrome'});try{
  const page=await browser.newPage({viewport:{width:1200,height:1000},timezoneId:'Asia/Shanghai'}),errors=[],requests=[];
+ if(process.env.ERP_DISABLE_RANDOM_UUID)await page.addInitScript(()=>Object.defineProperty(Crypto.prototype,'randomUUID',{value:undefined,configurable:true}));
  page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
  const job=(id,status,created_at)=>({id,label:id,profile_id:'test',status,created_at,notified:true,items:[{text:'test',status,match:'ASIN'}]});
  const history=Array.from({length:11},(_,i)=>job('history-'+(i+1),i%2?'failed':'succeeded',`2026-12-06T${String(i).padStart(2,'0')}:00:00Z`));
@@ -11,7 +12,7 @@ const {chromium,expect}=require('@playwright/test');
   const req=route.request(),p=new URL(req.url()).pathname;requests.push({p,method:req.method()});let d;
   if(p==='/api/finance/summary/jobs'){await route.fulfill({json:[]});return}
   if(req.method()==='POST'){
-   const body=req.postDataJSON();d={id:body.request_id,status:'succeeded',items:(body.items||body.products||[]).map(i=>({...i,status:'succeeded'}))};
+   const body=req.postDataJSON();expect(body.request_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);d={id:body.request_id,status:'succeeded',items:(body.items||body.products||[]).map(i=>({...i,status:'succeeded'}))};
   }else if(p.endsWith('/legacy'))d={...legacy,created_at:'2026-12-07T11:00:00Z'};
   else if(p.endsWith('/pending-new'))d=pending;
   else throw Error('Unexpected request '+p);

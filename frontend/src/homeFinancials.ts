@@ -14,7 +14,7 @@ export type HomeRange={period:string,start?:string,end?:string}
 const pending=new Map<string,Promise<any>>()
 const cached=new Map<string,{at:number,data:any}>()
 export async function financials(store:string,market:string,currency:string,range:HomeRange,refresh=false){
- const params=new URLSearchParams({store,marketplace:market||'',currency,...range}),key=params.toString()+'|'+(range.period==='custom'?'fixed':range.period==='today'?marketplaceDay(market):businessDay())
+ const params=new URLSearchParams({store,marketplace:market||'',currency,...range}),key=params.toString()+'|'+(range.period==='custom'?'fixed':['today','yesterday'].includes(range.period)?marketplaceDay(market):businessDay())
  if(refresh)params.set('refresh','true')
  if(!refresh&&cached.has(key)&&Date.now()-cached.get(key)!.at<60000)return cached.get(key)!.data
  const requestKey=key+(refresh?'|refresh':'')

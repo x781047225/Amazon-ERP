@@ -101,12 +101,12 @@ def test_zero_unquoted_currency_does_not_hide_store_ads():
     assert combine(list(days[AT.date()]['per_profile'].values()))['sales']==40
 
 
-def test_shortcuts_roll_at_china_midnight_without_changing_market_dates():
+def test_yesterday_follows_market_day_while_range_shortcuts_keep_china_calendar():
     at = AT.replace(day=24, hour=16, minute=0)
     for market in ('', 'UK', 'DE', 'US'):
         assert home.window('7',None,None,market,at)==(date(2026,11,18),date(2026,11,24))
         assert home.window('14',None,None,market,at)==(date(2026,11,11),date(2026,11,24))
-        assert home.window('yesterday',None,None,market,at)==(date(2026,11,24),date(2026,11,24))
+        assert home.window('yesterday',None,None,market,at)==(date(2026,11,23),date(2026,11,23))
         assert home.window('today',None,None,market,at)==(date(2026,11,24),date(2026,11,24))
     assert home.window('7',None,None,'',at-timedelta(seconds=1))==(date(2026,11,17),date(2026,11,23))
 

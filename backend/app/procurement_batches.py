@@ -124,13 +124,13 @@ def logs(code:str,page:int=Query(1,ge=1),page_size:int=Query(100,ge=1,le=100)):
   return {'rows':result,'total':total+int(historical)}
 
 @router.get('/export')
-def export(view:str='plans',q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,status:str=''):
+def export(view:str='plans',hide_history:bool=False,q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,status:str=''):
  from openpyxl import Workbook
  from openpyxl.styles import Font,PatternFill
  if view not in ('plans','orders'):raise HTTPException(422,'请选择采购计划或采购单')
  valid={'','pending','processed'} if view=='plans' else {'','pending_purchase','waiting','arrived','planned','partial_planned'}
  if status not in valid:raise HTTPException(422,'状态筛选无效')
- data=(list_plans if view=='plans' else list_orders)(grouped=True,q=q,created_by=created_by,store=store,country=country,channel=channel,warehouse_id=warehouse_id,status=status,page=1,page_size=10001)
+ data=(list_plans if view=='plans' else list_orders)(grouped=True,hide_history=hide_history,q=q,created_by=created_by,store=store,country=country,channel=channel,warehouse_id=warehouse_id,status=status,page=1,page_size=10001)
  if data['total']>10000:raise HTTPException(422,'导出超过10000张单据，请缩小筛选范围')
  from .models import User
  with Session() as db:names=dict(db.execute(select(User.username,User.name)).all())

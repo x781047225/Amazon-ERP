@@ -114,3 +114,52 @@ def test_today_freight_uses_destination_midnight_and_preserves_history(clock,mon
     assert get('UK')['summary']['freight']=='5.00'
     assert get('DE')['summary']['freight']=='7.00'
     assert get(period='custom',start='2026-12-02',end='2026-12-02')['summary']['freight']=='55.00'
+
+
+@pytest.mark.parametrize('at',[
+    datetime(2026,12,9,17,tzinfo=timezone.utc),  # Beijing Dec 10, Europe still Dec 9
+    datetime(2026,12,9,23,30,tzinfo=timezone.utc),  # UK and DE on different dates
+    datetime(2026,3,30,0,30,tzinfo=timezone.utc),  # 23-hour yesterday
+    datetime(2026,10,26,0,30,tzinfo=timezone.utc),  # 25-hour yesterday
+])
+def test_yesterday_never_overlaps_today_for_orders_fees_and_freight(clock,monkeypatch,at):
+    from app.operations_models import LogisticsSettlement
+    monkeypatch.setattr(home,'now',lambda:at)
+    starts,ends=home.boundaries(at,'yesterday')
+    with Session.begin() as db:
+        for i,m in enumerate(('UK','DE','AE'),1):
+            for suffix,stamp,qty in [('older',starts[m]-timedelta(seconds=1),100),
+                                     ('first',starts[m],i),('last',ends[m]-timedelta(seconds=1),i),
+                                     ('today',ends[m],10*i)]:
+                name=m+suffix
+                add_order(db,name,m,stamp,qty)
+                tx(db,name,'StorageFee',amount=-qty,posted_at=stamp,marketplace=m)
+                db.add(LogisticsSettlement(store='DemoStoreA',shipment_id=name,status='settled',settled_at=stamp,
+                    settled_by='test',actual_charge_weight=1,actor='test',
+                    detail={'total':str(qty),'channel':{'currency':'EUR','country':'GB' if m=='UK' else m}}))
+    yesterday=get(period='yesterday');today=get()
+    assert yesterday['summary']['units']==12 and today['summary']['units']==60
+    assert yesterday['summary']['settlement_profit']=='-12.00'
+    assert yesterday['summary']['freight']=='12.00' and today['summary']['freight']=='60.00'
+    for i,m in enumerate(('UK','DE','AE'),1):
+        y=get(m,period='yesterday');t=get(m)
+        assert y['start']==y['end']==str(starts[m].date())
+        assert y['summary']['units']==i*2 and t['summary']['units']==i*10
+        assert y['date_windows'][0]['end_at']==t['date_windows'][0]['start_at']
+    # Explicit calendar dates still include all matching local days, not relative yesterday.
+    custom=get(period='custom',start=yesterday['start'],end=today['end'])
+    assert custom['summary']['units']>yesterday['summary']['units']
+    assert get(period='yesterday')['summary']['units']==12
+
+
+def test_yesterday_cache_rolls_at_market_midnight(clock,monkeypatch):
+    before=datetime(2026,12,9,22,59,59,tzinfo=timezone.utc)
+    with Session.begin() as db:
+        add_order(db,'de-old-yesterday','DE',before-timedelta(days=1),2)
+        add_order(db,'de-new-yesterday','DE',before-timedelta(minutes=1),7)
+        add_order(db,'uk-yesterday','UK',before-timedelta(days=1),3)
+    monkeypatch.setattr(home,'now',lambda:before)
+    assert get(period='yesterday')['summary']['units']==5
+    monkeypatch.setattr(home,'now',lambda:before+timedelta(seconds=2))
+    assert get(period='yesterday')['summary']['units']==10
+    assert get('UK',period='yesterday')['summary']['units']==3

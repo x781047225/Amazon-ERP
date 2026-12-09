@@ -113,8 +113,11 @@ def update_plan(pk:int,b:PlanBody):
   p.revision+=1;audit(db,'purchase_plan_update',pk,{'before':before,'after':b.model_dump(mode='json')});audit(db,'purchase_plan_batch_edit',p.batch_code,{'plan_ids':[pk],'before':before,'after':b.model_dump(mode='json')})
  return {'ok':True}
 @router.get('/plans')
-def list_plans(grouped:bool=False,q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:Literal['created_at','updated_at']='created_at',status:Literal['','pending','processed']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+def list_plans(grouped:bool=False,hide_history:bool=False,q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:Literal['created_at','updated_at']='created_at',status:Literal['','pending','processed']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  cond=plan_scope()
+ if hide_history:
+  from .document_tags import historical_targets
+  cond.append(func.concat('purchase_plan:',Plan.batch_code).not_in(historical_targets('purchase_plan')))
  if created_by:cond.append(Plan.created_by==created_by)
  stores=store_names(store);countries=country_codes(country);channels=channel_codes(channel);warehouses=warehouse_ids(warehouse_id)
  if q.strip():cond.append(or_(Product.code.ilike(pattern(q),escape='\\'),Product.name.ilike(pattern(q),escape='\\'),Plan.batch_code.ilike(pattern(q),escape='\\')))
@@ -282,8 +285,11 @@ def generate(b:Generate):
   for code in {p.batch_code for p in plans}:audit(db,'purchase_plan_batch_generate',code,{'plan_ids':[p.id for p in plans if p.batch_code==code],'orders':[o['number'] for o in orders],'quantity':sum(p.quantity for p in plans if p.batch_code==code)})
  return {'orders':orders,'replayed':False}
 @router.get('/orders')
-def list_orders(grouped:bool=False,q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:Literal['created_at','updated_at']='created_at',status:Literal['','pending_purchase','waiting','arrived','planned','partial_planned']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+def list_orders(grouped:bool=False,hide_history:bool=False,q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:Literal['created_at','updated_at']='created_at',status:Literal['','pending_purchase','waiting','arrived','planned','partial_planned']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  cond=order_scope()
+ if hide_history:
+  from .document_tags import historical_targets
+  cond.append(func.concat('purchase_order:',document_number_expression()).not_in(historical_targets('purchase_order')))
  if created_by:cond.append(exists(select(Batch.id).where(Batch.id==Order.batch_id,Batch.actor==created_by)))
  stores=store_names(store);countries=country_codes(country);channels=channel_codes(channel);warehouses=warehouse_ids(warehouse_id)
  if q.strip():

@@ -27,12 +27,12 @@ def invalidate_cache():
     with _cache_lock: _cache.clear()
 
 def window(period, start, end, market, at):
-    # Historical shortcuts retain the operator calendar; today follows the marketplace.
+    # Today and yesterday use the same marketplace calendar.
     today = at.astimezone(ZoneInfo('Asia/Shanghai')).date()
     if period == 'custom':
         if not start or not end: raise HTTPException(422, '请选择开始和结束日期')
     elif period == 'today': start = end = at.astimezone(ZoneInfo(ZONES.get(market, 'Europe/Berlin'))).date()
-    elif period == 'yesterday': start = end = today - timedelta(days=1)
+    elif period == 'yesterday': start = end = at.astimezone(ZoneInfo(ZONES.get(market, 'Europe/Berlin'))).date() - timedelta(days=1)
     elif period in ('7', '14', '30'): start, end = today-timedelta(days=int(period)), today-timedelta(days=1)
     elif period == 'month': start, end = today.replace(day=1), today
     elif period == 'last_month':
@@ -155,14 +155,15 @@ def finalize(value):
         d[key+'_margin']=ratio(d[key+'_profit'],d['sales'])
     return {k:str(v.quantize(Decimal('.01'))) if isinstance(v,Decimal) else v for k,v in d.items()}
 
-def calculate(db, store, market, start, end, currency, at, today=False):
+def calculate(db, store, market, start, end, currency, at, today=False, yesterday=False):
     stores=store if isinstance(store,list) else [store]
     fx=exchange_rates.snapshot(db,currency)
     days={str(start+timedelta(days=i)):empty_day(str(start+timedelta(days=i))) for i in range((end-start).days+1)}
     starts,_=boundaries(at,'today')
+    prior,_=boundaries(at,'yesterday')
     day=local_day(Order.purchased_at,Order.marketplace)
     filters=[Order.store.in_(stores),Order.status.notin_(['CANCELLED','CANCELED']),Order.purchased_at<at]
-    filters += [Order.purchased_at>=case(starts,value=Order.marketplace)] if today else [day>=start,day<=end]
+    filters += [Order.purchased_at>=case(starts,value=Order.marketplace)] if today else ([Order.purchased_at>=case(prior,value=Order.marketplace,else_=prior['DE']),Order.purchased_at<case(starts,value=Order.marketplace,else_=starts['DE'])] if yesterday else [day>=start,day<=end])
     if market:filters.append(Order.marketplace==market)
     orders=list(db.scalars(select(Order).where(*filters)))
     items=defaultdict(list)
@@ -178,7 +179,7 @@ def calculate(db, store, market, start, end, currency, at, today=False):
             else:d[field]+=Decimal(value)
     t=FinanceTransaction;day=local_day(t.posted_at,t.marketplace)
     filters=[t.store.in_(stores),t.status=='RELEASED',t.posted_at<at]
-    filters += [t.posted_at>=case(starts,value=t.marketplace,else_=starts['DE'])] if today else [day>=start,day<=end]
+    filters += [t.posted_at>=case(starts,value=t.marketplace,else_=starts['DE'])] if today else ([t.posted_at>=case(prior,value=t.marketplace,else_=prior['DE']),t.posted_at<case(starts,value=t.marketplace,else_=starts['DE'])] if yesterday else [day>=start,day<=end])
     if market:filters.append(t.marketplace==market)
     records=db.execute(select(t,category_expression()).where(*filters)).all()
     categories={r.id:c for r,c in records}
@@ -219,13 +220,14 @@ def calculate(db, store, market, start, end, currency, at, today=False):
     freight_day=func.date(func.timezone('Asia/Shanghai',LogisticsSettlement.settled_at))
     freight_filters=[LogisticsSettlement.store.in_(stores),LogisticsSettlement.status=='settled',
                      LogisticsSettlement.settled_at<at]
-    freight_filters += [LogisticsSettlement.settled_at>=min(starts.values())] if today else [freight_day>=start,freight_day<=end]
+    freight_filters += [LogisticsSettlement.settled_at>=min(starts.values())] if today else ([LogisticsSettlement.settled_at>=min(prior.values()),LogisticsSettlement.settled_at<max(starts.values())] if yesterday else [freight_day>=start,freight_day<=end])
     for freight in db.scalars(select(LogisticsSettlement).where(*freight_filters)):
         detail=freight.detail or {};country=detail.get('country') or (detail.get('channel') or {}).get('country')
         country='UK' if country=='GB' else country
         if market and country!=market:continue
         if today and freight.settled_at<starts.get(country,starts['DE']):continue
-        freight_zone=ZONES.get(country,'Europe/Berlin') if today else 'Asia/Shanghai'
+        if yesterday and not prior.get(country,prior['DE'])<=freight.settled_at<starts.get(country,starts['DE']):continue
+        freight_zone=ZONES.get(country,'Europe/Berlin') if today or yesterday else 'Asia/Shanghai'
         d=days[str(freight.settled_at.astimezone(ZoneInfo(freight_zone)).date())]
         value=converted(detail.get('total'),(detail.get('channel') or {}).get('currency'),fx)
         if value is None:d['unknown_freight']+=1;composition_unknown+=1
@@ -241,8 +243,8 @@ def calculate(db, store, market, start, end, currency, at, today=False):
         parts[side]={'total':str(total_amount),'rows':[{'label':k,'amount':str(v),'percent':str(v/total_amount*100) if total_amount else None} for k,v in sorted(entries.items(),key=lambda x:abs(x[1]),reverse=True) if v]}
     return {'summary':finalize(total),'points':[finalize(d) for d in days.values()], 'composition':parts,
             'composition_unknown':composition_unknown,'excluded_transfers':excluded,'start':str(start),'end':str(end),
-            'fx':{k:v for k,v in fx.items() if k!='rates'},'updated_at':at.isoformat(),'date_timezone':'market_local','period':'today' if today else 'range',
-            'date_windows':[{'marketplace':m,'timezone':ZONES[m],'date':str(stamp.date()),'start_at':stamp.isoformat(),'end_at':at.isoformat()} for m,stamp in starts.items() if not market or m==market] if today else []}
+            'fx':{k:v for k,v in fx.items() if k!='rates'},'updated_at':at.isoformat(),'date_timezone':'market_local','period':'today' if today else 'yesterday' if yesterday else 'range',
+            'date_windows':[{'marketplace':m,'timezone':ZONES[m],'date':str((prior[m] if yesterday else stamp).date()),'start_at':(prior[m] if yesterday else stamp).isoformat(),'end_at':(stamp if yesterday else at).isoformat()} for m,stamp in starts.items() if not market or m==market] if today or yesterday else []}
 
 @router.get('/financials')
 def financials(store:str,marketplace:str='',currency:str='EUR',period:str='yesterday',start:date|None=None,end:date|None=None,refresh:bool=False):
@@ -251,18 +253,18 @@ def financials(store:str,marketplace:str='',currency:str='EUR',period:str='yeste
     if marketplace and marketplace not in ZONES:raise HTTPException(422,'站点无效')
     if currency not in ('EUR','GBP','CNY'):raise HTTPException(422,'币种无效')
     at=now();a,b=window(period,start,end,marketplace,at)
-    today=period=='today'
-    dates=tuple((m,at.astimezone(ZoneInfo(z)).date()) for m,z in ZONES.items() if not marketplace or m==marketplace) if today else ()
-    if today:a,b=min(d for _,d in dates),max(d for _,d in dates)
+    today=period=='today';yesterday=period=='yesterday'
+    dates=tuple((m,at.astimezone(ZoneInfo(z)).date()-timedelta(days=int(yesterday))) for m,z in ZONES.items() if not marketplace or m==marketplace) if today or yesterday else ()
+    if today or yesterday:a,b=min(d for _,d in dates),max(d for _,d in dates)
     # Different markets can cross midnight independently, even within a cached request.
-    key=(tuple(sorted(stores)),marketplace,currency,a,b,today,dates)
+    key=(tuple(sorted(stores)),marketplace,currency,a,b,today,yesterday,dates)
     # A short cache shares overlapping cards without computing every historical preset.
     with _cache_lock:
         lock=_locks[key]
     with lock:
         saved=_cache.get(key)
         if not refresh and saved and monotonic()-saved[0]<120:return saved[1]
-        with Session() as db:result=calculate(db,stores,marketplace,a,b,currency,at,today=today)
+        with Session() as db:result=calculate(db,stores,marketplace,a,b,currency,at,today=today,yesterday=yesterday)
         with _cache_lock:
             if len(_cache)>=64:
                 oldest=min(_cache,key=lambda k:_cache[k][0]);_cache.pop(oldest,None)

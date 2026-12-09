@@ -1,4 +1,5 @@
 import {ref} from 'vue'
+import {requestId} from './requestId'
 import {ElNotification} from 'element-plus'
 import {api,session} from './session'
 export type SearchJob={id:string,label:string,profile_id:string,status:string,created_at?:string,message?:string,items:any[],notified?:boolean,type?:'bulk'|'products'|'negative'}
@@ -24,7 +25,7 @@ function finished(key:string,job:SearchJob){
 const submitting=new Set<string>()
 export function submitSearchKeywords(body:any,label:string){
  const key=owner();if(!key)return
- const id=crypto.randomUUID(),job:SearchJob={id,label,type:body.mode==='negative'?'negative':undefined,profile_id:body.profile_id,created_at:new Date().toISOString(),status:'sending',items:body.items.map((i:any)=>({...i,status:'ready',payload:{bid:i.bid}}))}
+ const id=requestId(),job:SearchJob={id,label,type:body.mode==='negative'?'negative':undefined,profile_id:body.profile_id,created_at:new Date().toISOString(),status:'sending',items:body.items.map((i:any)=>({...i,status:'ready',payload:{bid:i.bid}}))}
  save(key,[...searchJobs.value,job]);submitting.add(id)
  ElNotification({title:body.mode==='negative'?'正在后台添加否定投放':'正在后台添加关键词',message:label+'，可继续操作；右上角“任务”可查看结果。',type:'info',duration:4000,position:'top-right'})
  void (async()=>{
@@ -53,7 +54,7 @@ export function pendingBulkItem(profile:string,kind:string,id:string){
 }
 export function submitBulkEdits(rows:any[],label:string,archiving:boolean,directItems?:any[]){
  const key=owner();if(!key)return false
- const id=crypto.randomUUID(),job:SearchJob={id,label,type:'bulk',profile_id:rows[0].profile_id,created_at:new Date().toISOString(),status:'sending',items:rows.map((r,index)=>({id:r.previewId||id+':'+index,profile_id:r.profile_id,kind:r.kind||'campaign',entity_id:r.id,key:r.key,field:r.field,text:r.name,currency:r.currency,before_value:r.before,after_value:r.after,status:'queued'}))}
+ const id=requestId(),job:SearchJob={id,label,type:'bulk',profile_id:rows[0].profile_id,created_at:new Date().toISOString(),status:'sending',items:rows.map((r,index)=>({id:r.previewId||id+':'+index,profile_id:r.profile_id,kind:r.kind||'campaign',entity_id:r.id,key:r.key,field:r.field,text:r.name,currency:r.currency,before_value:r.before,after_value:r.after,status:'queued'}))}
  save(key,[...searchJobs.value,job]);submitting.add(id)
  ElNotification({title:'正在提交后台任务',message:label+'，可继续操作；右上角“任务”可查看结果。',type:'info',duration:4000,position:'top-right'})
  void (async()=>{
@@ -73,7 +74,7 @@ export function submitAdProducts(body:any,label:string){
  if(searchJobs.value.some(j=>j.type==='products'&&['sending','unconfirmed','unknown'].includes(j.status)&&j.profile_id===body.profile_id&&j.items.some(i=>i.adgroup_id===body.adgroup_id&&skus.has(i.text)))){
   ElNotification({title:'商品已有待处理任务',message:'请先查看任务结果，勿重复添加。',type:'warning'});return false
  }
- const id=crypto.randomUUID(),job:SearchJob={id,label,type:'products',profile_id:body.profile_id,created_at:new Date().toISOString(),status:'sending',items:body.products.map((p:any)=>({text:p.sku,asin:p.asin,adgroup_id:body.adgroup_id,status:'queued'}))}
+ const id=requestId(),job:SearchJob={id,label,type:'products',profile_id:body.profile_id,created_at:new Date().toISOString(),status:'sending',items:body.products.map((p:any)=>({text:p.sku,asin:p.asin,adgroup_id:body.adgroup_id,status:'queued'}))}
  save(key,[...searchJobs.value,job]);submitting.add(id)
  ElNotification({title:'正在后台添加广告商品',message:'可继续操作；右上角“任务”可查看结果。',type:'info',duration:4000})
  void (async()=>{

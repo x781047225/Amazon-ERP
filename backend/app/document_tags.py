@@ -52,6 +52,11 @@ def document_key(db,kind,key):
 def latest(db,kind,key):
  return db.scalar(select(AccessAudit).where(AccessAudit.action==ACTION,AccessAudit.target==kind+':'+key).order_by(AccessAudit.id.desc()).limit(1))
 
+def historical_targets(kind):
+ """SQL selection of documents whose latest history label is enabled."""
+ ids=select(func.max(AccessAudit.id)).where(AccessAudit.action==ACTION,AccessAudit.target.startswith(kind+':',autoescape=True)).group_by(AccessAudit.target)
+ return select(AccessAudit.target).where(AccessAudit.id.in_(ids),AccessAudit.detail['historical'].as_boolean().is_(True))
+
 def label_json(event):
  historical=bool(event and event.detail['historical'])
  return {'historical':historical,'tags':['历史'] if historical else [],'revision':event.id if event else 0,**({'business_times':event.detail.get('business_times',{}),'recorded_at':event.created_at,'imported_at':event.detail.get('imported_at'),'actor':event.actor} if event else {})}
