@@ -15,6 +15,11 @@ def setup():
  with Session.begin() as db:
   p=LocalProduct(code='GM-Cup-6P',name='纸杯 六只装',cost_cny=2,primary_supplier='纸品厂');db.add(p);db.flush();pk=p.id
  return w,pk
+def link_dispatch_markets(product_id):
+ from test_shipping import listing
+ for market in ('UK','DE'):
+  listing(product_id,country=market,sku=f'DISPATCH-{product_id}-{market}')
+
 def plan(w,p,n=10,**extra):
  b={'product_id':p,'warehouse_id':w,'store':'DemoStoreA','country':'UK','channel':'air','quantity':n,**extra};r=post('/plans',b);assert r.status_code==200,r.text;return {'id':r.json()['id'],'revision':1}
 def generation(plans):

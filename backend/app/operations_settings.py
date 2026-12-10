@@ -79,10 +79,41 @@ def discover_store_ads(store:str):
   try:
    rows=c.request('GET','/v2/profiles')
    if not isinstance(rows,list):raise AdsError('广告账户返回格式无效')
-   for item in rows:save_profile(item,store)
-   return {'count':len(rows)}
+   from .ads_profile_policy import disabled_ads_profile_ids
+   allowed=[item for item in rows if str(item.get('profileId')) not in disabled_ads_profile_ids()]
+   for item in allowed:save_profile(item,store)
+   return {'count':len(allowed)}
   finally:c.close()
  except AdsError as e:raise HTTPException(400,str(e))
+def require_ads_account_admin():
+ p=principal.get() or {}
+ if not p.get('is_admin') or p.get('token_id'):raise HTTPException(403,'仅 ERP 网页管理员可以管理广告账户')
+ return p
+
+@router.get('/ads-accounts')
+def ads_accounts():
+ require_ads_account_admin()
+ from .models import AdsProfile,AdsEntity
+ from .advertising import profile_metadata
+ from .ads_profile_policy import DISABLED_KEY
+ with Session() as db:
+  counts=select(AdsEntity.profile_id,func.count().label('count')).where(AdsEntity.kind=='campaign').group_by(AdsEntity.profile_id).subquery()
+  rows=db.execute(select(AdsProfile,func.coalesce(counts.c.count,0)).outerjoin(counts,counts.c.profile_id==AdsProfile.id)
+                  .where(AdsProfile.account.in_(allowed_stores())).order_by(AdsProfile.account,AdsProfile.country,AdsProfile.id))
+  return {'rows':[{'id':p.id,'store':p.account,'country':p.country,**profile_metadata(p),
+                   'enabled':not p.data.get(DISABLED_KEY,False),'campaign_count':count} for p,count in rows]}
+
+class AdsAccountOperations(Body):
+ enabled:bool=Field(strict=True)
+
+@router.post('/ads-accounts/{profile_id}')
+def update_ads_account(profile_id:str,body:AdsAccountOperations):
+ p=require_ads_account_admin()
+ from .ads_profile_policy import set_operations_enabled
+ with Session.begin() as db:
+  set_operations_enabled(db,profile_id,body.enabled,p['username'],allowed_stores())
+ return {'enabled':body.enabled}
+
 from .warehouse import WarehouseBody
 class WarehouseEdit(WarehouseBody):pass
 @router.post('/warehouses/{pk}')

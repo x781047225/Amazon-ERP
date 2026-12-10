@@ -1,3 +1,4 @@
+from test_procurement import link_dispatch_markets
 from uuid import uuid4
 from sqlalchemy import select,func
 from test_procurement import setup,plan,generation,post,client
@@ -33,7 +34,7 @@ def test_invalid_addition_rolls_back_all_and_quantities_validated():
   assert post('/generate',body).status_code==422
 
 def test_cannot_generate_less_than_previously_dispatched():
- w,p=setup();versions=[plan(w,p,10)]
+ w,p=setup();link_dispatch_markets(p);versions=[plan(w,p,10)]
  selection={'kind':'plans','items':versions}
  row=post('/flow/dispatch-preview',selection).json()['rows'][0]
  r=post('/flow/dispatch',{**selection,'request_id':str(uuid4()),'lock_inventory':False,'rows':[{'key':row['key'],'store':row['store'],'quantities':{'UK_air':7}}]})

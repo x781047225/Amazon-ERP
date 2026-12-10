@@ -1,3 +1,4 @@
+from test_procurement import link_dispatch_markets
 from conftest import business_reader
 from copy import deepcopy
 from uuid import uuid4
@@ -25,7 +26,7 @@ def new_order(w,p,**kw):
  r=post('/flow/orders',b);assert r.status_code==200,r.text;return r.json()['orders'][0],b
 
 def test_plan_dispatch_default_unlocked_edits_routes_sources_and_then_purchase():
- w,p=setup();a=plan(w,p,10);b=preview('plans',[a]);b['rows'][0]['quantities']={'UK_sea':4,'DE_truck':6}
+ w,p=setup();link_dispatch_markets(p);a=plan(w,p,10);b=preview('plans',[a]);b['rows'][0]['quantities']={'UK_sea':4,'DE_truck':6}
  r=post('/flow/dispatch',b);assert r.status_code==200,r.text;assert len(r.json()['created_ids'])==2
  assert post('/flow/dispatch',b).json()['replayed']
  with Session() as db:
@@ -45,7 +46,7 @@ def test_plan_dispatch_default_unlocked_edits_routes_sources_and_then_purchase()
  assert client.get('/api/shipping',params={'q':o['number']}).json()['total']==2
 
 def test_processed_plan_dispatch_partial_shared_remaining_and_edit_guard():
- w,p=setup();a=plan(w,p,10);o=create([a])[0][0];a['revision']=2
+ w,p=setup();link_dispatch_markets(p);a=plan(w,p,10);o=create([a])[0][0];a['revision']=2
  b=preview('plans',[a]);b['rows'][0]['quantities']={'UK_sea':4};assert post('/flow/dispatch',b).status_code==200
  o=get_order();b2=preview('orders',[o]);assert sum(b2['rows'][0]['quantities'].values())==6
  assert post('/flow/dispatch',b2).status_code==200
@@ -58,7 +59,7 @@ def test_processed_plan_dispatch_partial_shared_remaining_and_edit_guard():
  r=post('/plans/'+str(c['id']),{'product_id':p,'warehouse_id':w,'store':'DemoStoreA','country':'UK','channel':'air','quantity':5,'revision':2});assert r.status_code==409
 
 def test_batch_same_warehouse_store_and_atomic_shortages():
- w,p=setup();a=plan(w,p,10);b=plan(w,p,3,store='DemoStoreB')
+ w,p=setup();link_dispatch_markets(p);a=plan(w,p,10);b=plan(w,p,3,store='DemoStoreB')
  assert post('/flow/dispatch-preview',{'kind':'plans','items':[a,b]}).status_code==422
  with Session.begin() as db:
   wh=Warehouse(name='第二仓',manager='管理员');db.add(wh);db.flush();w2=wh.id
@@ -75,7 +76,7 @@ def test_dispatch_quantity_validation(q):
  with Session() as db:assert db.scalar(select(func.count()).select_from(ShippingTask))==0
 
 def test_manual_order_pending_optional_fields_idempotency_and_dispatch_completion():
- w,p=setup();o,request=new_order(w,p)
+ w,p=setup();link_dispatch_markets(p);o,request=new_order(w,p)
  assert o['status']=='waiting' and o['store']=='' and o['routes']=={} and stock()['summary']['pending']==10
  assert post('/flow/orders',request).json()['replayed']
  with Session() as db:assert db.scalar(select(func.count()).select_from(PurchasePlan))==0
@@ -115,7 +116,7 @@ def test_delete_restores_source_batch_partial_then_pending():
 
 
 def test_delete_pending_lot_reject_receipt_allow_deleted_shipping():
- w,p=setup();o,_=new_order(w,p);assert stock()['summary']['pending']==10
+ w,p=setup();link_dispatch_markets(p);o,_=new_order(w,p);assert stock()['summary']['pending']==10
  assert post(f"/flow/orders/{o['id']}/delete",{'items':versions([o])}).status_code==200
  assert stock()['summary']['pending']==0 and stock()['summary']['available']==0
  o,_=new_order(w,p);assert post(f"/orders/{o['id']}/receive",receive(o,1)).status_code==200
@@ -137,6 +138,45 @@ def file_body(values):
  for i,v in enumerate(values,1):ws.cell(2,i,v)
  raw=BytesIO();wb.save(raw);wb.close()
  return {'filename':'采购单.xlsx','content':base64.b64encode(raw.getvalue()).decode()}
+def test_purchase_orders_with_over_200_lines_can_be_imported_edited_and_received():
+ w,p=setup()
+ r=client.get('/api/procurement/flow/import/template');assert r.status_code==200,r.text
+ wb=load_workbook(BytesIO(r.content));ws=wb['采购单']
+ for _ in range(201):ws.append(['GM-Cup-6P','深圳仓',None,1,None,None,None,None,None,None,'2026-12-01'])
+ raw=BytesIO();wb.save(raw);wb.close()
+ body={'filename':'采购单.xlsx','content':base64.b64encode(raw.getvalue()).decode()}
+ preview=post('/flow/import/preview',body);assert preview.status_code==200,preview.text
+ assert len(preview.json()['rows'])==201
+ created=post('/flow/import/commit',{**body,'request_id':str(uuid4()),'preview_hash':preview.json()['preview_hash']})
+ assert created.status_code==200,created.text
+ lines=created.json()['orders']
+ assert len(lines)==201 and len({line['number'] for line in lines})==1
+ r=post(f"/orders/{lines[0]['id']}/document",{
+  'request_id':str(uuid4()),'supplier':lines[0]['supplier'],'expected_date':'2026-12-01',
+  'orders':[{k:line[k] for k in ('id','revision','status','received','unit_cost','extra_cost')} for line in lines],
+ })
+ assert r.status_code==200,r.text
+ assert r.json()['updated']==201
+ received=post('/orders/batch-receive',{
+  'request_id':str(uuid4()),
+  'orders':[{'id':line['id'],'revision':line['revision']+1,'quantity':1} for line in lines],
+ })
+ assert received.status_code==200,received.text
+ assert received.json()['received_delta']==201
+
+
+def test_bulk_create_historical_purchase_order_with_over_200_lines():
+ w,p=setup()
+ body={'request_id':str(uuid4()),'history':{'created_at':'2026-11-15T09:00:00+08:00'},
+       'rows':[{'product_id':p,'warehouse_id':w,'quantity':1,'expected_date':'2026-12-01'} for _ in range(201)]}
+ created=post('/flow/orders',body);assert created.status_code==200,created.text
+ lines=created.json()['orders']
+ assert len(lines)==201 and len({line['number'] for line in lines})==1
+ assert post('/flow/orders',body).json()['replayed']
+ visible=client.get('/api/procurement/orders',params={'grouped':True,'hide_history':True})
+ assert visible.status_code==200 and visible.json()['total']==0
+
+
 def test_template_import_optional_fields_preview_commit_and_duplicate():
  w,p=setup();body=file_body(['GM-Cup-6P','深圳仓',None,12,None,None,None,None,None,None,'2026-12-01'])
  r=post('/flow/import/preview',body);assert r.status_code==200,r.text
@@ -166,7 +206,7 @@ def test_manual_store_access_and_write_permissions(monkeypatch):
 
 
 def test_migration_preserves_stock_and_backfills_source_numbers():
- w,p=setup();a=plan(w,p);o=create([a])[0][0];req=preview('orders',[o]);r=post('/flow/dispatch',req);assert r.status_code==200
+ w,p=setup();link_dispatch_markets(p);a=plan(w,p);o=create([a])[0][0];req=preview('orders',[o]);r=post('/flow/dispatch',req);assert r.status_code==200
  import importlib.util
  from pathlib import Path
  from alembic.migration import MigrationContext
@@ -181,7 +221,7 @@ def test_migration_preserves_stock_and_backfills_source_numbers():
 
 
 def test_delete_requires_all_current_plans_removed_then_restores_source():
- w,p=setup();a=plan(w,p,10);o=create([a])[0][0]
+ w,p=setup();link_dispatch_markets(p);a=plan(w,p,10);o=create([a])[0][0]
  req=preview('orders',[o]);req['rows'][0]['quantities']={'UK_air':4,'UK_sea':6}
  r=post('/flow/dispatch',req);assert r.status_code==200
  first,second=r.json()['created_ids']

@@ -35,7 +35,7 @@ const assert=require('node:assert/strict');
   await route.fulfill({json:d});
  });
  await page.goto('http://127.0.0.1:5174/tests/strategyApply.html');
- for(const [kind,name] of Object.entries({state:'分时状态',state_budget:'分时状态-预算',budget:'分时预算',bid:'分时调价',inventory:'库存规则'})){
+ for(const [kind,name] of Object.entries({state:'分时状态',state_budget:'分时状态-预算',budget:'分时预算',bid:'分时竞价',inventory:'库存规则'})){
   await page.getByRole('button',{name:'添加策略'}).click();
   await page.getByRole('menuitem',{name,exact:true}).click();
   const form=page.getByRole('dialog',{name:'新增'+name+'模板'});
@@ -47,19 +47,20 @@ const assert=require('node:assert/strict');
    await form.getByRole('button',{name:'保存',exact:true}).click();await expect(form).toBeVisible();assert.equal(templates.length,before);
    await form.getByRole('spinbutton',{name:'预算条件金额',exact:true}).fill('5');
    await form.locator('.window .el-select').last().click();
-   await page.getByRole('option',{name:'大于 ＞',exact:true}).click();
-   await expect(form).toContainText('等于阈值、条件不满足或时段外均保持现状');
+   await expect(page.getByRole('option',{name:'小于等于 ≤',exact:true})).toBeVisible();
+   await page.getByRole('option',{name:'大于等于 ≥',exact:true}).click();
+   await expect(form).toContainText('条件不满足或时段外均保持现状');
    await page.screenshot({path:'docs/qa/strategy-state-budget-template.png',fullPage:true,animations:'disabled'});
   }
   await form.getByRole('button',{name:'保存',exact:true}).click();
   await expect(form).toBeHidden();
   if(kind==='state_budget'){
-   assert.equal(templates.at(-1).config.windows[0].budget_amount,5);assert.equal(templates.at(-1).config.windows[0].budget_operator,'gt');
+   assert.equal(templates.at(-1).config.windows[0].budget_amount,5);assert.equal(templates.at(-1).config.windows[0].budget_operator,'ge');
    const templateRow=page.locator('.strategy-panel>.el-table .el-table__body tr').filter({hasText:'测试-'+name});
    await templateRow.getByRole('button',{name:'修改',exact:true}).click();
    const editor=page.getByRole('dialog',{name:'编辑'+name+'模板'});
    await expect(editor.getByRole('spinbutton',{name:'预算条件金额',exact:true})).toHaveValue('5.00');
-   await expect(editor.locator('.window .el-select').last()).toContainText('大于 ＞');
+   await expect(editor.locator('.window .el-select').last()).toContainText('大于等于 ≥');
    await editor.getByRole('button',{name:'关闭',exact:true}).click();
   }
   const row=page.locator('.strategy-panel>.el-table .el-table__body tr').filter({hasText:'测试-'+name});

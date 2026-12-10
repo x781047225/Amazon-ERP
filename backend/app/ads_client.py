@@ -3,6 +3,7 @@ import json,re,time,gzip,threading
 from urllib.parse import urlparse
 import requests
 from .store_credentials import ads_config
+from .ads_profile_policy import disabled_ads_profile_ids
 from .proxy_chain import build_request_proxies
 class AdsError(Exception): pass
 class AdsUnknown(AdsError): pass
@@ -16,6 +17,7 @@ def config(profile=None,store=None):
 class Client:
     fast_read=False
     def __init__(self,profile=None,store=None,fast_read=False):
+        if str(profile) in disabled_ads_profile_ids():raise AdsError('该广告账户已在 ERP 停用')
         self.fast_read=fast_read
         self.c,self.credentials=config(profile,store);self.profile=str(profile) if profile else None
         self.endpoint=self.c['ads_api_url'].rstrip('/')
@@ -79,6 +81,7 @@ class Client:
         return rows
 
     def update_one(self,kind,payload,create=False):
+        if self.profile in disabled_ads_profile_ids():raise AdsError('该广告账户已在 ERP 停用')
         # Explicit confirmation is enforced by the audit-token endpoint. Never retry writes.
         allowed={'campaign':{'campaignId','name','state','budget','portfolioId','endDate','dynamicBidding','offAmazonSettings'},'ad':{'adId','state'},'adgroup':{'adGroupId','state','defaultBid','name'},'keyword':{'keywordId','state','bid'},'target':{'targetId','state','bid'},'negative_keyword':{'keywordId','state'},'negative_target':{'targetId','state'}}
         if create:

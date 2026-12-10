@@ -16,6 +16,7 @@ from .models import AdsDay,AdsChange,AdsEntity,AdsSync,AdsProfile,Listing,LocalP
 from .db import Session
 from .auth import require_admin,require_store
 from .settings import MARKETS
+from .ads_profile_policy import disabled_ads_profile_ids
 from .ads_controls import CAMPAIGN_FIELDS,campaign_values,campaign_payload,validate_campaign,note_value,save_note,sort_rows,flatten
 from .ads_metrics import REPORT_COLUMNS,extended_metrics
 from .ads_suggestions import cached_suggestions,for_entity
@@ -407,7 +408,7 @@ def workspace_overview(store:str,country:str='',level:str='campaign',q:str='',se
  if search_type=='search_term' and level!='search':raise HTTPException(422,'用户搜索词筛选仅适用于用户搜索词页面')
  start,end=start or defaults()[0],end or defaults()[1];valid_dates(start,end)
  with Session() as db:
-  profiles=list(db.scalars(select(AdsProfile).where(AdsProfile.account==store).order_by(AdsProfile.country,AdsProfile.id)))
+  profiles=list(db.scalars(select(AdsProfile).where(AdsProfile.account==store,AdsProfile.id.not_in(disabled_ads_profile_ids())).order_by(AdsProfile.country,AdsProfile.id)))
   if country:profiles=[p for p in profiles if ('UK' if p.country=='GB' else p.country) in country_codes(country)]
   from .ads_tacos import overview as tacos_overview
   tacos=tacos_overview(db,profiles,start,end,tacos_asin) if include_tacos else {}

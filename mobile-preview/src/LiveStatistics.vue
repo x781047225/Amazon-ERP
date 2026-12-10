@@ -5,15 +5,16 @@ import LiveStatsDetail from './LiveStatsDetail.vue'
 import Icon from './Icon.vue'
 import {useInfiniteRows} from './useInfiniteRows.js'
 import {resource,refreshFirstPage,query,dateParams,num,countries} from './live.js'
-const props=defineProps({active:Boolean,scope:Object,user:Object,range:Object,searchOpen:Boolean,scrollContainer:Object});const emit=defineEmits(['ads','product','close-search','detail-change'])
-const range=computed(()=>props.range),searchInput=ref(null),q=ref(''),search=ref(''),page=ref(1),detail=ref(null),swipe=ref(0)
+const props=defineProps({active:Boolean,scope:Object,user:Object,range:Object,initialDetail:Object,searchOpen:Boolean,scrollContainer:Object});const emit=defineEmits(['ads','product','close-search','detail-change','resume-statistics'])
+const range=computed(()=>props.range),searchInput=ref(null),q=ref(''),search=ref(''),page=ref(1),detail=ref(props.initialDetail?.asin&&props.initialDetail?.marketplace?props.initialDetail:null),swipe=ref(0)
 let savedScroll=0,entry=null,goingBack=false
 function close(){detail.value=null;entry=null;goingBack=false;swipe.value=0;emit('detail-change',false);nextTick(()=>requestAnimationFrame(()=>{if(props.scrollContainer)props.scrollContainer.scrollTop=savedScroll}))}
 function popped(){if(props.active&&detail.value&&history.state?.mobileAsin!==entry)close()}
-onMounted(()=>window.addEventListener('popstate',popped))
+onMounted(()=>{window.addEventListener('popstate',popped);if(detail.value)emit('detail-change',true)})
+watch(detail,row=>emit('resume-statistics',row?{asin:row.asin,marketplace:row.marketplace}:null))
 watch(()=>props.active,v=>{if(!v&&entry&&history.state?.mobileAsin===entry){const s={...history.state};delete s.mobileAsin;history.replaceState(s,'')}})
 function back(){if(!detail.value||goingBack)return;if(history.state?.mobileAsin===entry){goingBack=true;history.back()}else close()}
-watch(()=>[props.scope,range.value,q.value],()=>{page.value=1;if(detail.value)back()},{deep:true})
+watch(()=>[props.scope,range.value,q.value],([scope],[previous])=>{page.value=1;if(detail.value&&previous.markets.length)back()},{deep:true})
 const {data,busy,error,reload,settled}=resource(()=>props.scope.stores.length&&props.scope.markets.length?'/mobile/statistics?'+query({...props.scope,...dateParams(range.value),q:q.value,page:page.value}):null,{preserveOnChange:true})
 const {rows,sentinel,hasMore}=useInfiniteRows({data,busy,error,page,filterKey:computed(()=>JSON.stringify([props.scope,range.value,q.value])),active:computed(()=>props.active&&!detail.value),root:computed(()=>props.scrollContainer),key:r=>r.asin+'|'+r.marketplace})
 watch(()=>props.searchOpen,async v=>{if(v){await nextTick();searchInput.value?.focus()}else{search.value='';q.value=''}})

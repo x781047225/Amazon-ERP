@@ -4,6 +4,9 @@ import CustomSelect from './CustomSelect.vue'
 import {ref,computed,watch} from 'vue'
 import DateFilter from './DateFilter.vue'
 import Icon from './Icon.vue'
+import {priceJobRevision} from './operationFeedback.js'
+import {priceIsPending} from './pricePresentation.js'
+import PriceAdjustmentValue from './PriceAdjustmentValue.vue'
 import LivePriceEditor from './LivePriceEditor.vue'
 import {resource,query,dateParams,num,money,pct,countries,can} from './live.js'
 const props=defineProps({row:Object,scope:Object,user:Object,initialRange:Object});const emit=defineEmits(['ads','product'])
@@ -11,6 +14,7 @@ const priceEditor=ref(false)
 const active=ref('概览'),range=ref({...props.initialRange}),metric=ref('销量'),page=ref(1),orderType=ref('广告'),listingId=ref(null)
 watch(range,()=>page.value=1,{deep:true})
 const {data,busy,error,reload}=resource(()=>'/mobile/statistics-detail?'+query({asin:props.row.asin,market:props.row.marketplace,stores:props.scope.stores,currency:props.scope.currency,...dateParams(range.value),page:page.value}))
+watch(priceJobRevision,()=>reload({preserve:true}))
 const identity=computed(()=>data.value?.identity||props.row),summary=computed(()=>data.value?.summary||{}),currency=computed(()=>data.value?.currency||props.scope.currency)
 watch(()=>data.value?.identity?.listings,rows=>{if(!rows?.some(r=>r.id===listingId.value))listingId.value=rows?.[0]?.id||null})
 const relevantStores=computed(()=>[...new Set([...(props.row.stores||[]),...(identity.value.listings||[]).map(l=>l.store)])].filter(s=>props.scope.stores.includes(s)))
@@ -29,7 +33,11 @@ const orderParts=computed(()=>orderType.value==='广告'?['广告订单','自然
 </script>
 <template><div class="asin-detail" data-testid="asin-detail">
 <div class="asin-context"><span class="badge neutral"><CountryFlag :country="row.marketplace"/>{{countries[row.marketplace]||row.marketplace}} · {{relevantStores.join('、')||scope.stores.join('、')}}</span><DateFilter v-model="range" label="ASIN详情"/></div>
-<div class="card asin-identity"><img v-if="identity.image_url" :src="identity.image_url" alt=""/><span v-else class="live-image-empty"><Icon name="box"/></span><div><div class="asin-heading"><h3>{{row.asin}}</h3><div class="asin-actions"><button v-if="can(user,'listing')" :disabled="!selected||!can(user,'listing','operate')" @click="priceEditor=true">调价</button><button v-if="can(user,'advertising')" @click="emit('ads',{...row,store:selected?.store||scope.stores[0]})">广告</button></div></div><p>{{identity.title||row.title}}</p><small>SKU：{{identity.skus?.join(' / ')||'—'}}</small><CustomSelect v-if="identity.listings?.length>1" v-model="listingId" aria-label="操作店铺与SKU"><option v-for="l in identity.listings" :key="l.id" :value="l.id">{{l.store}} · {{l.sku}}</option></CustomSelect></div></div>
+<div class="card asin-identity"><img v-if="identity.image_url" :src="identity.image_url" alt=""/><span v-else class="live-image-empty"><Icon name="box"/></span><div><div class="asin-heading"><h3>{{row.asin}}</h3><div class="asin-actions"><button v-if="can(user,'listing')" :disabled="!selected||!selected.pricing?.editable||priceIsPending(selected)||!can(user,'listing','operate')" @click="priceEditor=true">调价</button><button v-if="can(user,'advertising')" @click="emit('ads',{...row,store:selected?.store||scope.stores[0]})">广告</button></div></div><p>{{identity.title||row.title}}</p><small>SKU：{{identity.skus?.join(' / ')||'—'}}</small><CustomSelect v-if="identity.listings?.length>1" v-model="listingId" aria-label="操作店铺与SKU"><option v-for="l in identity.listings" :key="l.id" :value="l.id">{{l.store}} · {{l.sku}}</option></CustomSelect></div></div>
+<div v-if="selected?.pricing&&can(user,'listing')" class="card stats-price-values">
+ <div><small>售价</small><PriceAdjustmentValue :listing="selected" field="price"/></div>
+ <div><small>促销价</small><PriceAdjustmentValue :listing="selected" field="sale_price"/></div>
+</div>
 <div class="segment asin-tabs" role="tablist" aria-label="ASIN详情分类"><button v-for="name in ['概览','明细','订单','库存']" :key="name" role="tab" :aria-selected="active===name" :class="{active:active===name}" @click="active=name">{{name}}</button></div>
 <p v-if="error" class="live-error">{{error}} <button @click="reload">重试</button></p><p v-if="busy" class="live-muted" role="status">正在加载…</p>
 <div role="tabpanel" :aria-label="active">

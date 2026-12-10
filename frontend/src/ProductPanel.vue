@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {freightPrice} from './freightPrice'
 import {displayUser} from './userNames'
 import CopyValue from './CopyValue.vue'
 import {can,firstAllowed} from './session'
@@ -69,6 +70,12 @@ onMounted(async()=>{try{await refreshOptions()}catch(e){error.value=(e as Error)
    <el-table-column :column-key="'column-5'" label="单品毛重 (g)" :width="tableWidths.width('table-1', 'column-5', '115')" align="center"><template #default="{row}">{{row.gross_weight_g==null?'—':Number(row.gross_weight_g)}}</template></el-table-column>
    <el-table-column :column-key="'column-6'" label="头程·英国（¥15/kg）" :width="tableWidths.width('table-1', 'column-6', '165')" align="center"><template #default="{row}"><b>{{cost(row.freight_uk_effective)}}</b><small>{{row.freight_uk_cny!=null?'手动维护':'按毛重计算'}}</small></template></el-table-column>
    <el-table-column :column-key="'column-7'" label="头程·欧洲（¥20/kg）" :width="tableWidths.width('table-1', 'column-7', '165')" align="center"><template #default="{row}"><b>{{cost(row.freight_eu_effective)}}</b><small>{{row.freight_eu_cny!=null?'手动维护':'德国及其他欧洲站点'}}</small></template></el-table-column>
+   <el-table-column column-key="actual-freight" label="实际平均头程" :width="tableWidths.width('table-1','actual-freight',200)">
+    <template #default="{row}">
+     <div v-for="cost in row.actual_freight" :key="[cost.store,cost.marketplace,cost.currency].join(':')">{{cost.store}} · {{cost.marketplace}} {{freightPrice(cost)}}</div>
+     <span v-if="!row.actual_freight?.length">—</span>
+    </template>
+   </el-table-column>
    <el-table-column :column-key="'column-8'" :width="tableWidths.width('table-1', 'column-8', undefined)" label="供应商" min-width="195"><template #default="{row}">{{row.primary_supplier||row.suppliers[0]||'未维护'}}<small v-if="row.suppliers.length>1">共 {{row.suppliers.length}} 家供应商</small></template></el-table-column>
    <el-table-column :column-key="'column-9'" label="已关联 SKU" :width="tableWidths.width('table-1', 'column-9', '100')"><template #default="{row}"><el-button link type="primary" @click="showLinks(row)">{{row.linked_count}} 项</el-button></template></el-table-column>
    <el-table-column column-key="created_at" label="创建时间" :width="tableWidths.width('table-1','created_at',180)"><template #default="{row}">{{time(row.created_at)}}</template></el-table-column>

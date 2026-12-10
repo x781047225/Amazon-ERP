@@ -1,3 +1,4 @@
+from test_procurement import link_dispatch_markets
 from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
 from sqlalchemy import select,func
@@ -53,7 +54,7 @@ def test_receive_partial_full_and_retry_no_duplicate_stock():
  assert tasks()==[]
 
 def test_shortage_blocks_dispatch_then_full_receipt_allows_it():
- w,p=setup();create([plan(w,p,3),plan(w,p,4,channel='truck'),plan(w,p,5,channel='sea')]);o=get_order()
+ w,p=setup();link_dispatch_markets(p);create([plan(w,p,3),plan(w,p,4,channel='truck'),plan(w,p,5,channel='sea')]);o=get_order()
  assert post('/orders/batch',batch([o],'dispatch')).status_code==409
  assert tasks()==[] and stock()['total']==0
  assert post(f"/orders/{o['id']}/receive",receive(o,12)).status_code==200
@@ -64,7 +65,7 @@ def test_shortage_blocks_dispatch_then_full_receipt_allows_it():
  assert post('/orders/batch',batch([get_order()],'dispatch')).status_code==409
 
 def test_partial_receipt_shortage_rolls_back_all_channel_reservations():
- w,p=setup();create([plan(w,p,3),plan(w,p,4,channel='truck'),plan(w,p,5,channel='sea')]);o=get_order()
+ w,p=setup();link_dispatch_markets(p);create([plan(w,p,3),plan(w,p,4,channel='truck'),plan(w,p,5,channel='sea')]);o=get_order()
  assert post(f"/orders/{o['id']}/receive",receive(o,5)).status_code==200
  o=get_order();assert post('/orders/batch',batch([o],'dispatch')).status_code==409
  assert tasks()==[] and stock()['summary']['available']==5 and stock()['summary']['locked']==0
@@ -73,7 +74,7 @@ def test_partial_receipt_shortage_rolls_back_all_channel_reservations():
  assert tasks()==[('air',3),('truck',4),('sea',5)] and stock()['summary']['locked']==12
 
 def test_dispatch_and_full_receipt_race_never_double_counts():
- w,p=setup();create([plan(w,p,10)]);o=get_order()
+ w,p=setup();link_dispatch_markets(p);create([plan(w,p,10)]);o=get_order()
  with ThreadPoolExecutor(max_workers=2) as pool:
   a=pool.submit(post,'/orders/batch',batch([o],'dispatch'))
   b=pool.submit(post,f"/orders/{o['id']}/receive",receive(o,10))

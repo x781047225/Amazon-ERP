@@ -1,3 +1,4 @@
+from test_procurement import link_dispatch_markets
 from uuid import uuid4
 from io import BytesIO
 from openpyxl import load_workbook
@@ -26,7 +27,7 @@ def test_zero_receipts_are_no_stock_and_idempotent():
  with Session() as db:assert db.scalar(select(func.count()).select_from(StockMovement))==0
 
 def test_quantity_edit_pending_stock_and_dispatch_cap():
- w,p=setup();o=create([plan(w,p,10)])[0][0]
+ w,p=setup();link_dispatch_markets(p);o=create([plan(w,p,10)])[0][0]
  b=document(o);b['orders'][0].update(quantity=6,status='waiting')
  assert post(f"/orders/{o['id']}/document",b).status_code==200
  o=get_order();assert o['quantity']==6 and float(o['goods_value'])==12 and stock()['summary']['pending']==6

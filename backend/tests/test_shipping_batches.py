@@ -35,7 +35,7 @@ def test_cross_order_groups_reserve_delete_partial_replan():
  assert stock()['summary']['locked']==0 and all(not o['planning_status'] for o in orders())
 
 def test_insufficient_stock_fails_until_receipt_and_unlocks_on_delete():
- w,p=setup();create([plan(w,p,10)])
+ w,p=setup();listing(p);create([plan(w,p,10)])
  r=purchase('/orders/batch',batch(orders(),'dispatch'));assert r.status_code==409 and '库存不足' in r.text
  assert not rows() and not orders()[0]['planned_quantity']
  o=get_order();assert purchase(f"/orders/{o['id']}/receive",receive(o,4)).status_code==200
@@ -49,7 +49,7 @@ def test_insufficient_stock_fails_until_receipt_and_unlocks_on_delete():
 
 
 def test_merge_transfers_allocations_reservations_and_atomic_delete():
- w,p=setup()
+ w,p=setup();listing(p)
  for qty in [4,6]:
   create([plan(w,p,qty)]);o=get_order();purchase(f"/orders/{o['id']}/receive",receive(o,qty));purchase('/orders/batch',batch([get_order()],'dispatch'))
  ts=rows();r=task_batch(ts,'merge');assert r.status_code==200,r.text

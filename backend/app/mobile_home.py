@@ -13,7 +13,7 @@ from .mobile import scope,window,ZONES,MARKETS
 from .order_estimates import enrich
 router=APIRouter(prefix='/api/mobile')
 
-def sales_projection(stores,markets,period,start,end,currency,comparison='current',include_ranking=True,ranking_limit=None,ranking_metric='units'):
+def sales_projection(stores,markets,period,start,end,currency,comparison='current',include_ranking=True,ranking_limit=None,ranking_metric='units',include_hourly=False):
  shops,countries=scope(stores,markets);parts=[];bounds={}
  for market in countries:
   a,b=window(period,market,start,end)
@@ -55,6 +55,16 @@ def sales_projection(stores,markets,period,start,end,currency,comparison='curren
   result=summary(orders)
   aligned=rolling and len(set(bounds.values()))>1
   result.update(trend=[{'date':day,**summary(rows)} for day,rows in sorted(days.items())],trend_local_aligned=aligned,currency=currency,as_of=max((o.synced_at for o in orders if o.synced_at),default=None),fx_date=fx['date'],basis='站点当地日期 · 与网页端相同的订单金额及售价估算口径')
+  if include_hourly and period=='today':
+   from .mobile import now
+   at=now()
+   zones={market:ZoneInfo(ZONES.get(market,'UTC')) for market in countries}
+   hours=defaultdict(list)
+   for order in orders:
+    if order.purchased_at<=at:
+     hours[order.purchased_at.astimezone(zones[order.marketplace]).hour].append(order)
+   last_hour=max((at.astimezone(zone).hour for zone in zones.values()),default=-1) if comparison=='current' else 23
+   result['hourly']=[{'hour':hour,**(summary(hours[hour]) if hour<=last_hour else {'units':None,'sales':None})} for hour in range(24)]
   if not include_ranking:return result
   ranked={}
   for o in orders:

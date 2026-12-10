@@ -56,15 +56,19 @@ def fnsku(l):
  summaries=(l.listing_data or {}).get('summaries',[])
  return next((s.get('fnSku') for s in summaries if s.get('marketplaceId')==MARKETS.get(l.marketplace) and s.get('fnSku')),'') or (summaries[0].get('fnSku','') if len(summaries)==1 else '')
 def options_for(db,pid,store,country):
- return list(db.scalars(select(Listing).join(ProductLink,ProductLink.listing_pk==Listing.id).where(ProductLink.product_id==pid,Listing.store==store,Listing.marketplace==country).order_by(Listing.sku)))
-def item_snapshot(db,pid,quantity,store,country,listing_id=None,auto=False):
+ return list(db.scalars(select(Listing).join(ProductLink,ProductLink.listing_pk==Listing.id).where(ProductLink.product_id==pid,Listing.store==store,Listing.marketplace==country,func.btrim(Listing.sku)!='').order_by(Listing.sku)))
+def item_snapshot(db,pid,quantity,store,country,listing_id=None,require_sku=False):
  p=db.get(LocalProduct,pid)
- if not p or (p.archived and not auto):raise HTTPException(422,'请选择有效标品')
+ if not p or p.archived:raise HTTPException(422,'请选择有效标品')
  ls=options_for(db,pid,store,country)
  if listing_id:
   l=next((l for l in ls if l.id==listing_id),None)
   if not l:raise HTTPException(422,f'{p.code} 的 SKU 不属于所选店铺、国家或关联标品')
- else:l=ls[0] if len(ls)==1 else None
+ else:
+  l=ls[0] if len(ls)==1 else None
+  if require_sku and not l:
+   reason='没有已关联的 SKU，请先在 Listing 关联标品' if not ls else '关联了多个 SKU，请在发货计划中明确选择 SKU'
+   raise HTTPException(422,f'{p.code}（{store} · {country}）：{reason}')
  return {'product_id':p.id,'code':p.code,'name':p.name,'quantity':quantity,'listing_id':l.id if l else None,'sku':l.sku if l else '', 'fnsku':fnsku(l) if l else '', 'asin':l.asin if l else '', 'image_url':product_images(db,[p]).get(p.id), 'purchase_plan_id':None}
 def shipping_lock(db):
  # One consistent lock order for receipt, dispatch, delete, merge and warehouse movements.
@@ -259,7 +263,7 @@ def dispatch_purchase_orders(db,orders,lock_inventory=True):
    require_store(p.store);qty=min(available,max(0,p.quantity-used.get(p.id,0)));available-=qty
    if not qty:continue
    group=groups.setdefault((p.store,p.country,p.channel,p.warehouse_id),{'items':[],'allocations':[]})
-   group['items'].append(item_snapshot(db,p.product_id,qty,p.store,p.country,auto=True))
+   group['items'].append(item_snapshot(db,p.product_id,qty,p.store,p.country,require_sku=True))
    group['allocations'].append({'order_id':o.id,'plan_id':p.id,'quantity':qty});touched.add(o.id)
  if not groups:raise HTTPException(409,'所选采购单已计划，请先删除原发货计划后再生成')
  if lock_inventory:

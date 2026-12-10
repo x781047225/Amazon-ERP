@@ -6,6 +6,7 @@ from celery.schedules import crontab
 import logging
 from sqlalchemy import select
 from .settings import REDIS_URL, STORES, MARKETS, ORDER_MARKETS
+from .ads_profile_policy import disabled_ads_profile_ids
 from .db import Session
 from .models import SyncJob, now
 from .sync import run_job, create_job
@@ -96,7 +97,7 @@ def ads_task(job_id):
 def ads_dispatch():
     from .models import AdsSync
     with Session() as db:
-        ids=list(db.scalars(select(AdsSync.id).where(AdsSync.status.in_(['queued','running','waiting']),AdsSync.updated_at<now()-timedelta(seconds=30)).limit(10)))
+        ids=list(db.scalars(select(AdsSync.id).where(AdsSync.profile_id.not_in(disabled_ads_profile_ids()),AdsSync.status.in_(['queued','running','waiting']),AdsSync.updated_at<now()-timedelta(seconds=30)).limit(10)))
     for jid in ids:
         if not redis.exists('erp:ads:'+jid) and redis.set('erp:ads-dispatch:'+jid,'1',nx=True,ex=60):ads_task.delay(jid)
 celery.conf.beat_schedule['ads_dispatch']={'task':'erp.ads_dispatch','schedule':30.0}

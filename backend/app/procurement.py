@@ -141,7 +141,7 @@ def list_plans(grouped:bool=False,hide_history:bool=False,q:str='',created_by:st
   images=product_images(db,[p for _,p,_,_ in records])
   from .procurement_flow import plan_usage
   usage=plan_usage(db)
-  result={'total':count,'summary':summary,'rows':[{k:getattr(plan,k) for k in ['id','batch_code','product_id','store','country','channel','warehouse_id','quantity','revision','order_id','source','created_at','updated_at','created_by','buyer','note']}|{'goods_value':plan.quantity*p.cost_cny,'matched':plan.id in matched_ids,'code':p.code,'name':p.name,'image_url':images.get(p.id),'warehouse_name':w,'shipping_quantity':usage.get(plan.id,0),'status':'processed' if plan.order_id or plan.processed_at else 'pending','processed_at':plan.processed_at,'processed_by':plan.processed_by,'order_number':order_number(o) if o else None} for plan,p,w,o in records]}
+  result={'total':count,'summary':summary,'rows':[{k:getattr(plan,k) for k in ['id','batch_code','product_id','store','country','channel','warehouse_id','quantity','revision','order_id','source','created_at','updated_at','created_by','buyer','note']}|{'goods_value':plan.quantity*p.cost_cny if p.cost_cny is not None else None,'matched':plan.id in matched_ids,'code':p.code,'name':p.name,'image_url':images.get(p.id),'warehouse_name':w,'shipping_quantity':usage.get(plan.id,0),'status':'processed' if plan.order_id or plan.processed_at else 'pending','processed_at':plan.processed_at,'processed_by':plan.processed_by,'order_number':order_number(o) if o else None} for plan,p,w,o in records]}
   if grouped:
    groups={}
    for row in result['rows']:
@@ -159,7 +159,7 @@ def list_plans(grouped:bool=False,hide_history:bool=False,q:str='',created_by:st
     batch['visible_children']=[r for r in batch['children'] if r['matched']]
     batch['visible_products']=[{**p,'children':[r for r in p['children'] if r['matched']],'quantity':sum(r['quantity'] for r in p['children'] if r['matched']),'routes':{route:sum(r['quantity'] for r in p['children'] if r['matched'] and r['country']+'_'+r['channel']==route) for route in p['routes']}} for p in batch['products'] if any(r['matched'] for r in p['children'])]
     batch['visible_quantity']=sum(r['quantity'] for r in batch['visible_children'])
-    batch['goods_value']=sum(r['goods_value'] for r in batch['visible_children'])
+    batch['goods_value']=sum((r['goods_value'] or 0) for r in batch['visible_children'])
     batch['created_by']=' / '.join(dict.fromkeys(r['created_by'] for r in batch['children'] if r['created_by']))
     batch['note']=' / '.join(dict.fromkeys(r['note'] for r in batch['children'] if r['note']))
     batch['buyer']=' / '.join(dict.fromkeys(r['buyer'] for r in batch['children'] if r['buyer']))
@@ -357,7 +357,7 @@ class UpdateOrder(Body):
  note:str=Field(default='',max_length=1000)
 class OrderSelection(Body):
  request_id:UUID
- orders:list[PlanVersion]=Field(min_length=1,max_length=200)
+ orders:list[PlanVersion]=Field(min_length=1)
  action:Literal['purchased','pending','dispatch']
  lock_inventory:bool=Field(default=True,strict=True)
 @router.post('/orders/batch')
@@ -397,7 +397,7 @@ class BatchReceiptItem(PlanVersion):
  quantity:int=Field(ge=0,le=100000000,strict=True)
 class BatchReceipt(Body):
  request_id:UUID
- orders:list[BatchReceiptItem]=Field(min_length=1,max_length=200)
+ orders:list[BatchReceiptItem]=Field(min_length=1)
  note:str=Field(default='',max_length=1000)
 @router.post('/orders/batch-receive')
 def batch_receive(b:BatchReceipt):
@@ -488,12 +488,12 @@ class UpdateDocument(Body):
  freight:Decimal|None=Field(default=None,ge=0,le=100000000,max_digits=18,decimal_places=4,description='整单运费；省略保留原值')
  extra_cost:Decimal|None=Field(default=None,ge=0,le=100000000,max_digits=18,decimal_places=4,description='整单其他费用；替换原明细其他费用合计，省略保留原值')
  actual_total:Decimal|None=Field(default=None,ge=0,le=9999999999999999,max_digits=18,decimal_places=2,description='整张采购单含其他费用的实际成交总额，手动填写；null清空，省略保留原值，不改变库存成本')
- additions:list[AddedDocumentLine]=Field(default_factory=list,max_length=200)
+ additions:list[AddedDocumentLine]=Field(default_factory=list)
  request_id:UUID
  supplier:str=Field(min_length=1,max_length=500)
  expected_date:date
  note:str=Field(default='',max_length=1000)
- orders:list[DocumentLine]=Field(min_length=1,max_length=200)
+ orders:list[DocumentLine]=Field(min_length=1)
 @router.post('/orders/{pk}/document')
 def update_document(pk:int,b:UpdateDocument):
  require_admin();payload=b.model_dump(mode='json')
@@ -515,7 +515,6 @@ def update_document(pk:int,b:UpdateDocument):
    update=UpdateOrder(request_id=uuid5(b.request_id,str(o.id)),supplier=b.supplier,expected_date=b.expected_date,note=b.note,**values)
    result['received_delta']+=apply_order_update(db,o.id,update)['received_delta']
   if b.additions:
-   if len(lines)+len(b.additions)>200:raise HTTPException(422,'每张采购单最多200条明细')
    document=lines[0].document_number or order_number(lines[0])
    for line in lines:line.document_number=document
    for index,item in enumerate(b.additions):

@@ -58,11 +58,12 @@ def freshness(db,pid,kinds=None):
 @router.get('/profiles')
 def profiles(store:str='',country:str=''):
  from .advertising import profile_metadata
+ from .ads_profile_policy import disabled_ads_profile_ids
  from .permissions import can
  if not any(can(principal.get(),k,'view') for k in ALL_KEYS):raise HTTPException(403,'没有广告查询权限')
  if store:require_store(store)
  with Session() as db:
-  query=select(AdsProfile).where(AdsProfile.account.in_(allowed_stores())).order_by(AdsProfile.account,AdsProfile.country,AdsProfile.id)
+  query=select(AdsProfile).where(AdsProfile.account.in_(allowed_stores()),AdsProfile.id.not_in(disabled_ads_profile_ids())).order_by(AdsProfile.account,AdsProfile.country,AdsProfile.id)
   if store:query=query.where(AdsProfile.account==store)
   rows=[]
   for p in db.scalars(query):

@@ -14,6 +14,7 @@ from .operations_models import ListingSyncJob
 from .data_sync_models import DataSyncConfig as Config,DataSyncRun as Run
 from .auth import require_store,allowed_stores,principal
 from .settings import MARKETS,ORDER_MARKETS
+from .ads_profile_policy import disabled_ads_profile_ids
 from .store_credentials import get
 from .products import audit
 from .amazon import redis
@@ -70,7 +71,7 @@ def legacy_active(db,store,kind):
  if kind in ('sta','mail','fees'):return False
  model={'listing':ListingSyncJob,'orders':SyncJob,'shipments':FbaJob,'finance':FinanceJob,'inventory':StoreInventory}.get(kind)
  if model:return db.scalar(select(model.store).where(model.store==store,model.status.in_(ACTIVE)).limit(1)) is not None
- return db.scalar(select(AdsSync.id).join(AdsProfile,AdsProfile.id==AdsSync.profile_id).where(AdsProfile.account==store,AdsSync.status.in_(ACTIVE+['waiting'])).limit(1)) is not None
+ return db.scalar(select(AdsSync.id).join(AdsProfile,AdsProfile.id==AdsSync.profile_id).where(AdsProfile.account==store,AdsProfile.id.not_in(disabled_ads_profile_ids()),AdsSync.status.in_(ACTIVE+['waiting'])).limit(1)) is not None
 @router.get('')
 def settings(store:str):
  require_store(store)
@@ -258,6 +259,7 @@ def make_plans(r):
   try:
    items=c.request('GET','/v2/profiles')
    if not isinstance(items,list):raise AdsError('广告账户列表格式无效')
+   items=[item for item in items if str(item.get('profileId')) not in disabled_ads_profile_ids()]
    for item in items:save_profile(item,r.store)
    if not items:raise AdsError('授权下没有可访问的广告账户')
    if r.mode=='adaptive':
@@ -358,9 +360,19 @@ def advance(rid):
   plans=copy.deepcopy(r.plans)
   execution=sorted(plans,key=lambda p:(bool(p.get('id')),p['end']),reverse=True) if r.kind=='orders' and r.mode=='initialize' else plans
   if r.kind=='advertising':
-   with Session() as db:
+   disabled=disabled_ads_profile_ids()
+   enabled_plans=[]
+   for p in plans:
+    if p.get('profile_id') in disabled:
+     if p.get('status') not in ('succeeded','failed','partial'):
+      p.update(status='skipped',error=None,note='广告账户已在 ERP 停用')
+    else:
+     if p.get('status')=='skipped':p.update(status='retry_pending',error=None)
+     enabled_plans.append(p)
+   with Session.begin() as db:
+    db.get(Run,rid).plans=plans
     counts=dict(db.execute(select(AdsEntity.profile_id,func.count()).where(AdsEntity.kind=='campaign',AdsEntity.state!='ARCHIVED',AdsEntity.profile_id.in_([p['profile_id'] for p in plans])).group_by(AdsEntity.profile_id)).all())
-   execution=sorted(plans,key=lambda p:(bool(p.get('id')),counts.get(p['profile_id'],0)),reverse=True)
+   execution=sorted(enabled_plans,key=lambda p:(bool(p.get('id')),counts.get(p['profile_id'],0)),reverse=True)
   for p in execution:
    if stop_forbidden(r,p):return
    if p.get('status') in ('succeeded','failed','partial'):continue
@@ -379,14 +391,14 @@ def advance(rid):
      ads_schedule.checkpoint(config,p)
    if stop_forbidden(r,p):return
    if state not in ('succeeded','failed','partial'):return
-  errors=[p.get('error') or '部分数据未完成' for p in plans if p.get('status')!='succeeded']
+  errors=[p.get('error') or '部分数据未完成' for p in plans if p.get('status') not in ('succeeded','skipped')]
   with Session.begin() as db:
    j=db.get(Run,rid);j.status='failed' if errors else 'partial' if r.warning and r.kind=='advertising' else 'succeeded';j.error='；'.join(dict.fromkeys(errors))[:2000] or None;j.finished_at=now()
    c=db.get(Config,(r.store,r.kind),with_for_update=True)
    if not c:c=Config(store=r.store,kind=r.kind,days=r.days,interval_minutes=1440,enabled=False,revision=0,updated_by=r.actor);db.add(c);db.flush()
    c.error=j.error
    if not errors:c.watermark=max(c.watermark or r.end_at,r.end_at);c.last_success_at=j.finished_at
-   if r.kind=='advertising':ads_schedule.finish(db,c,r,plans,j.finished_at,not errors)
+   if r.kind=='advertising':ads_schedule.finish(db,c,r,enabled_plans,j.finished_at,not errors)
  except Exception as e:
   from .ads_client import AdsError
   from .sta_amazon import StaError

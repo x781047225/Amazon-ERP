@@ -135,3 +135,14 @@ def test_recent_periods_use_connected_history_before_the_period():
         assert not b.sales(db,row,jobs,AT,[0]*5)['values']['7']['complete']
         jobs=[job(40,0.8,'history')]
         assert not b.sales(db,row,jobs,AT,[0]*5)['values']['yesterday']['complete']
+
+
+@pytest.mark.parametrize('market',['BE','IE'])
+def test_site_quote_without_price_attribute_enables_pricing(market):
+    d=quotation_only()
+    d['attributes'].pop('purchasable_offer')
+    d['offers'][1]['marketplaceId']=MARKETS[market]
+    p=b.pricing(SimpleNamespace(marketplace=market,attributes=d['attributes'],listing_data=d,synced_at=AT))
+    assert p['editable'] and p['price']=='11.49' and p['currency']=='EUR'
+    d['offers'].append(d['offers'][1].copy())
+    assert not b.pricing(SimpleNamespace(marketplace=market,attributes=d['attributes'],listing_data=d,synced_at=AT))['editable']

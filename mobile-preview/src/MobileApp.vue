@@ -1,11 +1,13 @@
 <script setup>
 import {ref, watch, onMounted, onBeforeUnmount} from 'vue'
+import {forgetView} from './mobileResume.js'
 import {mobileApi} from './mobileApi.js'
 import Icon from './Icon.vue'
 import BusinessApp from './BusinessApp.vue'
 import './live.css'
 const user = ref(null), ready = ref(false), busy = ref(false), error = ref('')
 watch(user,v=>document.body.classList.toggle('business-active',!!v))
+const startupError=ref('')
 const updateReady=ref(false)
 function updateAvailable(){updateReady.value=true}
 function updateApp(){if(document.querySelector('[role=dialog]'))return;window.dispatchEvent(new Event('mobile:apply-update'))}
@@ -18,11 +20,24 @@ function clearSession(message = '') {
   user.value = null; password.value = ''
   error.value = message
 }
-function expired() { clearSession('登录已过期，请重新登录。') }
+let checkingSession=false,lastCheck=-Infinity
+async function expired(){
+ if(!user.value||checkingSession||performance.now()-lastCheck<3000)return
+ checkingSession=true
+ lastCheck=performance.now()
+ const requestGeneration=generation
+ try{
+  await mobileApi('/auth/me')
+ }catch(e){
+  if(e.status===401&&requestGeneration===generation)clearSession('登录已过期，请重新登录。')
+ }finally{
+  checkingSession=false
+ }
+}
 async function restore() {
-  ready.value = false; error.value = ''
+  ready.value = false; error.value = ''; startupError.value=''
   try { user.value = await mobileApi('/auth/me'); generation++ }
-  catch (e) { clearSession(e.status === 401 ? '' : e.message) }
+  catch (e) { if(e.status===401)clearSession();else startupError.value=e.message }
   finally { ready.value = true }
 }
 async function login() {
@@ -39,7 +54,7 @@ async function login() {
 async function logout() {
   if (busy.value) return
   busy.value = true; error.value = ''
-  try { await mobileApi('/auth/logout', {}); clearSession(); remember.value = false }
+  try { const id=user.value?.id; await mobileApi('/auth/logout', {}); forgetView(id,sessionStorage,localStorage); clearSession(); remember.value = false }
   catch (e) { error.value = e.message }
   finally { busy.value = false }
 }
@@ -54,6 +69,9 @@ onBeforeUnmount(() => {document.body.classList.remove('business-active');window.
   <aside class="mobile-auth-intro"><div class="mobile-brand"><span>RICH</span> RICH ERP</div><h1>随时掌握经营，<br>从这里开始。</h1><p>掌上工作台 · 移动端</p><div class="mobile-auth-intro-bottom">账号权限与 ERP 同步<br>操作留痕，来源可查</div></aside>
   <main class="mobile-auth-panel">
     <div v-if="!ready" class="mobile-session-loading" role="status"><span class="mobile-brand-mark">RICH</span><p>正在检查登录状态…</p></div>
+    <div v-else-if="startupError" class="mobile-session-loading" role="alert">
+      <p>{{startupError}}</p><button class="mobile-primary" @click="restore">重试连接</button>
+    </div>
     <template v-else-if="!user">
       <header class="mobile-login-heading"><span class="mobile-brand-mark">RICH</span><span class="mobile-platform">移动端</span><h2>欢迎回来</h2><p>登录你的 ERP 账号</p></header>
       <form class="mobile-login-form" @submit.prevent="login" :aria-busy="busy">

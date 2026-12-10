@@ -4,7 +4,7 @@ export function handoffAdEdit(type,job,{close,notify,track}){
  if(!job?.id)throw new Error('未收到任务确认，请重试')
  if(['failed','rejected'].includes(job.status))throw new Error(job.message||'提交失败，请重试')
  close()
- notify('已提交，后台执行中')
+ notify?.('已提交，后台执行中')
  track(job)
  return true
 }

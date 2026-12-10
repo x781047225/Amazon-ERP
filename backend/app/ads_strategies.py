@@ -8,6 +8,7 @@ from pydantic import BaseModel,ConfigDict,Field,model_validator,field_validator
 from sqlalchemy import select,text,func
 from .models import AdsEntity,AdsProfile,AdsChange,now
 from .ads_strategy_models import AdsStrategy,AdsStrategyBinding
+from .ads_profile_policy import disabled_ads_profile_ids
 from .advertising import router,profile_checked
 from .auth import require_admin,principal,allowed_stores
 from .db import Session
@@ -31,7 +32,7 @@ class Window(Strict):
     weekdays:list[int]=Field(default_factory=lambda:list(range(7)),min_length=1,max_length=7)
     dates:list[date]=Field(default_factory=list,max_length=366)
     state:Literal['ENABLED','PAUSED']='ENABLED'
-    budget_operator:Literal['lt','gt']|None=None
+    budget_operator:Literal['lt','le','eq','ge','gt']|None=None
     budget_amount:float|None=Field(default=None,ge=0,le=1000000)
     percent:float=Field(default=0,ge=-99,le=900)
     minimum:float|None=Field(default=None,gt=0,le=10000)
@@ -113,7 +114,7 @@ def strategies(profile_id:str='',campaign_id:str='',adgroup_id:str=''):
     with Session() as db:
         if profile_id:profile_checked(db,profile_id)
         allowed=list(db.scalars(select(AdsProfile.id).where(AdsProfile.account.in_(allowed_stores()))))
-        q=select(AdsStrategyBinding).where(AdsStrategyBinding.profile_id.in_(allowed))
+        q=select(AdsStrategyBinding).where(AdsStrategyBinding.profile_id.in_(allowed),AdsStrategyBinding.profile_id.not_in(disabled_ads_profile_ids()))
         if profile_id:q=q.where(AdsStrategyBinding.profile_id==profile_id)
         if campaign_id:q=q.where(AdsStrategyBinding.campaign_id==campaign_id)
         if adgroup_id:

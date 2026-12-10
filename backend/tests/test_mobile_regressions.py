@@ -45,3 +45,15 @@ def test_mobile_stale_bid_is_queued_and_reconciled_with_audit(monkeypatch,new_bi
         change=db.get(AdsChange,child['id'])
         assert change.before['_source']=='mobile'
         assert db.get(AdsEntity,(child['profile_id'],'keyword','0')).data['bid']==new_bid
+
+
+def test_today_and_yesterday_are_grouped_by_local_hour(monkeypatch):
+    monkeypatch.setattr(mobile,'now',lambda:datetime(2026,12,10,9,30,tzinfo=timezone.utc))
+    order(market='DE',stamp='2026-12-10T08:15:00+00:00',units=3)
+    order(market='DE',stamp='2026-12-09T08:15:00+00:00',units=4)
+    args={'stores':'DemoStoreA','markets':'DE','period':'today','include_ranking':'false','include_hourly':'true'}
+    today=client.get('/api/mobile/sales',params=args).json()['hourly']
+    yesterday=client.get('/api/mobile/sales',params={**args,'comparison':'previous'}).json()['hourly']
+    assert len(today)==len(yesterday)==24
+    assert today[9]['units']==3 and yesterday[9]['units']==4
+    assert today[11]['units'] is None and yesterday[11]['units']==0

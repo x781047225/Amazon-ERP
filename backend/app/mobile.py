@@ -53,9 +53,9 @@ def options():
     return {'stores':allowed_stores(), 'markets':list(MARKETS)}
 
 @router.get('/sales')
-def sales(stores:str='', markets:str='', period:Literal['today','yesterday','7','14','30','month','last_month','custom']='today', start:date|None=None, end:date|None=None, currency:Literal['GBP','EUR','CNY','USD']='GBP',comparison:Literal['current','previous','year']='current',include_ranking:bool=True,ranking_limit:int|None=Query(None,ge=1,le=100),ranking_metric:Literal['units','orders','sales']='units'):
+def sales(stores:str='', markets:str='', period:Literal['today','yesterday','7','14','30','month','last_month','custom']='today', start:date|None=None, end:date|None=None, currency:Literal['GBP','EUR','CNY','USD']='GBP',comparison:Literal['current','previous','year']='current',include_ranking:bool=True,ranking_limit:int|None=Query(None,ge=1,le=100),ranking_metric:Literal['units','orders','sales']='units',include_hourly:bool=False):
     from .mobile_home import sales_projection
-    return sales_projection(stores,markets,period,start,end,currency,comparison,include_ranking=include_ranking,ranking_limit=ranking_limit,ranking_metric=ranking_metric)
+    return sales_projection(stores,markets,period,start,end,currency,comparison,include_ranking=include_ranking,ranking_limit=ranking_limit,ranking_metric=ranking_metric,include_hourly=include_hourly)
 
 @router.get('/statistics')
 def statistics(stores:str='', markets:str='', period:Literal['today','yesterday','7','14','30','month','last_month','custom']='today', start:date|None=None, end:date|None=None, currency:Literal['GBP','EUR','CNY','USD']='GBP', q:str='', asin:str='', page:int=Query(1,ge=1), page_size:int=Query(20,ge=1,le=100)):

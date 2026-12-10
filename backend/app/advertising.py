@@ -12,6 +12,7 @@ from .db import Session
 from .models import AdsProfile,AdsEntity,AdsSync,AdsDay,now
 from .ads_client import Client,AdsError
 from .amazon import redis
+from .ads_profile_policy import DISABLED_KEY,disabled_ads_profile_ids
 router=APIRouter(prefix='/api/advertising',dependencies=[Depends(require_advertising_access)])
 IDS={'campaign':'campaignId','adgroup':'adGroupId','ad':'adId','keyword':'keywordId','target':'targetId','negative_keyword':'keywordId','negative_target':'targetId'}
 REPORTS={'campaign':('spCampaigns','campaign',['campaignId','topOfSearchImpressionShare']),'adgroup':('spCampaigns','adGroup',['adGroupId']),'ad':('spAdvertisedProduct','advertiser',['campaignId','adGroupId','adId','advertisedSku','advertisedAsin'])}
@@ -28,9 +29,9 @@ def save_profile(profile,account):
  if account not in names():raise AdsError('店铺授权不存在')
  if not all(profile.get(k) for k in ('profileId','countryCode','currencyCode','timezone')):raise AdsError('广告账户资料不完整')
  with Session.begin() as db:
-  existing=db.get(AdsProfile,str(profile['profileId']))
+  existing=db.get(AdsProfile,str(profile['profileId']),with_for_update=True)
   if existing and existing.account!=account:raise AdsError('广告账户已关联其他店铺，不能覆盖')
-  p=AdsProfile(id=str(profile['profileId']),account=account,country=profile['countryCode'],currency=profile['currencyCode'],timezone=profile['timezone'],data=profile,synced_at=now());db.merge(p)
+  p=AdsProfile(id=str(profile['profileId']),account=account,country=profile['countryCode'],currency=profile['currencyCode'],timezone=profile['timezone'],data={**profile,DISABLED_KEY:bool(existing and existing.data.get(DISABLED_KEY))},synced_at=now());db.merge(p)
  return p.id
 
 def save_entities(profile,kind,rows,started=None):
@@ -49,6 +50,7 @@ def save_entities(profile,kind,rows,started=None):
  return len(values)
 
 def create_job(profile,start,end,daily=False,job_id=None,reports_only=False,automatic=False):
+ if str(profile) in disabled_ads_profile_ids():raise HTTPException(404,'该广告账户已在 ERP 停用')
  valid_dates(start,end)
  with Session.begin() as db:
   if not db.get(AdsProfile,profile):raise HTTPException(404,'广告账户尚未配置')
@@ -71,6 +73,9 @@ def patch_job(jid,**kw):
   j.updated_at=now()
 
 def run_step(jid):
+ with Session() as db:
+  job=db.get(AdsSync,jid)
+  if not job or job.profile_id in disabled_ads_profile_ids():return
  lock=redis.lock('erp:ads:'+jid,timeout=900,blocking_timeout=0)
  if not lock.acquire(blocking=False):return
  c=None
@@ -137,6 +142,7 @@ def metrics(rows,level):
 def empty_metrics():return ratios({'impressions':0,'clicks':0,'cost':0,'purchases':0,'sales':0,'top_share':None})
 
 def profile_checked(db,profile):
+ if str(profile) in disabled_ads_profile_ids():raise HTTPException(404,'该广告账户已在 ERP 停用')
  p=db.get(AdsProfile,profile)
  if not p or p.account not in allowed_stores():raise HTTPException(404,'广告账户不存在')
  return p
@@ -146,7 +152,7 @@ def profile_metadata(p):
 
 @router.get('/profiles')
 def profiles():
- with Session() as db:return {'profiles':[{'id':p.id,'account':p.account,'country':p.country,'currency':p.currency,'timezone':p.timezone,**profile_metadata(p)} for p in db.scalars(select(AdsProfile).where(AdsProfile.account.in_(allowed_stores())).order_by((AdsProfile.country!='FR'),AdsProfile.country))],'start':defaults()[0],'end':defaults()[1]}
+ with Session() as db:return {'profiles':[{'id':p.id,'account':p.account,'country':p.country,'currency':p.currency,'timezone':p.timezone,**profile_metadata(p)} for p in db.scalars(select(AdsProfile).where(AdsProfile.account.in_(allowed_stores()),AdsProfile.id.not_in(disabled_ads_profile_ids())).order_by((AdsProfile.country!='FR'),AdsProfile.country))],'start':defaults()[0],'end':defaults()[1]}
 class SyncBody(BaseModel):
  profile_id:str
  start:date

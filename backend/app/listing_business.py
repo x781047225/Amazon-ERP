@@ -50,7 +50,8 @@ def pricing(row,at=None):
     # A missing base is editable using the current quote; ambiguous/malformed schedules stay locked.
     base_editable=(len(bases)==1 and bases[0].get('value_with_tax') is not None and not bases[0].get('start_at') and not bases[0].get('end_at')) or (not offer.get('our_price') and fallback)
     promo_editable=not offer.get('discounted_price') or (len(promos)==1 and promos[0].get('value_with_tax') is not None and parse_dt(promos[0].get('start_at')) and parse_dt(promos[0].get('end_at')))
-    editable=bool(len(offers)==1 and base_editable and promo_editable and currency)
+    offer_is_identified=len(offers)==1 or (not offers and fallback and row.marketplace in ('BE','IE') and currency=='EUR')
+    editable=bool(offer_is_identified and base_editable and promo_editable and currency)
     # Include the fallback quote in concurrency checks only when it is the displayed source.
     fingerprint_data={'attributes':offers,'current_quotes':quotes} if fallback else offers
     fingerprint=hashlib.sha256(json.dumps(fingerprint_data,sort_keys=True).encode()).hexdigest()

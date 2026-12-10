@@ -36,3 +36,16 @@ test('live task amounts replace stale card values, including already-current bid
  assert.equal(entry.before,.4);assert.equal(entry.after,.4);assert.equal(state.value(stale,'bid','UK'),.4)
  assert.match(entry.message,/无须修改/);assert.equal(state.blocked(stale,'bid','UK'),false)
 })
+
+test('placement rows sharing a campaign ID have independent pending and settled values',()=>{
+ const edits=createAdAdjustments()
+ const row={id:'campaign',kind:'campaign',profile_id:'profile',adjustment:200}
+ const product={...row,placement_field:'placementProduct'}
+ const rest={...row,placement_field:'placementRest'}
+ const key=edits.start(product,'placement','profile',200,250,{id:'job'})
+ assert.equal(edits.blocked(product,'placement','profile'),true)
+ assert.equal(edits.get(rest,'placement','profile'),undefined)
+ edits.settle(key,'job',{status:'succeeded',items:[{kind:'campaign',profile_id:'profile',entity_id:'campaign',status:'succeeded',changes:{placementProduct:250}}]})
+ assert.equal(edits.value(product,'placement','profile'),250)
+ assert.equal(edits.value(rest,'placement','profile'),200)
+})

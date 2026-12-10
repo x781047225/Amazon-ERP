@@ -74,6 +74,7 @@ def test_shortages_list_all_products_and_warehouses_atomically():
  w,p=setup()
  with Session.begin() as db:
   x=LocalProduct(code='GM-Second',name='Second');db.add(x);db.flush();p2=x.id
+ listing(p);listing(p2,sku='DISPATCH-SECOND-TEST')
  o=create([plan(w,p,12),plan(w,p2,8)])[0]
  r=purchase('/orders/batch',{**batch(o,'dispatch'),'lock_inventory':True})
  assert r.status_code==409 and 'GM-Cup-6P' in r.text and 'GM-Second' in r.text
@@ -92,7 +93,10 @@ def test_unlocked_confirm_disabled_manual_checks_and_permissions(monkeypatch):
 
 def test_delete_remote_success_restores_once_same_lots_cost_and_leaves_unlocked(monkeypatch):
  pk,sid=prepared();calls=amazon(monkeypatch);assert dispatch(pk,sid).status_code==200
- with Session.begin() as db:db.add(Shipment(store='DemoStoreA',shipment_id='FBA123',status='WORKING'))
+ with Session.begin() as db:
+  shipment=db.scalar(select(Shipment).where(Shipment.store=='DemoStoreA',Shipment.shipment_id=='FBA123'))
+  assert shipment is not None
+  shipment.status='WORKING'
  assert action(sid,'cancel').status_code==200
  with Session() as db:assert db.scalar(select(StockLot)).quantity==0
  worker.run(sid);assert task(sid)['status']=='cancelled'

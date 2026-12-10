@@ -15,7 +15,7 @@ MENU={
  'advertising':('广告活动',{'ad':'广告','target':'投放','negative':'否定投放','search':'搜索词','logs':'操作记录'}),
  'users':('用户管理',{'users':'用户管理','roles':'角色管理','mcp':'MCP'}),
  'logistics':('物流中心',{'channels':'物流渠道','settlements':'结算中心','invoice':'发票中心','declaration':'报关单'}),
- 'settings':('设置',{'warehouses':'仓库管理','stores':'店铺授权管理','addresses':'地址管理','profiles':'合规信息','clearance':'清关编码','declaration':'报关编码','sync-data':'同步数据','ads-queue':'广告消息队列','mail':'绩效邮件','mcp-functions':'MCP功能'})}
+ 'settings':('设置',{'warehouses':'仓库管理','stores':'店铺授权管理','addresses':'地址管理','profiles':'合规信息','clearance':'清关编码','declaration':'报关编码','sync-data':'同步数据','ads-queue':'广告消息队列','mail':'绩效邮件','mcp-functions':'MCP功能','ads-accounts':'广告账户'})}
 CATALOG=[{'key':key,'menu':label,'tab':'菜单','parent':None} for key,(label,tabs) in MENU.items()]
 for key,(label,tabs) in MENU.items():CATALOG.extend({'key':key+'.'+t,'menu':label,'tab':name,'parent':key} for t,name in tabs.items())
 # Keep persisted grants/API guards stable while moving code catalogues in the UI.
@@ -98,7 +98,7 @@ def route_keys(path,query,body,method):
  if path.startswith('/api/logistics/'):
   leaf=path.split('/')[3]
   if leaf in ('options','channels'):return ['logistics.channels'] if not read else ['logistics.channels','logistics.settlements','logistics.invoice','logistics.declaration']
-  if leaf in ('shipments','shipment','settlements'):return ['logistics.settlements']
+  if leaf in ('shipments','shipment','settlements','freight-statistics'):return ['logistics.settlements']
   if leaf=='status':return ['fba.list']
   if leaf in ('templates','documents'):
    kind=body.get('kind') or query.get('kind')

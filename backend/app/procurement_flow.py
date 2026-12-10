@@ -4,7 +4,7 @@ from io import BytesIO
 from datetime import date,datetime
 from decimal import Decimal,InvalidOperation
 from uuid import UUID,uuid4
-from typing import Literal
+from typing import Annotated,Literal
 from fastapi import APIRouter,HTTPException
 from pydantic import Field,StrictInt
 from sqlalchemy import select
@@ -96,14 +96,18 @@ def preview_dispatch(b:FlowSelection):
   rows,_=dispatch_rows(db,b)
   from .procurement_links import listing_refs
   from .products import product_images
-  refs=listing_refs(db,[(r['product_id'],r['store']) for r in rows])
+  stores=allowed_stores()
+  refs=listing_refs(db,[(r['product_id'],store) for r in rows for store in ([r['store']] if r['fixed_store'] else stores)])
   images=product_images(db,[db.get(Product,r['product_id']) for r in rows])
-  for r in rows:r.update(listings=refs.get((r['product_id'],r['store']),[]),image_url=images.get(r['product_id']))
+  for r in rows:
+   candidates=[item for store in ([r['store']] if r['fixed_store'] else stores) for item in refs.get((r['product_id'],store),[]) if item['sku'].strip()]
+   r.update(listings=candidates,image_url=images.get(r['product_id']))
   return {'rows':[{k:v for k,v in r.items() if k!='sources'} for r in rows]}
 class Distribution(Body):
  key:str
  store:str=Field(min_length=1,max_length=40)
  quantities:dict[str,StrictInt]=Field(strict=True)
+ listing_ids:dict[Literal['UK','DE'],Annotated[StrictInt,Field(gt=0)]]=Field(default_factory=dict)
 class Dispatch(FlowSelection):
  request_id:UUID
  lock_inventory:bool=Field(default=False,strict=True)
@@ -118,6 +122,8 @@ def checked_quantities(values,limit):
 @router.post('/dispatch')
 def dispatch(b:Dispatch):
  require_admin();payload=b.model_dump(mode='json')
+ for saved_row in payload['rows']:
+  if not saved_row['listing_ids']:saved_row.pop('listing_ids')
  with Session.begin() as db:
   shipping_lock(db)
   prior=db.scalar(select(AccessAudit).where(AccessAudit.action=='purchase_dispatch',AccessAudit.target==str(b.request_id)))
@@ -142,7 +148,7 @@ def dispatch(b:Dispatch):
     if not n:continue
     country,channel=route.split('_');key=(r.store,country,channel,row['warehouse_id'])
     g=groups.setdefault(key,{'items':[],'allocations':[],'order_numbers':[],'plan_numbers':[]})
-    g['items'].append(item_snapshot(db,row['product_id'],n,r.store,country,auto=True));remaining=n
+    g['items'].append(item_snapshot(db,row['product_id'],n,r.store,country,listing_id=r.listing_ids.get(country),require_sku=True));remaining=n
     for src in sources:
      take=min(remaining,src['remaining'])
      if not take:continue
@@ -182,7 +188,7 @@ class NewLine(Body):
 class NewDocument(Body):
  history:HistoryCreate|None=None
  request_id:UUID
- rows:list[NewLine]=Field(min_length=1,max_length=200)
+ rows:list[NewLine]=Field(min_length=1)
 
 def validate_new(db,rows):
  resolved=[]
@@ -221,7 +227,7 @@ def create_order(b:NewDocument):
  with Session.begin() as db:
   shipping_lock(db);rows=validate_new(db,b.rows);return create_documents(db,rows,b.request_id,'manual',b.history)
 class DeleteDocument(Body):
- items:list[PlanVersion]=Field(min_length=1,max_length=1000)
+ items:list[PlanVersion]=Field(min_length=1)
 @router.post('/orders/{pk}/delete')
 def delete_document(pk:int,b:DeleteDocument):
  require_admin()
@@ -261,12 +267,12 @@ def import_template():
  require_admin()
  from openpyxl import Workbook
  from openpyxl.styles import Font,PatternFill
- wb=Workbook();ws=wb.active;ws.title='采购单';ws.append(HEADERS);ws.freeze_panes='A2';ws.auto_filter.ref='A1:N201'
+ wb=Workbook();ws=wb.active;ws.title='采购单';ws.append(HEADERS);ws.freeze_panes='A2';ws.auto_filter.ref='A1:N1'
  for cell in ws[1]:cell.font=Font(bold=True,color='FFFFFF');cell.fill=PatternFill('solid',fgColor='237863')
  from openpyxl.utils import get_column_letter
  for n in range(1,15):ws.column_dimensions[get_column_letter(n)].width=24 if n in (1,2,11,12) else 16
- for row in ws.iter_rows(min_row=2,max_row=201,min_col=11,max_col=11):row[0].number_format='yyyy-mm-dd'
- notes=wb.create_sheet('填写说明');notes.append(['必填：标品编码、仓库、采购数量、预计到货时间。最多200行。'])
+ ws.column_dimensions['K'].number_format='yyyy-mm-dd'
+ notes=wb.create_sheet('填写说明');notes.append(['必填：标品编码、仓库、采购数量、预计到货时间。'])
  notes.append(['店铺与六渠道可留空，生成发货计划时必须补全店铺和至少一个渠道。渠道合计不得超过采购数量。'])
  notes.append(['供应商、采购单价可留空：读取商品中心；未维护时分别为未填写、0，可在导入后编辑。其他费用默认0。'])
  notes.append(['同供应商、同预计到货日期生成一张采购单；不要填写公式。日期示例：2026-11-20。'])
@@ -282,11 +288,12 @@ def parse_orders(db,b):
  try:
   if '采购单' not in wb.sheetnames:raise HTTPException(422,'请使用采购单导入模板')
   ws=wb['采购单']
-  if ws.max_row>201 or ws.max_column>14:raise HTTPException(422,'最多200行，请保留模板14列')
-  data=list(ws.iter_rows(max_row=min(ws.max_row,201),max_col=14))
-  if not data or [c.value for c in data[0]]!=HEADERS:raise HTTPException(422,'列头不一致，请使用采购单模板')
+  if ws.max_column is not None and ws.max_column>14:raise HTTPException(422,'请保留模板14列')
+  data=ws.iter_rows(max_col=14)
+  header=next(data,())
+  if [c.value for c in header]!=HEADERS:raise HTTPException(422,'列头不一致，请使用采购单模板')
   rows=[];errors=[]
-  for n,cells in enumerate(data[1:],2):
+  for n,cells in enumerate(data,2):
    values=[c.value for c in cells]
    if all(v is None or v=='' for v in values):continue
    try:

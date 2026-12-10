@@ -122,7 +122,9 @@ def products(q:str='',supplier:str='',archived:bool=False,unlinked:bool=False,re
   total=db.scalar(select(func.count()).select_from(Product).where(*conditions))
   rows=db.execute(select(Product,func.coalesce(links.c.n,0)).outerjoin(links,links.c.product_id==Product.id).where(*conditions).order_by(Product.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
   images=product_images(db,[p for p,n in rows]);creators=product_creators(db,[p for p,n in rows])
-  return {'rows':[dict(data(p),created_by=creators.get(p.id,''),linked_count=n,image_url=images.get(p.id)) for p,n in rows],'total':total,'active_count':db.scalar(select(func.count()).select_from(Product).where(Product.archived==0)),'unlinked_listings':db.scalar(select(func.count()).select_from(Listing).where(~exists(select(ProductLink.listing_pk).where(ProductLink.listing_pk==Listing.id))))}
+  from .freight_statistics import freight_averages
+  average=freight_averages(db,{p.id for p,_ in rows})
+  return {'rows':[dict(data(p),created_by=creators.get(p.id,''),linked_count=n,image_url=images.get(p.id),actual_freight=average.get(p.id,[])) for p,n in rows],'total':total,'active_count':db.scalar(select(func.count()).select_from(Product).where(Product.archived==0)),'unlinked_listings':db.scalar(select(func.count()).select_from(Listing).where(~exists(select(ProductLink.listing_pk).where(ProductLink.listing_pk==Listing.id))))}
 @router.get('/options')
 def options():
  with Session() as db:

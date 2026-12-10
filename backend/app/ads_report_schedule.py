@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, time, timezone
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from .models import AdsProfile
+from .ads_profile_policy import disabled_ads_profile_ids
 
 TIERS = {'recent': 8, 'daily': 14, 'weekly': 60}
 NOTE = '初始化成功后自动执行：每6小时更新最近7个完整站点日＋当天；每天06:00复核最近14天，每周一06:00复核最近60天。同一时段合并为较大范围，按各广告账户当地时间执行。'
@@ -37,7 +38,7 @@ def due_tiers(policy, profile, at):
 def next_due(db, config, at):
     if not config.enabled or not (config.ads_policy or {}).get('initialized'):
         return None
-    profiles = list(db.scalars(select(AdsProfile).where(AdsProfile.account == config.store)))
+    profiles = list(db.scalars(select(AdsProfile).where(AdsProfile.account == config.store, AdsProfile.id.not_in(disabled_ads_profile_ids()))))
     if not profiles:
         return at + timedelta(hours=1)
     if any(due_tiers(config.ads_policy, p, at) for p in profiles):
@@ -84,7 +85,7 @@ def finish(db, config, run, plans, at, success):
         config.next_run_at = next_due(db, config, at) if success else (at + timedelta(hours=1) if config.enabled else None)
 
 def describe(db, config, store, at):
-    profiles = list(db.scalars(select(AdsProfile).where(AdsProfile.account == store).order_by(AdsProfile.country)))
+    profiles = list(db.scalars(select(AdsProfile).where(AdsProfile.account == store, AdsProfile.id.not_in(disabled_ads_profile_ids())).order_by(AdsProfile.country)))
     policy = config.ads_policy or {} if config else {}
     return {'initialized': bool(policy.get('initialized')), 'note': NOTE,
             'profiles': [{'country': p.country, 'timezone': p.timezone,

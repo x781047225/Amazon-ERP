@@ -10,6 +10,19 @@ from .mobile import scope,window,ZONES
 from . import exchange_rates
 
 
+def price_rows(db,listings):
+    from .listing_price_state import ACTIVE,display_pricing,latest_submissions,state
+    ids=[listing.id for listing in listings]
+    active=latest_submissions(db,ids,ACTIVE)
+    completed=latest_submissions(db,ids,('accepted','verified'))
+    return [
+        {'id':listing.id,'store':listing.store,'sku':listing.sku,
+         'pricing':display_pricing(listing,completed.get(listing.id)),
+         'pending_price':state(listing,active.get(listing.id))}
+        for listing in listings
+    ]
+
+
 def detail_projection(asin,market,stores,period,start,end,page,page_size,currency):
     shops,_=scope(stores,market)
     a,b=window(period,market,start,end); zone=ZoneInfo(ZONES.get(market,'UTC'))
@@ -47,8 +60,12 @@ def detail_projection(asin,market,stores,period,start,end,page,page_size,currenc
             o=group[0][0];orders.append({'id':o.id,'order_id':o.order_id,'store':o.store,'status':o.status,'purchased_at':o.purchased_at,**total(group)})
         orders.sort(key=lambda o:(o['purchased_at'],o['id']),reverse=True)
         listings=list(db.scalars(select(Listing).where(Listing.store.in_(shops),Listing.marketplace==market,Listing.asin==asin).order_by(Listing.id)))
+        from .auth import principal
+        user=principal.get() or {}
+        can_read_prices=user.get('is_admin') or 'listing.view' in user.get('permissions',[])
+        identity_listings=price_rows(db,listings) if can_read_prices else [{'id':l.id,'store':l.store,'sku':l.sku} for l in listings]
         summary={**total(rows),'net_sales':None,'b2b_units':None,'b2b_orders':None}
-        return {'summary':summary,'daily':daily,'trend':trend,'previous':previous,'year':year,'orders':orders[(page-1)*page_size:page*page_size],'total':len(orders),'currency':currency,'start':a,'end':b,'identity':{'asin':asin,'title':next((l.title for l in listings if l.title),None) or (rows[0][1].title if rows else asin),'image_url':next((l.image_url for l in listings if l.image_url),None),'skus':sorted({l.sku for l in listings if l.sku} or {i.sku for o,i in rows if i.sku}),'listings':[{'id':l.id,'store':l.store,'sku':l.sku} for l in listings]},'inventory':inventory(db,listings,fx),'unavailable':['净销售额','B2B销量','B2B订单量','广告/促销订单构成']}
+        return {'summary':summary,'daily':daily,'trend':trend,'previous':previous,'year':year,'orders':orders[(page-1)*page_size:page*page_size],'total':len(orders),'currency':currency,'start':a,'end':b,'identity':{'asin':asin,'title':next((l.title for l in listings if l.title),None) or (rows[0][1].title if rows else asin),'image_url':next((l.image_url for l in listings if l.image_url),None),'skus':sorted({l.sku for l in listings if l.sku} or {i.sku for o,i in rows if i.sku}),'listings':identity_listings},'inventory':inventory(db,listings,fx),'unavailable':['净销售额','B2B销量','B2B订单量','广告/促销订单构成']}
 
 
 def inventory(db,listings,fx):

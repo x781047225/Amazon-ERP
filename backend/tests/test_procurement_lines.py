@@ -1,3 +1,4 @@
+from test_procurement import link_dispatch_markets
 from uuid import uuid4
 from sqlalchemy import select
 from app.db import Session
@@ -39,7 +40,7 @@ def test_plan_line_edit_and_delete_ignore_processed_sibling():
 
 
 def test_plan_line_rejects_foreign_items_incomplete_versions_and_shipping():
- w,p,p2,batch=pair();body=product_request(batch,p);path=f"/plan-batches/{batch['batch_code']}/products/{p}"
+ w,p,p2,batch=pair();link_dispatch_markets(p);body=product_request(batch,p);path=f"/plan-batches/{batch['batch_code']}/products/{p}"
  foreign=product_request(batch,p2)
  assert post(path+'/delete',{'plans':foreign['plans']}).status_code==409
  bad={**body,'items':[{**body['items'][0],'product_id':p2}]}
@@ -70,7 +71,7 @@ def test_order_line_updates_only_target_and_delete_restores_only_its_source():
 
 def test_order_line_received_and_dispatched_guards():
  from test_procurement_flow import new_order
- w,p=setup();a,_=new_order(w,p,store='DemoStoreA',quantities={'UK_air':10})
+ w,p=setup();link_dispatch_markets(p);a,_=new_order(w,p,store='DemoStoreA',quantities={'UK_air':10})
  assert post('/flow/dispatch',preview('orders',[a])).status_code==200
  current=client.get('/api/procurement/orders').json()['rows'][0]
  body={'request_id':str(uuid4()),'revision':current['revision'],'quantity':9,'unit_cost':2,'extra_cost':0}

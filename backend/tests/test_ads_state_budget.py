@@ -16,7 +16,7 @@ def configuration(op='lt',amount=5,state='ENABLED'):
 def objects(op='lt',amount=5,state='ENABLED'):
     return SimpleNamespace(kind='state_budget',enabled=True,deleted=False,config=configuration(op,amount,state)),SimpleNamespace(active=True,field='state',original={'value':'PAUSED'})
 
-@pytest.mark.parametrize('op,budget,expected',[('lt',4.99,True),('lt',5,False),('lt',5.01,False),('gt',5.01,True),('gt',5,False),('gt',4.99,False)])
+@pytest.mark.parametrize('op,budget,expected',[('lt',4.99,True),('lt',5,False),('lt',5.01,False),('gt',5.01,True),('gt',5,False),('gt',4.99,False),('eq',4.99,False),('eq',5,True),('eq',5.01,False),('le',4.99,True),('le',5,True),('le',5.01,False),('ge',4.99,False),('ge',5,True),('ge',5.01,True)])
 @pytest.mark.parametrize('state',['ENABLED','PAUSED'])
 def test_strict_budget_thresholds(op,budget,expected,state):
     t,b=objects(op,state=state)
@@ -54,12 +54,12 @@ class Remote:
         assert kind=='campaign' and set(payload)=={'campaignId','state'}
         self.writes.append(deepcopy(payload));self.remote.update(payload)
 
-def setup(monkeypatch):
+def setup(monkeypatch,operator='lt'):
     seed();Remote.remote={'campaignId':'1','state':'PAUSED','budget':{'budgetType':'DAILY','budget':4}};Remote.writes=[];Remote.reads=0
     def read(*a):Remote.reads+=1;return deepcopy(Remote.remote)
     monkeypatch.setattr(rules,'Client',Remote);monkeypatch.setattr(worker,'Client',Remote)
     monkeypatch.setattr(rules,'remote_one',read);monkeypatch.setattr(worker,'remote_one',read)
-    r=client.post('/api/advertising/strategies',json={'name':'分时状态-预算','country':'FR','kind':'state_budget','config':configuration()},headers=HEAD)
+    r=client.post('/api/advertising/strategies',json={'name':'分时状态-预算','country':'FR','kind':'state_budget','config':configuration(operator)},headers=HEAD)
     assert r.status_code==200,r.text
     tid=r.json()['id']
     options=client.get('/api/advertising/strategy-options',params={'profile_id':PID,'template_id':tid}).json()['rows']
@@ -96,3 +96,17 @@ def test_missing_daily_budget_does_not_write(monkeypatch,budget):
     worker.run_binding(bid,AT)
     assert Remote.writes==[]
     with Session() as db:assert db.get(AdsStrategyBinding,bid).runtime['status']=='waiting'
+
+
+@pytest.mark.parametrize('op,non_matching,label',[('le',5.01,'小于等于'),('ge',4.99,'大于等于')])
+def test_worker_applies_inclusive_budget_and_records_condition(monkeypatch,op,non_matching,label):
+    tid,bid=setup(monkeypatch,op)
+    Remote.remote['budget']['budget']=non_matching
+    worker.run_binding(bid,AT)
+    assert Remote.writes==[]
+    Remote.remote['budget']['budget']=5.00
+    worker.run_binding(bid,AT+timedelta(minutes=1))
+    assert Remote.writes==[{'campaignId':'1','state':'ENABLED'}]
+    with Session() as db:
+        log=db.scalar(select(AdsChange).where(AdsChange.before['_strategy'].astext==tid))
+        assert label+' 5' in log.before['_budget_condition']

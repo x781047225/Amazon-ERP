@@ -1,0 +1,42 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>移动端恢复验证</title>
+<div id="controls"></div><div id="app"></div>
+<script type="module">
+import {createApp,h,ref} from 'vue'
+import App from '../src/MobileApp.vue'
+import '../src/style.css'
+import '../src/mobile-auth.css'
+import {mobileApi} from '../src/mobileApi.js'
+
+const user={id:90101,username:'demo',is_admin:true,stores:['DemoStore'],default_store:'DemoStore'}
+let meStatus=200
+window.fetch=async(path)=>{
+ const url=new URL(path,location.origin)
+ let data={},status=200
+ if(url.pathname==='/api/auth/me'){data=user;status=meStatus}
+ else if(url.pathname==='/api/mobile/options')data={markets:['UK']}
+ else if(url.pathname==='/api/advertising/profiles')data={profiles:[{id:'demo-profile',account:'DemoStore',country:'UK',currency:'GBP',timezone:'Europe/London'}]}
+ else if(url.pathname==='/api/advertising/campaign-current')data={status:'succeeded',rows:[]}
+ else if(url.pathname.includes('/api/advertising/workspace')){
+  const level=url.searchParams.get('level')
+  const base={profile_id:'demo-profile',state:'ENABLED'}
+  const row=level==='campaign'?{...base,id:'campaign',kind:'campaign',name:'示例活动',budget:10}
+   :level==='adgroup'?{...base,id:'group',kind:'adgroup',name:'示例广告组',campaign_id:'campaign',target_count:2}
+   :{...base,id:'keyword',kind:'keyword',name:'示例关键词',bid:.5,campaign_id:'campaign'}
+  const rows=level==='ad'?[{...base,id:'product-ad',kind:'ad',name:'Sample',asin:'B0EXAMPLE1',sku:'TEST-SKU-1',image:'/mobile/icons/rich-180.png',available:0,campaign_id:'campaign'},
+   {...base,id:'missing-ad',kind:'ad',name:'Sample',asin:'B0EXAMPLE2',sku:'TEST-SKU-2',campaign_id:'campaign'}]:[row]
+  data={rows,total:rows.length,metrics_ready:false,trend:[],coverage:{}}
+ }
+ else if(url.pathname==='/api/test-401'){data={detail:'模拟临时拒绝'};status=401}
+ return Response.json(data,{status})
+}
+createApp({setup(){
+ const tested=ref(false)
+ async function simulate(){
+  meStatus=503
+  try{await mobileApi('/test-401')}catch{}
+  tested.value=true
+ }
+ return()=>h('div',[h('button',{onClick:simulate},'模拟短暂会话异常'),tested.value?h('span','模拟请求完成'):null])
+}}).mount('#controls')
+createApp(App).mount('#app')
+</script></html>

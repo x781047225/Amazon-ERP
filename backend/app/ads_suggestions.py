@@ -91,9 +91,10 @@ def ensure_bids(body:RefreshBids):
 
 def prefetch_tick():
  from .models import AdsProfile
+ from .ads_profile_policy import disabled_ads_profile_ids
  from datetime import timedelta,datetime
  with Session() as db:
-  for p in db.scalars(select(AdsProfile)):
+  for p in db.scalars(select(AdsProfile).where(AdsProfile.id.not_in(disabled_ads_profile_ids()))):
    cache=cached_suggestions(db,p.id);ids=[]
    for e in db.scalars(select(AdsEntity).where(AdsEntity.profile_id==p.id,AdsEntity.kind=='adgroup',AdsEntity.state!='ARCHIVED').order_by(AdsEntity.entity_id)):
     stamp=cache.get(e.entity_id,{}).get('fetched_at')

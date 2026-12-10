@@ -56,7 +56,13 @@ def listings(q:str='',store:str='',marketplace:str='',sort_period:Literal['today
         query=query.where(*filters).order_by((units.asc() if sort_order=='asc' else units.desc()).nulls_last(),Listing.id).offset((page-1)*page_size).limit(page_size)
         rows=list(db.scalars(query));result=listing_business.enrich(db,rows,[listing_service.summary(r,db.get(ListingDraft,r.id)) for r in rows])
         links={i:{'id':pid,'code':code,'name':name} for i,pid,code,name in db.execute(select(ProductLink.listing_pk,LocalProduct.id,LocalProduct.code,LocalProduct.name).join(LocalProduct,LocalProduct.id==ProductLink.product_id).where(ProductLink.listing_pk.in_([r.id for r in rows])))}
-        for item in result:item['local_product']=links.get(item['id'])
+        from .freight_statistics import freight_averages
+        average=freight_averages(db,{link['id'] for link in links.values()},{row.store for row in rows})
+        for item in result:
+            link=links.get(item['id'])
+            item['local_product']=link
+            item['actual_freight']=[cost for cost in average.get(link['id'],[])
+                                    if cost['store']==item['store'] and cost['marketplace']==item['marketplace']] if link else []
         from .listing_public import decorate
         decorate(rows,result)
         return {'listings':result,'total':total,'sample_count':count,'product_types':list(db.scalars(select(Listing.product_type).distinct())),'stores':allowed_stores(),'markets':list(MARKETS),'page':page,'page_size':page_size,'amazon_writes_enabled':True}

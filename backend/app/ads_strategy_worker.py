@@ -1,5 +1,6 @@
 """Evaluate schedules against immutable baselines; checkpoint every Amazon write."""
 import copy,uuid,math
+from operator import eq,ge,gt,le,lt
 from datetime import datetime,timedelta,date
 from decimal import Decimal,ROUND_HALF_UP
 from zoneinfo import ZoneInfo
@@ -12,8 +13,11 @@ from .ads_workspace import remote_one,equal_value,enrich
 from .ads_controls import campaign_values,campaign_payload
 from .advertising import IDS
 from .ads_strategies import minute
+from .ads_profile_policy import disabled_ads_profile_ids
 
 NO_CHANGE=object()
+BUDGET_OPERATORS={'lt':(lt,'小于'),'le':(le,'小于等于'),'eq':(eq,'等于'),
+                  'ge':(ge,'大于等于'),'gt':(gt,'大于')}
 
 def window_at(config,local):
     current=local.hour*60+local.minute
@@ -70,7 +74,8 @@ def desired(template,binding,profile,at,stock=None,budget=None):
         if not w:return NO_CHANGE,False
         if isinstance(budget,bool) or not isinstance(budget,(int,float,Decimal)) or not math.isfinite(budget) or budget<0:raise ValueError('未取得当前每日预算，本轮不调整')
         amount=Decimal(str(w['budget_amount']));actual=Decimal(str(budget))
-        matched=actual<amount if w['budget_operator']=='lt' else actual>amount
+        compare,_=BUDGET_OPERATORS[w['budget_operator']]
+        matched=compare(actual,amount)
         return w['state'] if matched else NO_CHANGE,False
     value=baseline(c,binding.original['value'])
     if w:
@@ -107,7 +112,7 @@ def _run(identifier,at):
     c=None;change_id=None;remote=None;condition_note=None
     with Session() as db:
         b=db.get(AdsStrategyBinding,identifier)
-        if not b or b.next_at>at:return
+        if not b or b.next_at>at or b.profile_id in disabled_ads_profile_ids():return
         t=db.get(AdsStrategy,b.template_id);p=db.get(AdsProfile,b.profile_id)
         if not t or not p:return
         rt=copy.deepcopy(b.runtime)
@@ -138,7 +143,8 @@ def _run(identifier,at):
             if (remote.get('budget') or {}).get('budgetType')!='DAILY':raise ValueError('未取得每日预算类型，本轮不调整')
             budget=campaign_values(remote).get('dailyBudget')
             rt={**rt,'budget_value':budget,'budget_checked_at':at.isoformat(),'budget_operator':condition['budget_operator'],'budget_amount':condition['budget_amount']}
-            condition_note='每日预算 '+str(budget)+' '+p.currency+'；条件：'+('小于 ' if condition['budget_operator']=='lt' else '大于 ')+str(condition['budget_amount'])
+            _,label=BUDGET_OPERATORS[condition['budget_operator']]
+            condition_note=f"每日预算 {budget} {p.currency}；条件：{label} {condition['budget_amount']}"
         target,rolling=desired(t,b,p,at,stock,budget)
         if condition_note:rt['budget_condition_met']=target is not NO_CHANGE
         if rolling and rt.get('rolled_back'):return
@@ -198,5 +204,5 @@ def _run(identifier,at):
 
 def tick():
     at=now()
-    with Session() as db:ids=list(db.scalars(select(AdsStrategyBinding.id).where(AdsStrategyBinding.next_at<=at,or_(AdsStrategyBinding.active==True,AdsStrategyBinding.runtime['rolled_back'].as_boolean().is_not(True)))))
+    with Session() as db:ids=list(db.scalars(select(AdsStrategyBinding.id).where(AdsStrategyBinding.next_at<=at,AdsStrategyBinding.profile_id.not_in(disabled_ads_profile_ids()),or_(AdsStrategyBinding.active==True,AdsStrategyBinding.runtime['rolled_back'].as_boolean().is_not(True)))))
     for identifier in ids:run_binding(identifier,at)

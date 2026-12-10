@@ -1,5 +1,11 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>移动端回归验证（模拟数据）</title></head><body><div id="mobile-ads-switch"></div><div id="mobile-ads-filters"></div><div id="app"></div><script type="module">
 import {createApp,h,ref} from 'vue'
+import LiveChart from '../src/LiveChart.vue'
+import PriceAdjustmentValue from '../src/PriceAdjustmentValue.vue'
+import CampaignBudget from '../src/CampaignBudget.vue'
+import HourlySalesTrend from '../src/HourlySalesTrend.vue'
+import LivePriceEditor from '../src/LivePriceEditor.vue'
+import {operationFailure} from '../src/operationFeedback.js'
 import DataTrend from '../src/DataTrend.vue'
 import LiveAds from '../src/LiveAds.vue'
 import '../src/style.css'
@@ -7,6 +13,8 @@ import '../src/live.css'
 const points=Array.from({length:7},(_,i)=>({date:`2026-12-0${i+1}`,units:i+1}))
 const user={is_admin:true,stores:['DemoStore'],default_store:'DemoStore'}
 const context={store:'DemoStore',country:'UK',mode:'campaigns'}
+const listing={id:1,sku:'TEST-SKU',pricing:{price:'5.99',currency:'EUR',editable:true}}
+let priceStatus='queued',pauseWorkspace=false
 let actual=.4,job=null,remoteWrites=0
 const requests=ref([]),pending=ref(false),currentWaiting=ref(false)
 let releaseCurrent=null,checkedCurrent=false
@@ -16,14 +24,18 @@ window.fetch=async(path,options={})=>{
  requests.value.push(p)
  let data
  if(p==='/api/advertising/profiles')data={profiles:[{id:'test-profile',account:'DemoStore',country:'UK',currency:'GBP',timezone:'Europe/London'}]}
+ else if(p==='/api/listings/1/price')data={price:'5.99',currency:'EUR',editable:true,fingerprint:'test'}
+ else if(p==='/api/listings/1/price-only/queue')data={id:body.request_id,status:'queued'}
+ else if(p.startsWith('/api/listings/1/price/jobs/'))data={status:priceStatus,pricing:{...listing.pricing,price:'6.00'}}
  else if(p==='/api/advertising/campaign-current'){
   if(!checkedCurrent){currentWaiting.value=true;await new Promise(resolve=>releaseCurrent=resolve);currentWaiting.value=false;checkedCurrent=true}
   const stamp=new Date().toISOString()
   data={status:'succeeded',checked_at:stamp,rows:body.campaign_ids.map(id=>({id,profile_id:'test-profile',state:id==='paused'?'PAUSED':'ENABLED',state_updated_at:stamp,servingStatus:id==='campaign'?'OUT_OF_BUDGET':id==='paused'?'PAUSED':'STATUS_ENABLED',budget:10,spend_date:stamp.slice(0,10),spend_status:'updating',today_spend:id==='campaign'?10:id==='paused'?2:null,spend_updated_at:id==='unknown'?null:stamp}))}
  }else if(p.includes('/workspace')){
+  if(pauseWorkspace)await new Promise(resolve=>setTimeout(resolve,5000))
   const level=url.searchParams.get('level'),base={profile_id:'test-profile',state:'ENABLED',metrics:{clicks:10,cost:2,purchases:1,sales:8,impressions:100,cpc:.2,ctr:10,acos:25},running:true}
   const row=level==='campaign'?{...base,id:'campaign',kind:'campaign',name:'测试广告活动—自动投放—长名称示例',budget:10,state:'PAUSED',state_updated_at:'2026-01-01T00:00:00Z',today_spend:3.5,spend_date:new Date().toISOString().slice(0,10),spend_updated_at:'2026-01-01T00:00:00Z'}:level==='adgroup'?{...base,id:'group',kind:'adgroup',name:'测试广告组',campaign_id:'campaign'}:{...base,id:'keyword',kind:'keyword',name:'测试关键词',bid:job&&!pending.value?actual:.48,campaign_id:'campaign',adgroup_id:'group'}
-  data={rows:level==='campaign'?[row,{...row,id:'paused',name:'测试广告活动—手动投放—长名称示例'},{...row,id:'unknown',name:'花费待同步活动',state:'ENABLED',today_spend:null,spend_updated_at:null}]:[row],total:level==='campaign'?3:1,currency:'GBP',metrics_ready:true,summary:base.metrics,trend:[],coverage:{days:7,expected:7,complete:true}}
+  data={rows:level==='campaign'?[row,{...row,id:'paused',name:'测试广告活动—手动投放—长名称示例'},{...row,id:'unknown',name:'花费待同步活动',state:'ENABLED',today_spend:null,spend_updated_at:null}]:level==='adgroup'?Array.from({length:9},(_,i)=>({...row,id:'group-'+i,name:'测试广告组 '+(i+1)})):[row],total:level==='campaign'?3:1,currency:'GBP',metrics_ready:true,summary:base.metrics,trend:[{date:'2026-12-01',cost:2,clicks:10,acos:25},{date:'2026-12-02',cost:3,clicks:12,acos:30}],coverage:{days:7,expected:7,complete:true}}
  }else if(p==='/api/advertising/edit/bulk-bid-submit'){
   job={id:'test-job',after:body.items[0].changes.bid,before:actual};pending.value=true;data={id:job.id,status:'sending'}
  }else if(p==='/api/advertising/edit/bulk-status/test-job'){
@@ -32,9 +44,18 @@ window.fetch=async(path,options={})=>{
  }else throw new Error('Fixture blocked unexpected request: '+p)
  return new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}})
 }
-createApp({setup(){const ads=ref(false);return()=>h('main',{class:'business-studio',style:'max-width:440px;margin:auto;padding:14px'},[
- h('p','仅模拟数据，不连接后台'),h('button',{onClick:()=>ads.value=!ads.value},ads.value?'查看趋势':'验证竞价'),
- ads.value?h(LiveAds,{user,context,availableMarkets:['UK']}):h('section',{class:'card'},[h('h3','近7天销量'),h(DataTrend,{points,field:'units',unit:'件',localAligned:true})]),
+createApp({setup(){const ads=ref(false),priceEditor=ref(false),adView=ref(null),scroller=ref(null);return()=>h('main',{class:'business-studio',style:'max-width:440px;margin:auto;padding:14px'},[
+ h('p','仅模拟数据，不连接后台'),
+ h('button',{onClick:()=>priceEditor.value=true},'验证调价'),
+ h(PriceAdjustmentValue,{listing,field:'price'}),
+ h('button',{onClick:()=>priceStatus='accepted'},'模拟调价完成'),
+ ads.value?h('button',{onClick:()=>{pauseWorkspace=true;adView.value.back()}},'验证慢请求返回'):null,
+ priceEditor.value?h(LivePriceEditor,{listing,onClose:()=>priceEditor.value=false}):null,
+ operationFailure.value?h('p',{role:'alert'},operationFailure.value):null,h('button',{onClick:()=>ads.value=!ads.value},ads.value?'查看趋势':'验证竞价'),
+ ads.value?h('div',{ref:scroller,class:'test-ad-scroll',style:'height:460px;overflow:auto'},[h(LiveAds,{ref:adView,user,context,availableMarkets:['UK'],scrollContainer:scroller.value})]):h('section',{class:'card'},[h('h3','近7天销量'),
+ h(LiveChart,{currency:'GBP',points:[{date:'2026-12-01',cost:2,clicks:10,acos:25},{date:'2026-12-02',cost:3,clicks:12,acos:30}]}),
+ h(CampaignBudget,{row:{state:'ENABLED',servingStatus:'OUT_OF_BUDGET',budget:10,today_spend:7.21},currency:'GBP'}),
+ h(HourlySalesTrend,{today:Array.from({length:24},(_,hour)=>({hour,units:hour<11?hour:null})),yesterday:Array.from({length:24},(_,hour)=>({hour,units:hour+1})),field:'units',unit:'件'}),h(DataTrend,{points,field:'units',unit:'件',localAligned:true})]),
  currentWaiting.value?h('button',{class:'mobile-primary',onClick:()=>releaseCurrent?.()},'模拟状态更新'):null,
  pending.value?h('button',{class:'mobile-primary',onClick:()=>{if(actual!==job.after)remoteWrites++;actual=job.after;pending.value=false}},'模拟后台完成'):null,
  h('output',{'data-testid':'fixture-status'},`远端写入次数：${remoteWrites}；预览调用次数：${requests.value.filter(x=>x.endsWith('/preview')).length}`)

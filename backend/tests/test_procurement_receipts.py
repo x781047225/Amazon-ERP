@@ -1,3 +1,4 @@
+from test_procurement import link_dispatch_markets
 from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
 import re
@@ -14,7 +15,7 @@ def receipt(rows,quantities):
 def orders():return client.get('/api/procurement/orders').json()['rows']
 
 def test_batch_receipt_partial_full_replay_and_reserved_stock():
- w,p=setup();a=create([plan(w,p,10)])[0][0];b=create([plan(w,p,20)])[0][0]
+ w,p=setup();link_dispatch_markets(p);a=create([plan(w,p,10)])[0][0];b=create([plan(w,p,20)])[0][0]
  assert post('/orders/batch',batch([a,b],'dispatch')).status_code==409
  rows=orders();request=receipt(rows,[5,10])
  response=post('/orders/batch-receive',request);assert response.status_code==200,response.text

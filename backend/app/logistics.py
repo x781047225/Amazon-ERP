@@ -8,7 +8,7 @@ from typing import Literal
 import re,zipfile,base64
 from fastapi import APIRouter,HTTPException,UploadFile,File,Form,Query
 from pydantic import BaseModel,Field,ConfigDict,field_validator
-from sqlalchemy import select,func,text,or_
+from sqlalchemy import select,func,text,or_,cast,Text,Numeric
 from sqlalchemy.orm import defer
 from openpyxl import load_workbook
 from openpyxl.utils.cell import column_index_from_string
@@ -226,7 +226,7 @@ class SettlementBody(Body):
  total_override:Decimal|None=Field(default=None,ge=0,max_digits=16,decimal_places=2)
  note:str=Field(default='',max_length=1000)
 def settlement_json(row):
- return {'duty_fee':'0','extra_product_name_fee':'0',**row.detail,'id':row.id,'store':row.store,'shipment_id':row.shipment_id,'created_at':row.created_at,
+ return {'duty_fee':'0','extra_product_name_fee':'0',**{k:v for k,v in row.detail.items() if k!='freight_basis'},'id':row.id,'store':row.store,'shipment_id':row.shipment_id,'created_at':row.created_at,
          'status':row.status,'actual_charge_weight':str(row.actual_charge_weight) if row.actual_charge_weight is not None else None,
          'created_by':row.actor,'settled_by':row.settled_by,'settled_at':row.settled_at,'revision':row.revision}
 
@@ -254,6 +254,8 @@ def settlement_in_transaction(db,b,pk=None,settle=False):
  boxes_source='manual' if b.boxes is not None else row.detail.get('boxes_source','packing') if row else 'packing'
  detail={**b.model_dump(mode='json',exclude={'revision','actual_charge_weight'}),'channel':channel,'country':'UK' if ctx['country']=='GB' else ctx['country'],
          'weight':ctx['weight'],'boxes':boxes,'boxes_source':boxes_source,'computed_total':str(computed),'total':str(computed if posted or b.total_override is None else b.total_override)}
+ from .freight_statistics import settlement_basis
+ detail['freight_basis']=settlement_basis(db,b.store,b.shipment_id,detail['country'],ctx.get('box_contents'))
  if posted:detail['total_override']=None
  if not row:row=Settlement(store=b.store,shipment_id=b.shipment_id,actor=principal.get()['username']);db.add(row)
  else:row.revision+=1
@@ -276,12 +278,80 @@ def write_settlement(b,pk=None,settle=False):
 def save_settlement(b:SettlementBody,pk:int|None=None):return write_settlement(b,pk)
 @router.post('/settlements/{pk}/settle')
 def settle_settlement(pk:int,b:SettleBody):return write_settlement(b,pk,settle=True)
+SETTLEMENT_QUANTITIES=('boxes','charge_weight','actual_charge_weight')
+SETTLEMENT_AMOUNTS=('surcharge','clearance_fee','declaration_fee','duty_fee',
+                    'extra_product_name_fee','miscellaneous','total')
+
 @router.get('/settlements')
-def settlements(q:str='',page:int=Query(1,ge=1),page_size:int=Query(30,ge=1,le=100)):
+def settlements(q:str='',page:int=Query(1,ge=1),page_size:int=Query(30,ge=1,le=100),
+                store:str='',country:str='',sort_order:Literal['asc','desc']|None=None):
+ detail=Settlement.detail
+ channel=detail['channel']
  with Session() as db:
   cond=[Settlement.store.in_(allowed_stores())]
-  if q:cond.append(or_(Settlement.shipment_id.ilike(pattern(q),escape='\\'),Settlement.detail['channel']['name'].as_string().ilike(pattern(q),escape='\\')))
-  return {'total':db.scalar(select(func.count()).select_from(Settlement).where(*cond)),'rows':[settlement_json(s) for s in db.scalars(select(Settlement).where(*cond).order_by(Settlement.id.desc()).offset((page-1)*page_size).limit(page_size))]}
+  if store:
+   require_store(store)
+   cond.append(Settlement.store==store)
+  if country:
+   destination=func.coalesce(func.nullif(detail['country'].as_string(),''),channel['country'].as_string())
+   country=country.strip().upper()
+   cond.append(destination.in_(('UK','GB')) if country in ('UK','GB') else destination==country)
+  if q.strip():
+   cond.append(or_(Settlement.shipment_id.ilike(pattern(q),escape='\\'),
+                   channel['name'].as_string().ilike(pattern(q),escape='\\')))
+
+  currency=func.nullif(func.upper(func.btrim(channel['currency'].as_string())),'')
+  fields={
+   **{key:cast(func.nullif(detail[key].as_string(),''),Numeric) for key in SETTLEMENT_QUANTITIES if key!='actual_charge_weight'},
+   'actual_charge_weight':Settlement.actual_charge_weight,
+   **{key:cast(func.nullif(detail[key].as_string(),''),Numeric) for key in SETTLEMENT_AMOUNTS},
+  }
+  groups=db.execute(select(currency.label('currency'),func.count().label('count'),
+                           *(func.sum(value).label(key) for key,value in fields.items()))
+                    .where(*cond).group_by(currency).order_by(currency.nulls_last())).mappings().all()
+  total=sum(group['count'] for group in groups)
+  quantities={}
+  for key in SETTLEMENT_QUANTITIES:
+   values=[group[key] for group in groups if group[key] is not None]
+   quantities[key]=str(sum(values)) if values else None
+  amounts=[{'currency':group['currency'],**{key:str(group[key] or 0) for key in SETTLEMENT_AMOUNTS}}
+           for group in groups]
+
+  query=select(Settlement).where(*cond)
+  if sort_order:
+   day=func.nullif(detail['date'].as_string(),'')
+   query=query.order_by((day.asc() if sort_order=='asc' else day.desc()).nulls_last())
+  rows=db.scalars(query.order_by(Settlement.id.desc()).offset((page-1)*page_size).limit(page_size))
+  return {'total':total,'rows':[settlement_json(row) for row in rows],
+          'summary':{**quantities,'amounts':amounts}}
+
+@router.get('/freight-statistics')
+def freight_statistics(q:str='',page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),
+                       store:str='',country:str=''):
+ from .freight_statistics import freight_averages,marketplace
+ from .products import product_images
+ if store:require_store(store)
+ country=marketplace(country.strip().upper())
+ countries=channel_options()['countries']
+ with Session() as db:
+  keyword=q.strip()
+  products=select(LocalProduct)
+  if keyword:
+   products=products.where(or_(LocalProduct.code.ilike(pattern(keyword),escape='\\'),
+                               LocalProduct.name.ilike(pattern(keyword),escape='\\'),
+                               cast(LocalProduct.id,Text)==keyword))
+  averages=freight_averages(db,stores=[store] if store else None)
+  if not averages:return {'rows':[],'total':0,'countries':countries}
+  products=products.where(LocalProduct.id.in_(averages)).order_by(LocalProduct.code,LocalProduct.id)
+  matched=[(p,average) for p in db.scalars(products) for average in averages[p.id]
+           if not country or average['marketplace']==country]
+  visible=matched[(page-1)*page_size:page*page_size]
+  images=product_images(db,list({p.id:p for p,_ in visible}.values())) if visible else {}
+  rows=[{'product_id':p.id,'code':p.code,'name':p.name,'weight_g':p.gross_weight_g,
+         'image_url':images.get(p.id),
+         'dimensions_cm':[p.package_length_cm,p.package_width_cm,p.package_height_cm],**average}
+        for p,average in visible]
+  return {'rows':rows,'total':len(matched),'countries':countries}
 
 def workbook(content):
  try:
