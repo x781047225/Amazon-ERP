@@ -133,3 +133,55 @@ def test_mcp_duty_create_update_and_legacy_request_replay():
   e=db.get(AccessAudit,original['log_id']);e.detail={**e.detail,'request':{k:v for k,v in e.detail['request'].items() if k!='duty_fee'}}
  replay=call(c,'logistics_settlement_create',{'body':old})
  assert replay['log_id']==original['log_id'] and replay['result']==original['result']
+
+
+def test_mcp_boxes_fill_correct_preserve_audit_and_legacy_replay(monkeypatch):
+ from app import logistics
+ original_context=logistics.shipment_context
+ def context(*args,**kwargs):
+  return {**original_context(*args,**kwargs),'boxes':9}
+ monkeypatch.setattr(logistics,'shipment_context',context)
+ c,_,_=setup(['logistics.settlements.operate']);channel=seed();b=body(channel)
+ names={t['name']:t for t in rpc(c,'tools/list')['result']['tools']}
+ assert 'boxes' in str(names['logistics_settlement_create']['inputSchema'])
+ assert 'boxes' in str(names['logistics_settlement_update']['inputSchema'])
+ created=call(c,'logistics_settlement_create',{'body':b});pk=created['settlement_id']
+ assert created['result']['boxes']==9 and created['result']['boxes_source']=='packing'
+ with Session.begin() as db:
+  event=db.get(AccessAudit,created['log_id'])
+  event.detail={**event.detail,'request':{k:v for k,v in event.detail['request'].items() if k!='boxes'}}
+ assert call(c,'logistics_settlement_create',{'body':b})['result']==created['result']
+ update={**b,'request_id':str(uuid4()),'revision':1,'boxes':4,'note':'Correct invoice carton count'}
+ changed=call(c,'logistics_settlement_update',{'id':pk,'body':update})
+ assert changed['before']['boxes']==9 and changed['result']['boxes']==4
+ assert changed['result']['boxes_source']=='manual' and changed['result']['total']==created['result']['total']
+ assert changed['actor']=='member' and changed['created_at'] and changed['source']=='token'
+ assert call(c,'logistics_settlement_update',{'id':pk,'body':update})==changed
+ conflict=call(c,'logistics_settlement_update',{'id':pk,'body':{**update,'boxes':5}},ok=False)
+ assert 'detail' in conflict
+ receipt=call(c,'logistics_settlement_log',{'id':changed['log_id']})
+ assert receipt['before']['boxes']==9 and receipt['result']['boxes']==4
+ logs=call(c,'logistics_settlement_logs',{'entity_id':pk})['rows']
+ assert logs[0]['before']['boxes']==9 and logs[0]['after']['boxes']==4
+ assert {'field':'箱数','before':9,'after':4} in logs[0]['changes']
+ for extra in ({},{'boxes':None}):
+  detail=call(c,'logistics_settlement_detail',{'id':pk})
+  saved=call(c,'logistics_settlement_update',{'id':pk,'body':{**b,'request_id':str(uuid4()),'revision':detail['revision'],**extra}})
+  assert saved['result']['boxes']==4 and saved['result']['boxes_source']=='manual'
+ with Session.begin() as db:
+  row=db.get(LogisticsSettlement,pk);row.status='settled';row.actual_charge_weight=25;row.settled_by='original'
+ detail=call(c,'logistics_settlement_detail',{'id':pk})
+ saved=call(c,'logistics_settlement_update',{'id':pk,'body':{**b,'request_id':str(uuid4()),'revision':detail['revision'],'boxes':6}})
+ assert saved['result']['boxes']==6 and saved['before']['boxes']==4 and saved['result']['settled_by']=='original'
+ with Session() as db:assert logistics.shipment_context(db,b['store'],b['shipment_id'])['boxes']==9
+
+
+def test_mcp_boxes_create_and_invalid_values():
+ c,_,_=setup(['logistics.settlements.operate']);channel=seed()
+ for value in [-1,1.5,True,'3']:
+  invalid(c,'logistics_settlement_create',{'body':body(channel,boxes=value)})
+ b=body(channel,boxes=0);created=call(c,'logistics_settlement_create',{'body':b})
+ assert created['result']['boxes']==0 and created['result']['boxes_source']=='manual'
+ assert call(c,'logistics_settlement_create',{'body':b})==created
+ for value in [-1,1.5,True,'3']:
+  invalid(c,'logistics_settlement_update',{'id':created['settlement_id'],'body':body(channel,revision=1,boxes=value)})

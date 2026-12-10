@@ -208,6 +208,7 @@ def context(store:str,shipment_id:str,kind:str='invoice'):
 def status():
  with Session() as db:return {'documents':[{'store':d.store,'shipment_id':d.shipment_id,'kind':d.kind} for d in db.scalars(select(Document).where(Document.store.in_(allowed_stores())))],'settlements':[{'store':s.store,'shipment_id':s.shipment_id} for s in db.scalars(select(Settlement).where(Settlement.store.in_(allowed_stores())))]}
 class SettlementBody(Body):
+ boxes:int|None=Field(default=None,ge=0,strict=True,description="结算箱数，非负整数；新增省略时取货件装箱数据，修改省略或 null 保留现值。仅修改结算记录，不改货件装箱。")
  revision:int|None=Field(default=None,ge=1)
  actual_charge_weight:Decimal|None=Field(default=None,gt=0,max_digits=16,decimal_places=4)
  store:str
@@ -249,8 +250,10 @@ def settlement_in_transaction(db,b,pk=None,settle=False):
  if posted and actual is None:raise HTTPException(422,'请填写实际收费重量')
  computed=((actual if posted else b.charge_weight)*b.unit_price+b.surcharge+b.clearance_fee+b.declaration_fee+b.duty_fee+b.extra_product_name_fee+b.miscellaneous).quantize(Decimal('.01'))
  channel=(row.detail.get('channel') if row and row.detail.get('channel_id')==b.channel_id else None) or channel_json(c)
+ boxes=b.boxes if b.boxes is not None else row.detail.get('boxes') if row else ctx['boxes']
+ boxes_source='manual' if b.boxes is not None else row.detail.get('boxes_source','packing') if row else 'packing'
  detail={**b.model_dump(mode='json',exclude={'revision','actual_charge_weight'}),'channel':channel,'country':'UK' if ctx['country']=='GB' else ctx['country'],
-         'weight':ctx['weight'],'boxes':ctx['boxes'],'computed_total':str(computed),'total':str(computed if posted or b.total_override is None else b.total_override)}
+         'weight':ctx['weight'],'boxes':boxes,'boxes_source':boxes_source,'computed_total':str(computed),'total':str(computed if posted or b.total_override is None else b.total_override)}
  if posted:detail['total_override']=None
  if not row:row=Settlement(store=b.store,shipment_id=b.shipment_id,actor=principal.get()['username']);db.add(row)
  else:row.revision+=1

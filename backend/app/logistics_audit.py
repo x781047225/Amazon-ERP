@@ -6,7 +6,7 @@ from .db import Session
 from .models import AccessAudit
 from .auth import principal,allowed_stores
 router=APIRouter(prefix='/api/logistics')
-LABELS={'name':'货代名称','country':'国家','channel':'渠道','price':'单价 /kg','currency':'币种','transit':'预计时效','tax_mode':'是否包税','last_mile':'尾端派送方式','clearance_fee':'清关费','declaration_fee':'报关费','store':'店铺','shipment_id':'FBA号','date':'日期','charge_weight':'装箱单重量 kg','actual_charge_weight':'实际收费重量 kg','unit_price':'单价 /kg','surcharge':'附加费','duty_fee':'Duty 关税','extra_product_name_fee':'超品名费','miscellaneous':'其他费用','total_override':'手动总价','total':'总价','status':'状态','note':'备注'}
+LABELS={'boxes':'箱数','name':'货代名称','country':'国家','channel':'渠道','price':'单价 /kg','currency':'币种','transit':'预计时效','tax_mode':'是否包税','last_mile':'尾端派送方式','clearance_fee':'清关费','declaration_fee':'报关费','store':'店铺','shipment_id':'FBA号','date':'日期','charge_weight':'装箱单重量 kg','actual_charge_weight':'实际收费重量 kg','unit_price':'单价 /kg','surcharge':'附加费','duty_fee':'Duty 关税','extra_product_name_fee':'超品名费','miscellaneous':'其他费用','total_override':'手动总价','total':'总价','status':'状态','note':'备注'}
 ACTIONS={'logistics_channel_save':'保存渠道','logistics_channel_delete':'删除渠道','logistics_settlement_save':'保存结算','logistics_settlement_complete':'确认结算','logistics_settlement_delete':'删除结算'}
 
 def record(db,action,target,before,after):

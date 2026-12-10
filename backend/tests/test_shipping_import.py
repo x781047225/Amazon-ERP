@@ -51,7 +51,7 @@ def test_file_validation_and_missing_fnsku():
  d=preview(body(w,[['LQ-Cup-6P','',2]]));assert not d['can_import']
  b=body(w);d=preview(b);assert d['can_import'];assert commit(b,d).status_code==200
  with Session() as db:assert db.get(Listing,l).listing_data=={}
- for changes in [{'content':'not-base64'},{'filename':'bad.xls'},{'content':file([])},{'content':file([['LQ-Cup-6P','',1]]*201)}]:
+ for changes in [{'content':'not-base64'},{'filename':'bad.xls'},{'content':file([])},{'content':file([['LQ-Cup-6P','',1]]*401)}]:
   assert post('/import-plan',body(w,**changes)).status_code==422
 
 

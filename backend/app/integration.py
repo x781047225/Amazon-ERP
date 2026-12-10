@@ -54,13 +54,19 @@ TOOLS.extend(PRICING_TOOLS)
 TOOLS.extend(LOGISTICS_TOOLS)
 TOOLS.extend(SETTLEMENT_TOOLS)
 TOOLS.extend(WAREHOUSE_TOOLS)
+from .integration_packing import TOOLS as PACKING_TOOLS,router as packing_remove_router
+TOOLS.extend(PACKING_TOOLS)
+DESTRUCTIVE=DESTRUCTIVE|{'shipping_packing_delete'}
+router.include_router(packing_remove_router)
+from .mcp_features import router as features_router,enabled_names
+router.include_router(features_router)
 def tool_allowed(p,key,action):
  return any(can(p,k,action) for k in (key if isinstance(key,tuple) else (key,)))
 
 @router.get('/api/integration/capabilities')
 def capabilities():
- p=principal.get()
- return {'token_expires_days':90,'listing_field_labels':FIELDS,'listing_fields':{'source':'listing_detail.edit_fields','scope':'all_template_editable','submission':'listing_update','log_query':'listing_execution_get','readback':'listing_execution_verify'},'tools':[{'name':n,'description':d,'method':m,'path':path,'inputSchema':schema} for n,d,key,a,m,path,schema in TOOLS if tool_allowed(p,key,a)]}
+ p=principal.get();enabled=enabled_names()
+ return {'token_expires_days':90,'listing_field_labels':FIELDS,'listing_fields':{'source':'listing_detail.edit_fields','scope':'all_template_editable','submission':'listing_update','log_query':'listing_execution_get','readback':'listing_execution_verify'},'tools':[{'name':n,'description':d,'method':m,'path':path,'inputSchema':schema} for n,d,key,a,m,path,schema in TOOLS if n in enabled and tool_allowed(p,key,a)]}
 @router.get('/mcp')
 def no_stream():return Response(status_code=405,headers={'Allow':'POST'})
 @router.post('/mcp')
@@ -93,11 +99,14 @@ async def dispatch(request:Request):
  if not isinstance(params,dict):return error(-32602,'Invalid params')
  if method=='initialize':return response({'protocolVersion':params.get('protocolVersion') if params.get('protocolVersion') in ('2025-03-26','2025-06-18','2025-11-25') else '2025-03-26','capabilities':{'tools':{}},'serverInfo':{'name':'amazon-erp','version':'1.0'}})
  if method=='ping':return response({})
- available=[t for t in TOOLS if tool_allowed(principal.get(),t[2],t[3])]
+ enabled=enabled_names()
+ available=[t for t in TOOLS if t[0] in enabled and tool_allowed(principal.get(),t[2],t[3])]
  if method=='tools/list':return response({'tools':[{'name':n,'description':d,'inputSchema':schema,'annotations':{'readOnlyHint':a=='view','destructiveHint':n=='listing_submit' or n in DESTRUCTIVE}} for n,d,key,a,m,path,schema in available]})
  if method!='tools/call':return error(-32601,'Method not found')
  tool=next((t for t in available if t[0]==params.get('name')),None)
- if not tool:return error(-32602,'工具不存在或没有权限')
+ if not tool:
+  closed=next((t for t in TOOLS if t[0]==params.get('name') and t[0] not in enabled and tool_allowed(principal.get(),t[2],t[3])),None)
+  return error(-32602,'此 MCP 功能已在设置中关闭' if closed else '工具不存在或没有权限')
  n,d,key,a,m,path,schema=tool;args=params.get('arguments',{})
  try:
   from jsonschema import validate,FormatChecker

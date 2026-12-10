@@ -14,6 +14,7 @@ from .warehouse_models import Warehouse
 from .shipping_models import ShippingTask as Task
 from .auth import require_store,require_warehouse
 from .shipping_files import numeric
+from .shipping_limits import MAX_PLAN_ITEMS
 
 HEADERS=['SKU','FNSKU','计划发货量']
 def template():
@@ -21,29 +22,29 @@ def template():
  for c,width in zip('ABC',[45,22,18]):s.column_dimensions[c].width=width
  for cell in s[1]:cell.fill=PatternFill('solid',fgColor='E9F2ED');cell.font=Font(bold=True,color='243E34');cell.alignment=Alignment(vertical='center')
  s.row_dimensions[1].height=28
- for row in s.iter_rows(min_row=2,max_row=201,max_col=3):
+ for row in s.iter_rows(min_row=2,max_row=MAX_PLAN_ITEMS+1,max_col=3):
   row[0].number_format='@';row[1].number_format='@';row[2].number_format='0'
- v=DataValidation(type='whole',operator='between',formula1=1,formula2=100000,allow_blank=True);v.showErrorMessage=True;v.error='请填写1至100000的整数';s.add_data_validation(v);v.add('C2:C201')
+ v=DataValidation(type='whole',operator='between',formula1=1,formula2=100000,allow_blank=True);v.showErrorMessage=True;v.error='请填写1至100000的整数';s.add_data_validation(v);v.add(f'C2:C{MAX_PLAN_ITEMS+1}')
  help=w.create_sheet('填写说明');help.column_dimensions['A'].width=110
- for line in ['先在上传窗口选择店铺、国家、渠道、发货仓库；每个文件生成一张计划。','在“发货计划”表填写SKU、FNSKU、计划发货量，最多200行。','SKU须属于所选店铺、国家且已关联有效标品；请保持SKU大小写和文本格式。','FNSKU可留空，系统按SKU带出；填写后会与已有FNSKU核对。系统暂无FNSKU时可填写10位大写字母/数字。','计划发货量为1至100000的整数，不支持公式。同一SKU的多行会合并数量，合计不得超过100000。','上传后先校验预览，存在错误不会生成计划。默认不锁定库存，可在窗口选择校验并锁定。']:help.append([line])
+ for line in ['先在上传窗口选择店铺、国家、渠道、发货仓库；每个文件生成一张计划。',f'在“发货计划”表填写SKU、FNSKU、计划发货量，最多{MAX_PLAN_ITEMS}行。','SKU须属于所选店铺、国家且已关联有效标品；请保持SKU大小写和文本格式。','FNSKU可留空，系统按SKU带出；填写后会与已有FNSKU核对。系统暂无FNSKU时可填写10位大写字母/数字。','计划发货量为1至100000的整数，不支持公式。同一SKU的多行会合并数量，合计不得超过100000。','上传后先校验预览，存在错误不会生成计划。默认不锁定库存，可在窗口选择校验并锁定。']:help.append([line])
  b=BytesIO();w.save(b);return b.getvalue()
 
 def parse(raw):
  try:
   with zipfile.ZipFile(BytesIO(raw)) as z:
-   if len(z.infolist())>1000 or sum(i.file_size for i in z.infolist())>20000000:raise ValueError('文件内容过大，请使用模板并限制在200行内')
+   if len(z.infolist())>1000 or sum(i.file_size for i in z.infolist())>20000000:raise ValueError(f'文件内容过大，请使用模板并限制在{MAX_PLAN_ITEMS}行内')
   w=load_workbook(BytesIO(raw),read_only=True,data_only=False,keep_links=False)
  except ValueError:raise
  except Exception:raise ValueError('无法读取xlsx文件，请使用下载的模板')
  try:
   if '发货计划' not in w.sheetnames:raise ValueError('缺少“发货计划”工作表，请使用下载的模板')
   s=w['发货计划']
-  if (s.max_row or 0)>2001 or (s.max_column or 0)>20:raise ValueError('文件行列过多，请使用模板并限制在200行内')
+  if (s.max_row or 0)>2001 or (s.max_column or 0)>20:raise ValueError(f'文件行列过多，请使用模板并限制在{MAX_PLAN_ITEMS}行内')
   if [s.cell(1,c).value for c in range(1,4)]!=HEADERS:raise ValueError('模板表头须依次为SKU、FNSKU、计划发货量')
   rows=[]
   for row_number,cells in enumerate(s.iter_rows(min_row=2),2):
    if not any(c.value is not None and str(c.value).strip() for c in cells):continue
-   if len(rows)>=200:raise ValueError('每次最多上传200行商品')
+   if len(rows)>=MAX_PLAN_ITEMS:raise ValueError(f'每次最多上传{MAX_PLAN_ITEMS}行商品')
    row={'row':row_number,'sku':'','fnsku':'','quantity':None,'error':''}
    try:
     if any(c.data_type=='f' for c in cells):raise ValueError('请填写实际值，不支持公式')

@@ -1,3 +1,4 @@
+from .shipping_limits import MAX_PLAN_ITEMS,MAX_PACKING_BOXES
 from .history_metadata import HistoryCreate,import_history
 from .country_filters import country_codes
 from datetime import date,datetime,time,timedelta
@@ -304,7 +305,7 @@ class TaskBody(Body):
  warehouse_id:int
  ship_date:date
  note:str=Field(default='',max_length=1000)
- items:list[Line]=Field(min_length=1,max_length=200)
+ items:list[Line]=Field(min_length=1,max_length=MAX_PLAN_ITEMS)
  discard_packing:bool=False
  lock_inventory:bool=True
 
@@ -483,17 +484,21 @@ def data(db,t,full=False,stock_totals=None,historical_ids=None):
  if full:d['packing']=p.detail if p else None;d['packing_history']=[{'id':h.id,'filename':h.filename,'actor':h.actor,'created_at':h.created_at} for h in db.scalars(select(Packing).where(Packing.task_id==t.id).order_by(Packing.id.desc()))]
  return d
 @router.get('')
-def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:str='created_at',status:str='',hide_history:bool=False,page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:str='created_at',sort_order:str='desc',status:str='',hide_history:bool=False,page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  cond=[Task.store.in_(allowed_stores()),Task.status!='deleted']
  from .list_filters import store_names
  stores=store_names(store)
  if stores:cond.append(Task.store.in_(stores))
  if sort_by not in ('created_at','updated_at'):raise HTTPException(422,'排序字段无效')
+ if sort_order not in ('asc','desc'):raise HTTPException(422,'排序方向无效')
  for column,values in [(Task.country,country_codes(country,max_count=len(COUNTRIES))),(Task.channel,channel_codes(channel)),(Task.warehouse_id,warehouse_ids(warehouse_id))]:
   if values:cond.append(column.in_(values))
- document_match=or_(Task.source_refs.cast(Text).ilike(pattern(q),escape='\\'),Task.note.ilike(pattern(q),escape='\\'),func.concat('PL',func.to_char(Task.created_at,'YYMMDD'),func.lpad(Task.id.cast(Text),6,'0')).ilike(pattern(q),escape='\\'))
- if q.strip():cond.append(or_(document_match,text("EXISTS (SELECT 1 FROM jsonb_array_elements(shipping_tasks.items) item WHERE item->>'code' ILIKE :item_search OR item->>'name' ILIKE :item_search OR item->>'sku' ILIKE :item_search OR item->>'fnsku' ILIKE :item_search)").bindparams(item_search=pattern(q))))
  from .sta_models import StaTask
+ # Match the displayed batch number and confirmed FBA shipments, including split shipments.
+ batch_number=func.coalesce(func.nullif(Task.source_refs['document_number'].astext,''),func.concat('PL',func.to_char(Task.created_at,'YYMMDD'),func.lpad(Task.id.cast(Text),func.greatest(6,func.length(Task.id.cast(Text))),'0')))
+ fba_match=select(StaTask.id).where(StaTask.shipping_id==Task.id,StaTask.status!='cancelled',text("EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(sta_tasks.result->'shipments','[]'::jsonb)) shipment WHERE shipment->>'placementOptionId' = sta_tasks.result->>'placementConfirmed' AND shipment->>'shipmentConfirmationId' ILIKE :fba_search)").bindparams(fba_search=pattern(q))).exists()
+ document_match=or_(Task.source_refs.cast(Text).ilike(pattern(q),escape='\\'),Task.note.ilike(pattern(q),escape='\\'),batch_number.ilike(pattern(q),escape='\\'),fba_match)
+ if q.strip():cond.append(or_(document_match,text("EXISTS (SELECT 1 FROM jsonb_array_elements(shipping_tasks.items) item WHERE item->>'code' ILIKE :item_search OR item->>'name' ILIKE :item_search OR item->>'sku' ILIKE :item_search OR item->>'fnsku' ILIKE :item_search)").bindparams(item_search=pattern(q))))
  active_sta=select(StaTask.id).where(StaTask.shipping_id==Task.id,StaTask.status!='cancelled').exists()
  completed_sta=select(StaTask.id).where(StaTask.shipping_id==Task.id,StaTask.status!='cancelled',StaTask.completed_at.is_not(None)).exists()
  workflow=case((completed_sta,'completed'),(active_sta,'shipping'),(Task.status=='packed','packed'),else_='pending')
@@ -506,7 +511,7 @@ def listing(q:str='',store:str='',country:str='',channel:str='',warehouse_id:str
   elif status=='outbound':cond.append(or_(Task.outbound_at.is_not(None),Task.id.in_(historical_plan_ids(db))))
   elif status=='packing':cond.append(Task.status==status) # Compatibility with older clients.
   elif status:raise HTTPException(422,'发货计划状态无效')
-  tasks=list(db.scalars(select(Task).where(*cond).order_by(getattr(Task,sort_by).desc(),Task.updated_at.desc(),Task.id.desc()).offset((page-1)*page_size).limit(page_size)));totals=plan_stock_totals(db,tasks,historical_ids)
+  tasks=list(db.scalars(select(Task).where(*cond).order_by(getattr(getattr(Task,sort_by),sort_order)(),Task.updated_at.desc(),Task.id.desc()).offset((page-1)*page_size).limit(page_size)));totals=plan_stock_totals(db,tasks,historical_ids)
   summaries={};needle=q.strip().casefold()
   def visible(items,document_hit):
    return [dict(i,original_index=index) for index,i in enumerate(items) if not needle or document_hit or any(needle in str(i.get(k) or '').casefold() for k in ('code','name','sku','fnsku'))]
@@ -599,7 +604,7 @@ def attachment(content,filename,mime):
  from urllib.parse import quote
  return Response(content,media_type=mime,headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(filename),'Cache-Control':'no-store'})
 @router.get('/{pk}/packing-template')
-def template(pk:int,boxes:int=Query(5,ge=1,le=200)):
+def template(pk:int,boxes:int=Query(5,ge=1,le=MAX_PACKING_BOXES)):
  from .shipping_files import packing_template
  with Session.begin() as db:
   t=get_task(db,pk)
@@ -635,7 +640,7 @@ def add_packing_plan_items(db,t,additions,origin):
   else:found=dict(item);updated.append(found)
   found['packing_added_quantity']=found.get('packing_added_quantity',0)+item['quantity']
   changes.append({'sku':item['sku'],'product_id':item['product_id'],'before':before,'added':item['quantity'],'after':after})
- if len(updated)>200:raise HTTPException(422,'单个发货计划最多200个商品')
+ if len(updated)>MAX_PLAN_ITEMS:raise HTTPException(422,f'单个发货计划最多{MAX_PLAN_ITEMS}个商品')
  t.items=updated
  # Manual packing additions do not invent purchase-order allocations.
  reserve_task(db,t)
@@ -834,10 +839,10 @@ class PackedBox(Body):
  length_cm:float=Field(gt=0,le=100000,allow_inf_nan=False)
  width_cm:float=Field(gt=0,le=100000,allow_inf_nan=False)
  height_cm:float=Field(gt=0,le=100000,allow_inf_nan=False)
- items:list[PackedLine]=Field(min_length=1,max_length=200)
+ items:list[PackedLine]=Field(min_length=1,max_length=MAX_PLAN_ITEMS)
 class PackingEdit(Version):
- boxes:list[PackedBox]=Field(min_length=1,max_length=200)
- additions:list[Line]=Field(default_factory=list,max_length=200)
+ boxes:list[PackedBox]=Field(min_length=1,max_length=MAX_PACKING_BOXES)
+ additions:list[Line]=Field(default_factory=list,max_length=MAX_PLAN_ITEMS)
 @router.post('/{pk}/packing-edit')
 def edit_packing(pk:int,b:PackingEdit):
  require_admin()

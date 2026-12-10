@@ -7,6 +7,7 @@ from openpyxl.styles import Font,PatternFill,Alignment,Border,Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 from .settings import ROOT
+from .shipping_limits import MAX_PACKING_BOXES
 
 def literal(cell,value):
  cell.value=value
@@ -52,14 +53,14 @@ def parse_packing(raw,items,task_number,resolve_new=None):
  except Exception:raise ValueError('无法读取xlsx文件')
  sheets=[]
  for s in w:
-  if s.max_row>5000 or s.max_column>300:continue
+  if s.max_row>5000 or s.max_column>MAX_PACKING_BOXES+100:continue
   for r,vs in enumerate(s.iter_rows(min_row=1,max_row=min(10,s.max_row),values_only=True),1):
    cols={str(v).strip():c for c,v in enumerate(vs) if v is not None}
    if 'FNSKU' in cols and ('MSKU' in cols or 'SKU' in cols) and '发货数量' in cols:sheets.append((s,r,cols));break
  if len(sheets)!=1:raise ValueError('须有且仅有一张装箱明细表，包含SKU/MSKU、FNSKU和发货数量')
  s,hr,cols=sheets[0];sku_col=cols.get('MSKU',cols.get('SKU'));fn_col=cols['FNSKU'];qty_col=cols['发货数量']
  box_cols={c:int(re.fullmatch(r'第\s*(\d+)\s*箱',name).group(1)) for name,c in cols.items() if re.fullmatch(r'第\s*(\d+)\s*箱',name)}
- if not box_cols or len(box_cols)>200 or len(set(box_cols.values()))!=len(box_cols) or any(n<1 for n in box_cols.values()):raise ValueError('箱号须为不重复的第1箱、第2箱等，最多200箱')
+ if not box_cols or len(box_cols)>MAX_PACKING_BOXES or len(set(box_cols.values()))!=len(box_cols) or any(n<1 for n in box_cols.values()):raise ValueError(f'箱号须为不重复的第1箱、第2箱等，最多{MAX_PACKING_BOXES}箱')
  expected={i['sku']:i for i in items};original_skus=set(expected);additions=[];seen=set();result=[];box_items={n:[] for n in box_cols.values()};metadata={n:{} for n in box_cols.values()}
  allrows=list(s.iter_rows(values_only=True));finished=False
  for idx,values in enumerate(allrows,1):

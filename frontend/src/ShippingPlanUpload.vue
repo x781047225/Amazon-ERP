@@ -38,7 +38,7 @@ async function save(){if(busy.value||!preview.value?.can_import||!ready())return
  <el-form-item label="计划发货日期" required><el-date-picker v-model="form.ship_date" type="date" value-format="YYYY-MM-DD" aria-label="上传计划发货日期"/></el-form-item>
  </div><el-form-item label="是否锁定库存"><el-radio-group v-model="form.lock_inventory"><el-radio :value="false">否，不锁定库存</el-radio><el-radio :value="true">是，校验并锁定库存</el-radio></el-radio-group></el-form-item></el-form>
  <div class="upload-actions"><el-button :loading="downloading" :disabled="busy" @click="downloadTemplate">下载模板</el-button><input type="file" accept=".xlsx" aria-label="选择发货计划文件" :disabled="busy" @change="pickFile"/><el-button :disabled="!file||busy" @click="validate">校验预览</el-button></div>
- <p class="intro">最多 200 行；同一 SKU 自动合并数量。FNSKU 留空时按本店铺、本站点的 SKU 带出；已填写的值会核对。SKU 须已关联有效标品。</p>
+ <p class="intro">最多 400 行；同一 SKU 自动合并数量。FNSKU 留空时按本店铺、本站点的 SKU 带出；已填写的值会核对。SKU 须已关联有效标品。</p>
  <template v-if="preview"><el-alert v-if="!preview.can_import" title="请修正下方错误行后重新上传，当前文件不会生成计划。" type="error" :closable="false"/><p v-else class="preview-summary">校验通过 · {{preview.item_count}} 个 SKU · 计划发货 {{preview.quantity}} 件</p>
  <el-table :data="preview.rows" border max-height="380"><el-table-column prop="row" label="Excel行" width="85"/><el-table-column prop="sku" label="SKU" min-width="190"/><el-table-column prop="fnsku" label="FNSKU" width="145"/><el-table-column prop="name" label="标品品名" min-width="140"/><el-table-column prop="quantity" label="计划发货量" width="120" align="center"/><el-table-column label="校验结果" min-width="210"><template #default="{row}"><span :class="row.error?'row-error':'row-valid'">{{row.error||'通过'}}</span></template></el-table-column></el-table>
  </template>

@@ -15,7 +15,7 @@ MENU={
  'advertising':('广告活动',{'ad':'广告','target':'投放','negative':'否定投放','search':'搜索词','logs':'操作记录'}),
  'users':('用户管理',{'users':'用户管理','roles':'角色管理','mcp':'MCP'}),
  'logistics':('物流中心',{'channels':'物流渠道','settlements':'结算中心','invoice':'发票中心','declaration':'报关单'}),
- 'settings':('设置',{'warehouses':'仓库管理','stores':'店铺授权管理','addresses':'地址管理','profiles':'合规信息','clearance':'清关编码','declaration':'报关编码','sync-data':'同步数据','ads-queue':'广告消息队列','mail':'绩效邮件'})}
+ 'settings':('设置',{'warehouses':'仓库管理','stores':'店铺授权管理','addresses':'地址管理','profiles':'合规信息','clearance':'清关编码','declaration':'报关编码','sync-data':'同步数据','ads-queue':'广告消息队列','mail':'绩效邮件','mcp-functions':'MCP功能'})}
 CATALOG=[{'key':key,'menu':label,'tab':'菜单','parent':None} for key,(label,tabs) in MENU.items()]
 for key,(label,tabs) in MENU.items():CATALOG.extend({'key':key+'.'+t,'menu':label,'tab':name,'parent':key} for t,name in tabs.items())
 # Keep persisted grants/API guards stable while moving code catalogues in the UI.
@@ -164,6 +164,9 @@ def route_keys(path,query,body,method):
 def enforce(request,p,body):
  path=request.url.path
  if p.get('token_id') and not token_route(request.method,path):raise HTTPException(403,'个人 Token 尚未开放此接口')
+ if p.get('token_id'):
+  from .mcp_features import enforce_token_route
+  enforce_token_route(request.method,path)
  keys=route_keys(path,request.query_params,body,request.method)
  action='view' if request.method in ('GET','HEAD','OPTIONS') else 'operate'
  # Read-only calculations still use POST, but do not modify business records.
@@ -188,7 +191,8 @@ def token_route(method,path):
  from .integration_listing import TOKEN_ROUTES as LISTING_ROUTES
  from .integration_settlements import TOKEN_ROUTES as SETTLEMENT_ROUTES
  from .integration_document_tags import TOKEN_ROUTES as TAG_ROUTES
- TOKEN_ROUTES=TOKEN_ROUTES|TAG_ROUTES|PLANNING_ROUTES|DOCUMENT_ROUTES|ADVERTISING_ROUTES|PRICING_ROUTES|LOGISTICS_ROUTES|WAREHOUSE_ROUTES|LISTING_ROUTES|SETTLEMENT_ROUTES
+ from .integration_packing import TOKEN_ROUTES as PACKING_ROUTES
+ TOKEN_ROUTES=TOKEN_ROUTES|PACKING_ROUTES|TAG_ROUTES|PLANNING_ROUTES|DOCUMENT_ROUTES|ADVERTISING_ROUTES|PRICING_ROUTES|LOGISTICS_ROUTES|WAREHOUSE_ROUTES|LISTING_ROUTES|SETTLEMENT_ROUTES
  if any(method==verb and re.fullmatch(pattern,path) for verb,pattern in TOKEN_ROUTES):return True
  if method=='GET':return bool(re.fullmatch(r'/api/(integration/capabilities|listings(?:/\d+)?|fba/shipments(?:/\d+)?|orders(?:/\d+)?|warehouse/stock)',path))
  return method=='POST' and bool(re.fullmatch(r'/api/listings/\d+/(preview|submit|submissions/[0-9a-f-]+/verify)',path))

@@ -113,7 +113,7 @@ def update_plan(pk:int,b:PlanBody):
   p.revision+=1;audit(db,'purchase_plan_update',pk,{'before':before,'after':b.model_dump(mode='json')});audit(db,'purchase_plan_batch_edit',p.batch_code,{'plan_ids':[pk],'before':before,'after':b.model_dump(mode='json')})
  return {'ok':True}
 @router.get('/plans')
-def list_plans(grouped:bool=False,hide_history:bool=False,q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:Literal['created_at','updated_at']='created_at',status:Literal['','pending','processed']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+def list_plans(grouped:bool=False,hide_history:bool=False,q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:Literal['created_at','updated_at']='created_at',sort_order:Literal['asc','desc']='desc',status:Literal['','pending','processed']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  cond=plan_scope()
  if hide_history:
   from .document_tags import historical_targets
@@ -133,11 +133,11 @@ def list_plans(grouped:bool=False,hide_history:bool=False,q:str='',created_by:st
   if grouped:
    products=select(Plan.batch_code,func.max(Plan.id).label('latest')).join(Product,Product.id==Plan.product_id).where(*cond).group_by(Plan.batch_code)
    count=db.scalar(select(func.count()).select_from(products.subquery()))
-   ids=list(db.scalars(products.order_by(func.max(getattr(Plan,sort_by)).desc(),func.max(Plan.updated_at).desc(),func.max(Plan.id).desc()).offset((page-1)*page_size).limit(page_size)))
+   ids=list(db.scalars(products.order_by(getattr(func.max(getattr(Plan,sort_by)),sort_order)(),func.max(Plan.updated_at).desc(),func.max(Plan.id).desc()).offset((page-1)*page_size).limit(page_size)))
    # Filters select batches; display their complete authorized contents.
    batch_query=select(Plan,Product,Warehouse.name.label('warehouse_name'),Order).join(Product,Product.id==Plan.product_id).join(Warehouse,Warehouse.id==Plan.warehouse_id).outerjoin(Order,Order.id==Plan.order_id).where(*plan_scope(),Plan.batch_code.in_(ids))
    records=db.execute(batch_query.order_by(Plan.id)).all()
-  else:records=db.execute(query.order_by(getattr(Plan,sort_by).desc(),Plan.updated_at.desc(),Plan.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
+  else:records=db.execute(query.order_by(getattr(getattr(Plan,sort_by),sort_order)(),Plan.updated_at.desc(),Plan.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
   images=product_images(db,[p for _,p,_,_ in records])
   from .procurement_flow import plan_usage
   usage=plan_usage(db)
@@ -285,7 +285,7 @@ def generate(b:Generate):
   for code in {p.batch_code for p in plans}:audit(db,'purchase_plan_batch_generate',code,{'plan_ids':[p.id for p in plans if p.batch_code==code],'orders':[o['number'] for o in orders],'quantity':sum(p.quantity for p in plans if p.batch_code==code)})
  return {'orders':orders,'replayed':False}
 @router.get('/orders')
-def list_orders(grouped:bool=False,hide_history:bool=False,q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:Literal['created_at','updated_at']='created_at',status:Literal['','pending_purchase','waiting','arrived','planned','partial_planned']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
+def list_orders(grouped:bool=False,hide_history:bool=False,q:str='',created_by:str='',store:str='',country:str='',channel:str='',warehouse_id:str|None=None,sort_by:Literal['created_at','updated_at']='created_at',sort_order:Literal['asc','desc']='desc',status:Literal['','pending_purchase','waiting','arrived','planned','partial_planned']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  cond=order_scope()
  if hide_history:
   from .document_tags import historical_targets
@@ -317,12 +317,12 @@ def list_orders(grouped:bool=False,hide_history:bool=False,q:str='',created_by:s
    doc=func.coalesce(Order.document_number,func.concat('line:',Order.id))
    matched=select(doc.label('document'),func.max(getattr(Order,sort_by)).label('latest'),func.max(Order.updated_at).label('modified'),func.max(Order.id).label('last_id')).where(*cond).group_by(doc).subquery()
    total=db.scalar(select(func.count()).select_from(matched))
-   codes=list(db.scalars(select(matched.c.document).order_by(matched.c.latest.desc(),matched.c.modified.desc(),matched.c.last_id.desc()).offset((page-1)*page_size).limit(page_size)))
+   codes=list(db.scalars(select(matched.c.document).order_by(getattr(matched.c.latest,sort_order)(),matched.c.modified.desc(),matched.c.last_id.desc()).offset((page-1)*page_size).limit(page_size)))
    records=db.execute(select(Order,Product,Warehouse.name).join(Product,Product.id==Order.product_id).join(Warehouse,Warehouse.id==Order.warehouse_id).where(*order_scope(),doc.in_(codes))).all()
    ranks={c:i for i,c in enumerate(codes)}
    records.sort(key=lambda r:(ranks[r[0].document_number or f'line:{r[0].id}'],r[0].id))
   else:
-   total=db.scalar(select(func.count()).select_from(query.subquery()));records=db.execute(query.order_by(getattr(Order,sort_by).desc(),Order.updated_at.desc(),Order.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
+   total=db.scalar(select(func.count()).select_from(query.subquery()));records=db.execute(query.order_by(getattr(getattr(Order,sort_by),sort_order)(),Order.updated_at.desc(),Order.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
   # Match the same complete documents as grouped pagination, then aggregate BEFORE pagination.
   number=document_number_expression()
   summary_cond=[*order_scope(),number.in_(select(number).where(*cond))] if grouped else cond
@@ -455,6 +455,10 @@ def document_lines(db,pk,lock=False):
  if not original.document_number:return [original]
  q=select(Order).where(Order.document_number==original.document_number,Order.deleted_at.is_(None)).order_by(Order.id)
  lines=list(db.scalars(q.with_for_update() if lock else q))
+ # ORM visibility filters can hide other-store lines before the whole-document check.
+ table=Order.__table__
+ all_ids=set(db.scalars(select(table.c.id).where(table.c.document_number==original.document_number,table.c.deleted_at.is_(None))))
+ if all_ids!={o.id for o in lines}:raise HTTPException(404,'采购单不存在或无权限')
  allowed=set(db.scalars(select(Order.id).where(Order.id.in_([o.id for o in lines]),*order_scope())))
  if len(allowed)!=len(lines):raise HTTPException(404,'采购单不存在或无权限')
  return lines

@@ -1,5 +1,6 @@
 """Structured historical packing import. No inventory or Amazon operations."""
 from uuid import UUID
+from .shipping_limits import MAX_PACKING_BOXES
 from hashlib import sha256
 from pydantic import Field,AwareDatetime
 from fastapi import APIRouter,HTTPException
@@ -22,7 +23,7 @@ class HistoricalPacking(Body):
  plan_id:int|None=Field(default=None,gt=0,description='可选；省略时按店铺及 FBA 号查找唯一历史发货计划')
  plan_revision:int=Field(ge=1,description='先读发货计划详情取得 revision')
  created_at:AwareDatetime=Field(description='历史装箱单原创建时间，ISO8601 含时区')
- boxes:list[PackedBox]=Field(min_length=1,max_length=200,description='每箱 kg/cm 重量尺寸及 SKU 数量；SKU 必须属于该历史发货计划')
+ boxes:list[PackedBox]=Field(min_length=1,max_length=MAX_PACKING_BOXES,description='每箱 kg/cm 重量尺寸及 SKU 数量；SKU 必须属于该历史发货计划')
  note:str=Field(default='',max_length=1000)
 
 @router.post('')
@@ -64,7 +65,7 @@ class HistoricalRepacking(Body):
  plan_revision:int=Field(ge=1,description='当前发货计划 revision，防止覆盖并发修改')
  packing_id:int=Field(gt=0,description='当前 packing_id，不能传 packing_history 中已被替换的旧版本')
  reason:str=Field(min_length=1,max_length=1000,pattern=r'\S',description='本次重新装箱的原因')
- boxes:list[PackedBox]=Field(min_length=1,max_length=200,description='完整替换的所有箱子；kg/cm，SKU 必须在原计划内，合计不得超过计划数量')
+ boxes:list[PackedBox]=Field(min_length=1,max_length=MAX_PACKING_BOXES,description='完整替换的所有箱子；kg/cm，SKU 必须在原计划内，合计不得超过计划数量')
  created_at:AwareDatetime|None=Field(default=None,description='可选的原装箱时间，含时区；省略时保留被替换装箱单的原时间')
  note:str|None=Field(default=None,max_length=1000,description='省略时保留原装箱备注；空字符串清空')
 

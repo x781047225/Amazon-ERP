@@ -1,6 +1,7 @@
 const {chromium,expect}=require('@playwright/test');
 (async()=>{const browser=await chromium.launch({headless:true,channel:'chrome'});try{
- const page=await browser.newPage({viewport:{width:1800,height:1000}}),errors=[],writes=[],reads=[];
+ const page=await browser.newPage({viewport:{width:1800,height:1000}}),errors=[],writes=[],reads=[],queries=[];
+ await page.addInitScript(()=>{window.copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copied.push(text)}})});
  page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(10000);
  const item={product_id:1,quantity:10,code:'DEMO-SKU',name:'测试商品',sku:'SKU-1',fnsku:'X000000001',packed:10};
  const base={number:'PL-CURRENT',packing_id:11,inventory_status:'unlocked',workflow_status:'packed',title:'发货计划',store:'DemoStoreA',country:'UK',channel:'sea',warehouse_id:1,warehouse_name:'测试仓',ship_date:'2026-12-10',status:'packed',items:[item],source:'manual',source_refs:{},revision:7,created_at:'2026-12-10T01:30:00Z',actor:'tester',quantity:10,packed:10,boxes:1,remaining:0,lock_inventory:false,locked:0};
@@ -15,7 +16,7 @@ const {chromium,expect}=require('@playwright/test');
   }
   reads.push(p);
   if(p==='/api/shipping/options')data={stores:['DemoStoreA'],warehouses:[{id:1,name:'测试仓',store:'DemoStoreA'}],countries:{UK:'英国'},channels:{sea:'海运'}};
-  else if(p==='/api/shipping')data={rows:tasks,total:tasks.length};
+  else if(p==='/api/shipping'){queries.push(u.searchParams.get('q')||'');data={rows:tasks,total:tasks.length};}
   else if(/^\/api\/shipping\/\d+\/detail$/.test(p)){const t=tasks.find(t=>t.id===Number(p.split('/')[3]));data={...t,packing:{boxes:[{number:1,quantity:10,weight_kg:2,length_cm:30,width_cm:20,height_cm:10,items:[item]}]},packing_history:[]};}
   else if(p.endsWith('/packing-template'))return route.fulfill({body:'mock workbook',contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   else if(p.startsWith('/api/document-tags/'))data={rows:{}};
@@ -29,6 +30,15 @@ const {chromium,expect}=require('@playwright/test');
  async function closeMenu(){await page.keyboard.press('Escape');await page.locator('.workspace-bar').click();await expect(menu()).toHaveCount(0);}
  await expect(row('PL-CURRENT')).toBeVisible();await expect(page.locator('.shipping-filters').getByRole('button',{name:'库存',exact:true})).toHaveCount(0);
  for(const label of ['下载装箱单','上传装箱单','编辑装箱单'])await expect(page.locator('.shipping-actions').getByRole('button',{name:label,exact:true})).toHaveCount(0);
+ await row('PL-CURRENT').getByRole('button',{name:'复制 发货计划编号',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.copied)).toEqual(['PL-CURRENT']);
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined});document.execCommand=command=>{if(command==='copy'){window.copied.push(document.activeElement.value);return true}return false}});
+ await row('PL-HISTORY').getByRole('button',{name:'复制 发货计划编号',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.copied)).toEqual(['PL-CURRENT','PL-HISTORY']);
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ const search=page.getByPlaceholder('批次编号 / FBA货件号 / 采购单号 / SKU / 品名');
+ for(const q of ['PL-CURRENT','FBA-SEARCH-400','']){await search.fill(q);await page.locator('.shipping-filters').getByRole('button',{name:'查询',exact:true}).click();await expect.poll(()=>queries.at(-1)).toBe(q);}
  await open('PL-CURRENT');await expect(menu().getByRole('menuitem')).toHaveText(['下载','上传','重装','查看','编辑','删除']);
  await expect(menu().getByRole('menuitem',{name:'上传',exact:true})).toHaveAttribute('aria-disabled','true');
  await page.screenshot({path:'../docs/shipping-packing-menu.png'});

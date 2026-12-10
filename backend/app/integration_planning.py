@@ -14,7 +14,7 @@ def batch_args(body=None):
  if body is not None:props['body']=body_schema(body)
  return obj(props,list(props))
 PLAN='procurement.plans';ORDER='procurement.orders';SHIP='shipping'
-FILTER={'q':S,'store':S,'country':S,'channel':S,'warehouse_id':ID,'status':S,**PAGE}
+FILTER={'q':S,'sort_by':{'type':'string','enum':['created_at','updated_at']},'sort_order':{'type':'string','enum':['asc','desc']},'store':S,'country':S,'channel':S,'warehouse_id':ID,'status':S,**PAGE}
 LOCAL='仅操作 ERP 本地单据，不向亚马逊提交货件。历史新增可传 history.created_at（含时区），自动标记历史；发货计划另支持 history.planned_ship_date、history.shipped_at、history.fba_shipment_id，历史计划必须 lock_inventory=false。采购单 expected_date 是预计到货日，实际历史到货用 purchase_orders_receive 的 orders[].arrived_at。普通新增省略 history。'
 tool('planning_products_query','按 GM 编码或品名查找标品，供采购和发货计划选择。',(PLAN,ORDER,SHIP),'view','GET','/api/products',obj({'q':S,**PAGE}))
 tool('purchase_options','查询授权店铺、仓库、渠道和采购员选项。',(PLAN,ORDER),'view','GET','/api/procurement/options',obj({}))
@@ -36,9 +36,9 @@ tool('purchase_orders_receive','登记采购单到货，支持单条或批量，
 tool('purchase_order_delete','删除整张采购单。先读详情，items 须传全部明细 id/revision；已有到货或发货计划则拒绝。删除后撤销待到货库存并恢复来源采购计划。'+LOCAL,ORDER,'operate','POST','/api/procurement/flow/orders/{id}/delete',args(body_schema(DeleteDocument),True))
 tool('purchase_order_logs','查看采购单操作人、时间及业务日志。',ORDER,'view','GET','/api/procurement/orders/{id}/logs',obj({'id':ID,**PAGE},['id']))
 tool('shipping_plan_options','查询授权店铺、仓库、国家和发货渠道。',SHIP,'view','GET','/api/shipping/options',obj({}))
-tool('shipping_plans_query','分页查询发货计划，返回明细、来源及 revision。国家、渠道、仓库支持逗号分隔多选；hide_history=true 隐藏历史记录，省略时包含历史。',SHIP,'view','GET','/api/shipping',obj({**FILTER,'warehouse_id':{'anyOf':[ID,S]},'hide_history':{'type':'boolean'}}))
+tool('shipping_plans_query','分页查询发货计划，q 支持批次编号、FBA货件号、来源单号、SKU 或品名，返回明细、来源及 revision。国家、渠道、仓库支持逗号分隔多选；hide_history=true 隐藏历史记录，省略时包含历史。',SHIP,'view','GET','/api/shipping',obj({**FILTER,'warehouse_id':{'anyOf':[ID,S]},'hide_history':{'type':'boolean'}}))
 tool('shipping_plan_detail','查询发货计划详情和当前 revision。',SHIP,'view','GET','/api/shipping/{id}/detail',args(identified=True))
-tool('shipping_plan_create','新增发货计划；lock_inventory 默认 true 会校验并锁定本地库存，false 可先建立计划。request_id 保证同请求重试不重复创建。'+LOCAL,SHIP,'operate','POST','/api/shipping',args(body_schema(TaskBody)))
+tool('shipping_plan_create','新增发货计划，items 最多400条商品明细；lock_inventory 默认 true 会校验并锁定本地库存，false 可先建立计划。request_id 保证同请求重试不重复创建。'+LOCAL,SHIP,'operate','POST','/api/shipping',args(body_schema(TaskBody)))
 tool('shipping_plan_update','编辑发货计划，传当前 revision 和完整 items；库存已锁定或已装箱时拒绝，先在 ERP 处理。'+LOCAL,SHIP,'operate','POST','/api/shipping/{id}/change',args(body_schema(TaskBody,True),True))
 tool('shipping_plan_delete','删除发货计划，需当前 revision；已装箱等不可删除状态仍由原流程校验，释放本地库存锁定。'+LOCAL,SHIP,'operate','POST','/api/shipping/{id}/delete',args(VERSION,True))
 tool('shipping_plan_logs','查询发货计划的操作人、时间与业务日志。',SHIP,'view','GET','/api/shipping/{id}/logs',obj({'id':ID,**PAGE},['id']))

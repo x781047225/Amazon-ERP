@@ -4,7 +4,17 @@ import {ElMessage} from 'element-plus'
 const props=defineProps<{value?:string|null,label:string}>()
 async function copy(){
  if(!props.value)return
- try{await navigator.clipboard.writeText(props.value);ElMessage.success({message:`${props.label} 已复制`,duration:1200,grouping:true})}
+ try{
+  if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(props.value)
+  else{
+   const active=document.activeElement as HTMLElement|null
+   const field=document.createElement('textarea');field.value=props.value;field.readOnly=true
+   field.style.cssText='position:fixed;left:-9999px;top:0;opacity:0'
+   document.body.appendChild(field)
+   try{field.select();if(!document.execCommand('copy'))throw new Error('Copy failed')}
+   finally{field.remove();active?.focus({preventScroll:true})}
+  }
+  ElMessage.success({message:`${props.label} 已复制`,duration:1200,grouping:true})}
  catch{ElMessage.error('复制失败，请允许浏览器访问剪贴板后重试')}
 }
 </script>

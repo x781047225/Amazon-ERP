@@ -62,7 +62,7 @@ def execute(operation,body,pk=None):
   prior=db.scalar(select(AccessAudit).where(AccessAudit.action==ACTION,AccessAudit.target==request_id))
   if prior:
    prior_payload=prior.detail.get('request')
-   if operation!='delete' and prior_payload is not None:prior_payload={'duty_fee':'0',**prior_payload}
+   if operation!='delete' and prior_payload is not None:prior_payload={'duty_fee':'0','boxes':None,**prior_payload}
    if prior.detail.get('user_id')!=owner['id'] or prior_payload!=payload or prior.detail.get('operation')!=operation or prior.detail.get('settlement_id')!=pk:
     raise HTTPException(409,'请求编号已使用；重试须使用原用户、相同操作和完全相同的参数。')
    output=receipt(prior)
