@@ -1,4 +1,4 @@
-"""Evaluate schedules against immutable baselines; checkpoint every Amazon write."""
+"""Evaluate advertising schedules and checkpoint every Amazon write."""
 import copy,uuid,math
 from operator import eq,ge,gt,le,lt
 from datetime import datetime,timedelta,date
@@ -39,25 +39,26 @@ def window_at(config,local):
 def numeric(value):return float(Decimal(str(value)).quantize(Decimal('.01'),rounding=ROUND_HALF_UP))
 def baseline(config,original):return config['fixed'] if config.get('baseline')=='fixed' else original
 
-def rollback(template,binding):
+def rollback(template,binding,budget_baseline=None):
     c=template.config;mode=c.get('rollback','original')
     if mode=='none':return NO_CHANGE
     if mode=='original':return binding.original['value']
     if binding.field=='state':return c.get('rollback_state','PAUSED')
     if mode=='fixed':return c['rollback_value']
-    return numeric(baseline(c,binding.original['value'])*c['rollback_value'])
+    reference=binding.original['value'] if budget_baseline is None else budget_baseline
+    return numeric(baseline(c,reference)*c['rollback_value'])
 
 def budget_window(template,binding,profile,at):
     if template.kind!='state_budget' or not binding.active or not template.enabled or template.deleted:return None
     local=at.astimezone(ZoneInfo(profile.timezone));day=str(local.date());c=template.config
     return window_at(c,local)
 
-def desired(template,binding,profile,at,stock=None,budget=None):
+def desired(template,binding,profile,at,stock=None,budget=None,budget_baseline=None):
     c=template.config;local=at.astimezone(ZoneInfo(profile.timezone));day=str(local.date())
     w=window_at(c,local) if template.kind!='inventory' else None
     ended=bool(c.get('end') and day>c['end'] and w is None)
     disabled=not binding.active or not template.enabled or template.deleted or ended
-    if disabled:return rollback(template,binding),True
+    if disabled:return rollback(template,binding,budget_baseline),True
     if c.get('start') and day<c['start']:return NO_CHANGE,False
     if template.kind=='inventory':
         if not stock or not stock.get('inventory_synced_at'):raise ValueError('库存未同步，本轮不调整')
@@ -77,7 +78,8 @@ def desired(template,binding,profile,at,stock=None,budget=None):
         compare,_=BUDGET_OPERATORS[w['budget_operator']]
         matched=compare(actual,amount)
         return w['state'] if matched else NO_CHANGE,False
-    value=baseline(c,binding.original['value'])
+    reference=binding.original['value'] if budget_baseline is None else budget_baseline
+    value=baseline(c,reference)
     if w:
         value=Decimal(str(value))*(Decimal(1)+Decimal(str(w['percent']))/100)
         if w.get('minimum') is not None:value=max(value,Decimal(str(w['minimum'])))
@@ -116,7 +118,9 @@ def _run(identifier,at):
         t=db.get(AdsStrategy,b.template_id);p=db.get(AdsProfile,b.profile_id)
         if not t or not p:return
         rt=copy.deepcopy(b.runtime)
-        if rt.get('status') in ('failed','conflict'):return
+        budget_strategy=t.kind=='budget' and b.field=='dailyBudget'
+        budget_active=budget_strategy and b.active and t.enabled and not t.deleted
+        if rt.get('status')=='failed' or (rt.get('status')=='conflict' and not budget_active):return
         if not b.active and rt.get('rolled_back'):return
         e=db.get(AdsEntity,(b.profile_id,b.kind,b.entity_id))
     try:
@@ -145,20 +149,47 @@ def _run(identifier,at):
             rt={**rt,'budget_value':budget,'budget_checked_at':at.isoformat(),'budget_operator':condition['budget_operator'],'budget_amount':condition['budget_amount']}
             _,label=BUDGET_OPERATORS[condition['budget_operator']]
             condition_note=f"每日预算 {budget} {p.currency}；条件：{label} {condition['budget_amount']}"
-        target,rolling=desired(t,b,p,at,stock,budget)
+        target,rolling=desired(t,b,p,at,stock,budget,budget_baseline=rt.get('budget_baseline'))
         if condition_note:rt['budget_condition_met']=target is not NO_CHANGE
-        if rolling and rt.get('rolled_back'):return
+        if rolling and (rt.get('rolled_back') or rt.get('status')=='conflict'):return
         if target is NO_CHANGE:
             with Session.begin() as db:
                 live=db.get(AdsStrategyBinding,identifier);live.next_at=next_check(t,p,at);live.updated_at=at
                 live.runtime={**rt,'status':'idle','message':('预算条件未满足，保持现状；'+condition_note) if condition_note else ('不在设置时段内，保持现状' if t.kind=='state_budget' and not rolling else '保持现状'),'rolled_back':rolling}
             return
-        # Avoid reads/writes on each minute when the desired value has already been confirmed.
-        if rt.get('status') not in ('sending','unknown','pending') and equal_value(b.field,rt.get('last_value'),target) and (not condition or equal_value(b.field,remote.get(b.field),target)):
+        last_value=rt.get('last_value',b.original['value'])
+        follows_current_budget=budget_active and not rolling and t.config.get('baseline')!='fixed'
+        snapshot_at=e.synced_at.isoformat() if e.synced_at else None
+        cached_budget_changed=(follows_current_budget and snapshot_at!=rt.get('budget_snapshot_at')
+                               and not equal_value(b.field,campaign_values(e.data).get(b.field),last_value))
+        # A changed budget snapshot or an old budget conflict needs a live check within the same window.
+        if rt.get('status') not in ('sending','unknown','pending','conflict') and not cached_budget_changed and equal_value(b.field,rt.get('last_value'),target) and (not condition or equal_value(b.field,remote.get(b.field),target)):
             with Session.begin() as db:
                 live=db.get(AdsStrategyBinding,identifier);live.next_at=next_check(t,p,at);live.updated_at=at
                 live.runtime={**rt,'status':'idle','message':'当前值符合策略','rolled_back':rolling}
             return
+        if budget_active and not rolling:
+            c=Client(b.profile_id);remote=remote_one(c,b.kind,b.entity_id)
+            if not remote or remote.get('state')=='ARCHIVED':raise ValueError('对象已归档或不存在')
+            actual=campaign_values(remote).get(b.field)
+            rt['budget_snapshot_at']=snapshot_at
+            if not equal_value(b.field,actual,last_value):
+                if (remote.get('budget') or {}).get('budgetType')!='DAILY' or isinstance(actual,bool) or not isinstance(actual,(int,float,Decimal)) or not math.isfinite(actual) or actual<=0:
+                    raise ValueError('未取得有效每日预算，本轮不调整')
+                actual=numeric(actual)
+                message=f'每日预算由 {last_value} 调整为 {actual} {p.currency}；'
+                if follows_current_budget:
+                    target,_=desired(t,b,p,at,budget_baseline=actual)
+                    rt['budget_baseline']=actual
+                    message+='已更新策略基准，继续按原时段执行'
+                else:
+                    message+='继续按模板固定基准执行'
+                rt.update(status='idle',last_value=actual,approved=None,message=message)
+                with Session.begin() as db:
+                    current=db.get(AdsStrategy,b.template_id);live=db.get(AdsStrategyBinding,identifier)
+                    if current.revision!=t.revision or live.active!=b.active:return
+                    live.runtime=rt.copy();live.updated_at=at
+                    execution_event(db,b,t,'succeeded',message)
         if t.config.get('execution')=='manual' and not rolling and rt.get('approved')!=target:
             with Session.begin() as db:
                 live=db.get(AdsStrategyBinding,identifier);live.next_at=next_check(t,p,at);live.updated_at=at

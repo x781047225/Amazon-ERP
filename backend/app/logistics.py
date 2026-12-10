@@ -247,7 +247,7 @@ def settlement_in_transaction(db,b,pk=None,settle=False):
  if not c:raise HTTPException(422,'请选择物流渠道')
  posted=settle or bool(row and row.status=='settled')
  actual=b.actual_charge_weight if b.actual_charge_weight is not None else row.actual_charge_weight if row else None
- if posted and actual is None:raise HTTPException(422,'请填写实际收费重量')
+ if posted and (actual is None or actual<=0):raise HTTPException(422,'请填写大于0的实际收费重量')
  computed=((actual if posted else b.charge_weight)*b.unit_price+b.surcharge+b.clearance_fee+b.declaration_fee+b.duty_fee+b.extra_product_name_fee+b.miscellaneous).quantize(Decimal('.01'))
  channel=(row.detail.get('channel') if row and row.detail.get('channel_id')==b.channel_id else None) or channel_json(c)
  boxes=b.boxes if b.boxes is not None else row.detail.get('boxes') if row else ctx['boxes']

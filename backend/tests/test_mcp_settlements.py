@@ -82,6 +82,8 @@ def test_permission_store_and_log_isolation():
  with Session.begin() as db:db.get(Role,rid).permissions=normalize(['logistics.settlements.view'])
  names={t['name'] for t in rpc(c,'tools/list')['result']['tools']}
  assert 'logistics_settlement_create' not in names and 'logistics_settlement_log' in names
+ assert 'logistics_settlement_confirm' not in names
+ assert c.post(f'/api/logistics/settlements/{pk}/confirm',json={'store':'DemoStoreA','revision':1,'request_id':str(uuid4()),'actual_charge_weight':25}).status_code==403
  assert c.post(f'/api/logistics/settlements/{pk}/delete',json={'store':'DemoStoreA','revision':1,'request_id':str(uuid4())}).status_code==403
  with Session.begin() as db:db.get(User,uid).stores=['DemoStoreB']
  assert call(c,'logistics_settlements_query')['total']==0
@@ -185,3 +187,50 @@ def test_mcp_boxes_create_and_invalid_values():
  assert call(c,'logistics_settlement_create',{'body':b})==created
  for value in [-1,1.5,True,'3']:
   invalid(c,'logistics_settlement_update',{'id':created['settlement_id'],'body':body(channel,revision=1,boxes=value)})
+
+
+def test_mcp_confirm_settlement_keeps_saved_fees_and_is_replayable():
+ c,_,_=setup(['logistics.settlements.operate']);channel=seed()
+ created=call(c,'logistics_settlement_create',{'body':body(channel,boxes=4,duty_fee='12.50',total_override='999')})
+ pk=created['settlement_id']
+ request={'store':'DemoStoreA','revision':1,'request_id':str(uuid4()),'actual_charge_weight':'25'}
+ tool='logistics_settlement_confirm'
+ assert c.post(f'/api/logistics/settlements/{pk}/confirm',json={**request,'store':'DemoStoreB'}).status_code==403
+ invalid(c,tool,{'id':pk,'body':{**request,'actual_charge_weight':0}})
+ missing=call(c,tool,{'id':pk,'body':{**request,'request_id':str(uuid4()),'actual_charge_weight':None}},ok=False)
+ assert missing['http_status']==422
+ stale=call(c,tool,{'id':pk,'body':{**request,'request_id':str(uuid4()),'revision':2}},ok=False)
+ assert stale['http_status']==409
+ settled=call(c,tool,{'id':pk,'body':request})
+ assert settled['operation']=='confirm' and settled['before']['status']=='unsettled'
+ current=settled['result']
+ assert current['status']=='settled' and current['revision']==2
+ assert current['settled_by']=='member' and current['settled_at']
+ assert current['actual_charge_weight']=='25' and current['total']=='159.25'
+ assert current['total_override'] is None and current['boxes']==4 and current['boxes_source']=='manual'
+ assert call(c,tool,{'id':pk,'body':request})==settled
+ repeated=call(c,tool,{'id':pk,'body':{**request,'request_id':str(uuid4()),'revision':2}},ok=False)
+ assert repeated['http_status']==409 and '已结算' in repeated['message']
+ assert call(c,'logistics_settlement_log',{'id':settled['log_id']})==settled
+ logs=call(c,'logistics_settlement_logs',{'entity_id':pk})['rows']
+ assert [log['action'] for log in logs]==['确认结算','新增结算']
+
+
+def test_concurrent_mcp_confirm_can_use_previously_saved_weight():
+ from concurrent.futures import ThreadPoolExecutor
+ from fastapi.testclient import TestClient
+ from app.main import app
+ c,_,_=setup(['logistics.settlements.operate']);channel=seed();b=body(channel)
+ created=call(c,'logistics_settlement_create',{'body':b});pk=created['settlement_id']
+ updated=call(c,'logistics_settlement_update',{'id':pk,'body':{**b,'request_id':str(uuid4()),'revision':1,'actual_charge_weight':'25'}})
+ assert updated['result']['status']=='unsettled'
+ request={'id':pk,'body':{'store':'DemoStoreA','revision':2,'request_id':str(uuid4())}}
+ def invoke(_):
+  peer=TestClient(app,headers=dict(c.headers))
+  return call(peer,'logistics_settlement_confirm',request)
+ with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(invoke,range(2)))
+ assert results[0]==results[1]
+ assert results[0]['result']['total']=='146.75'
+ with Session() as db:
+  assert db.get(LogisticsSettlement,pk).revision==3
+  assert db.scalar(select(func.count()).select_from(AccessAudit).where(AccessAudit.action=='logistics_settlement_complete'))==1

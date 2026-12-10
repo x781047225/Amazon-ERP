@@ -79,6 +79,49 @@ def test_worker_unknown_never_replays_and_manual_change_stops(monkeypatch):
     Remote.value=.5;worker.run_binding('b',AT.replace(hour=23));assert len(Remote.calls)==1
     with Session() as db:assert db.get(AdsStrategyBinding,'b').runtime['status']=='conflict'
 
+@pytest.mark.parametrize('legacy_conflict',[False,True])
+def test_manual_budget_change_keeps_schedule_and_updates_its_baseline(monkeypatch,legacy_conflict):
+    seed()
+    remote={'campaignId':'1','state':'ENABLED','budget':{'budgetType':'DAILY','budget':10}}
+    writes=[]
+    class BudgetRemote:
+        def __init__(self,*a):pass
+        def close(self):pass
+        def update_one(self,kind,payload,create=False):
+            assert kind=='campaign'
+            writes.append(payload['budget']['budget'])
+            remote.update(payload)
+    monkeypatch.setattr(worker,'Client',BudgetRemote)
+    monkeypatch.setattr(worker,'remote_one',lambda *_:deepcopy(remote))
+    with Session.begin() as db:
+        db.add(AdsStrategy(id='t',owner='test-admin',name='分时预算',country='FR',kind='budget',config=config()))
+        db.flush()
+        db.add(AdsStrategyBinding(id='b',template_id='t',profile_id=PID,kind='campaign',entity_id='1',campaign_id='1',name='测试活动',field='dailyBudget',original={'value':10},runtime={'last_value':10},next_at=AT))
+    worker.run_binding('b',AT)
+    assert writes==[8]
+    remote['budget']['budget']=11
+    with Session.begin() as db:
+        b=db.get(AdsStrategyBinding,'b')
+        if legacy_conflict:
+            b.runtime={**b.runtime,'status':'conflict'}
+        else:
+            e=db.get(AdsEntity,(PID,'campaign','1'))
+            e.data=deepcopy(remote);e.synced_at=AT+timedelta(seconds=20)
+    worker.run_binding('b',AT+timedelta(minutes=1))
+    worker.run_binding('b',AT+timedelta(minutes=2))
+    assert writes==[8,8.8]
+    worker.run_binding('b',AT.replace(hour=23))
+    assert writes==[8,8.8,11]
+    with Session() as db:
+        b=db.get(AdsStrategyBinding,'b')
+        assert b.active and b.original=={'value':10} and b.runtime['budget_baseline']==11
+        events=list(db.scalars(select(AdsChange).where(AdsChange.before['_binding'].astext=='b')))
+        assert sum('已更新策略基准' in (log.error or '') for log in events)==1
+    with Session.begin() as db:db.get(AdsStrategy,'t').enabled=False
+    worker.run_binding('b',AT.replace(hour=23,minute=1))
+    assert writes==[8,8.8,11,10]
+
+
 def test_strategy_apply_conflict_scoping_and_group_visibility(monkeypatch):
     from app.settings import LOCAL
     monkeypatch.setitem(LOCAL,'ads_strategy_execution_enabled',False)
