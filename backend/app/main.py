@@ -28,6 +28,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 @app.exception_handler(RequestValidationError)
 async def validation_error(request,exc):
+    if request.url.path.startswith('/api/enterprise-ledger/') and any(
+        err['loc'][-1:] == ('account_number',) for err in exc.errors()
+    ):
+        return JSONResponse({'detail':'账号格式无效，请核对后重试。'},status_code=422)
     if request.url.path.startswith('/api/settings/stores'):
         return JSONResponse({'detail':'授权配置字段格式无效，请检查输入内容'},status_code=422)
     if request.url.path.startswith('/api/logistics/invoices'):
@@ -212,6 +216,8 @@ from .listing_api import router as listing_router
 app.include_router(listing_router)
 from .finance import router as finance_router
 app.include_router(finance_router)
+from .enterprise_ledger import router as enterprise_ledger_router
+app.include_router(enterprise_ledger_router)
 from .finance_summary import router as finance_summary_router
 app.include_router(finance_summary_router)
 from .profit_analysis import router as profit_analysis_router

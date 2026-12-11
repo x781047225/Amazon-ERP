@@ -11,6 +11,7 @@ MENU={
  'fba':('FBA货件',{'list':'货件列表','sta':'STA任务','invoice':'清关发票','declaration':'报关单'}),
  'procurement':('采购管理',{'plans':'采购计划','orders':'采购单'}),'shipping':('发货计划',{}),
  'replenishment':('补货建议',{}),'warehouse':('仓库',{}),
+ 'enterprise-ledger':('企业账本',{'public':'公共支出'}),
  'finance':('财务分析',{'records':'利润分析与结算明细','jobs':'同步记录','summary':'财务报表下载'}),
  'advertising':('广告活动',{'ad':'广告','target':'投放','negative':'否定投放','search':'搜索词','logs':'操作记录'}),
  'users':('用户管理',{'users':'用户管理','roles':'角色管理','mcp':'MCP'}),
@@ -18,8 +19,13 @@ MENU={
  'settings':('设置',{'warehouses':'仓库管理','stores':'店铺授权管理','addresses':'地址管理','profiles':'合规信息','clearance':'清关编码','declaration':'报关编码','sync-data':'同步数据','ads-queue':'广告消息队列','mail':'绩效邮件','mcp-functions':'MCP功能','ads-accounts':'广告账户'})}
 CATALOG=[{'key':key,'menu':label,'tab':'菜单','parent':None} for key,(label,tabs) in MENU.items()]
 for key,(label,tabs) in MENU.items():CATALOG.extend({'key':key+'.'+t,'menu':label,'tab':name,'parent':key} for t,name in tabs.items())
+LEDGER_PUBLIC='enterprise-ledger.public'
+LEDGER_SETTINGS='enterprise-ledger.settings'
+LEGACY_LEDGER_SETTINGS={LEDGER_SETTINGS+'.view', LEDGER_SETTINGS+'.operate'}
 # Keep persisted grants/API guards stable while moving code catalogues in the UI.
 for entry in CATALOG:
+ if entry['key']=='enterprise-ledger':entry['tab']='账本'
+ if entry['key']==LEDGER_PUBLIC:entry['parent']=None
  if entry['key'] in ('settings.clearance','settings.declaration'):entry.update(menu='产品管理',parent='products')
 KEYS={r['key'] for r in CATALOG}
 ALL={k+'.'+a for k in KEYS for a in ('view','operate')}
@@ -29,18 +35,18 @@ def grants(user_id):
   roles=list(db.scalars(select(Role).join(UserRole,UserRole.role_id==Role.id).where(UserRole.user_id==user_id)))
   return {'roles':[{'id':r.id,'name':r.name} for r in roles],'permissions':sorted(set(p for r in roles for p in r.permissions if p in ALL))}
 def normalize(values):
- if any(p not in ALL for p in values):raise HTTPException(422,'包含未知权限')
- out=set(values)
+ out=set(values)-LEGACY_LEDGER_SETTINGS
+ if not out<=ALL:raise HTTPException(422,'包含未知权限')
  for p in list(out):
   key,action=p.rsplit('.',1)
   out.add(key+'.view')
-  if '.' in key:out.add(key.split('.')[0]+'.view')
+  if '.' in key and key!=LEDGER_PUBLIC:out.add(key.split('.')[0]+'.view')
  return sorted(out)
 def can(p,key,action='view'):
  if p and p.get('is_admin'):return True
- if not p:return False
+ if not p or key==LEDGER_SETTINGS:return False
  perms=p.get('permissions',[])
- return key+'.'+action in perms and ('.' not in key or key.split('.')[0]+'.view' in perms)
+ return key+'.'+action in perms and ('.' not in key or key==LEDGER_PUBLIC or key.split('.')[0]+'.view' in perms)
 def require(key,action='view'):
  from .auth import principal
  if not can(principal.get(),key,action):raise HTTPException(403,'没有此页面的'+('操作' if action=='operate' else '查看')+'权限')
@@ -127,6 +133,12 @@ def route_keys(path,query,body,method):
  if path.startswith('/api/listing'):return ['listing']
  if path.startswith('/api/orders') or path.startswith('/api/order-overview') or path.startswith('/api/sync'):return ['orders']
  if path.startswith('/api/dashboard'):return ['home']
+ if path.startswith('/api/enterprise-ledger/'):
+  leaf=path.removeprefix('/api/enterprise-ledger/')
+  if leaf.startswith('settings/'):return [LEDGER_SETTINGS]
+  if read and leaf=='public-companies':return [LEDGER_PUBLIC]
+  if read and (leaf=='entries' or leaf.startswith('receipts/')):return ['enterprise-ledger',LEDGER_PUBLIC]
+  return ['enterprise-ledger']
  if path.startswith('/api/finance/summary'):return ['finance.summary']
  if path.startswith('/api/finance/jobs'):return ['finance.jobs']
  if path.startswith('/api/finance'):return ['finance.records']
