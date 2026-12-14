@@ -37,7 +37,7 @@ def public_user(u,current=None):
     from .permissions import grants
     access=grants(u.id)
     allowed=list(STORE_NAMES) if u.is_admin else [s for s in u.stores if s in STORE_NAMES]
-    return {**access,'warehouse_ids':u.warehouse_ids or [],'id':u.id,'username':u.username,'name':u.name,'email':u.email,'is_admin':bool(u.is_admin),'active':bool(u.active),'stores':allowed,'default_store':u.default_store if u.default_store in allowed else next(iter(allowed),''),'current_store':current if current in allowed else u.default_store if u.default_store in allowed else next(iter(allowed),'')}
+    return {**access,'company_ids':u.company_ids or [],'warehouse_ids':u.warehouse_ids or [],'id':u.id,'username':u.username,'name':u.name,'email':u.email,'is_admin':bool(u.is_admin),'active':bool(u.active),'stores':allowed,'default_store':u.default_store if u.default_store in allowed else next(iter(allowed),''),'current_store':current if current in allowed else u.default_store if u.default_store in allowed else next(iter(allowed),'')}
 def resolve_session(request):
     raw=request.cookies.get(COOKIE,'')
     if not raw:return None
@@ -211,6 +211,7 @@ class UserConfig(BaseModel):
     stores:list[str]=Field(min_length=1,max_length=20)
     default_store:str
     active:bool=True
+    company_ids:list[int]|None=Field(default=None,max_length=500)
     warehouse_ids:list[int]=Field(default_factory=list,max_length=500)
     role_ids:list[int]=Field(default_factory=list,max_length=50)
 class NewUser(UserConfig):
@@ -224,10 +225,34 @@ def validate_config(b):
     if set(b.warehouse_ids)!=found:raise HTTPException(422,'存在无权限或不存在的仓库')
     if not principal.get()['is_admin'] and not set(b.stores).issubset(allowed_stores()):raise HTTPException(403,'不能分配超出自身范围的店铺')
     if b.default_store not in b.stores or any(s not in STORE_NAMES for s in b.stores):raise HTTPException(422,'主营店铺必须属于已授权店铺')
+def apply_company_grants(db, user, body, actor):
+    if body.company_ids is None:
+        return
+    if not actor['is_admin']:
+        raise HTTPException(403, '只有管理员可以分配企业权限')
+    ids = sorted(set(body.company_ids))
+    company = m.EnterpriseCompany
+    if set(db.scalars(select(company.id).where(company.id.in_(ids)))) != set(ids):
+        raise HTTPException(422, '存在无效的企业')
+    user.company_ids = [] if user.is_admin else ids
+
+
 @router.get('/users')
 def users():
-    require_admin()
-    with Session() as db:return {'users':[public_user(u) for u in db.scalars(select(m.User).order_by(m.User.id))],'stores':list(STORE_NAMES) if principal.get()['is_admin'] else allowed_stores(),'warehouses':[{'id':w.id,'name':w.name} for w in db.scalars(select(m.Warehouse).order_by(m.Warehouse.id))]}
+    actor = require_admin()
+    with Session() as db:
+        rows = [public_user(u) for u in db.scalars(select(m.User).order_by(m.User.id))]
+        companies = []
+        if actor['is_admin']:
+            company = m.EnterpriseCompany
+            companies = [dict(id=i, name=n) for i,n in db.execute(select(company.id, company.name).order_by(company.name))]
+        else:
+            for row in rows:
+                row.pop('company_ids', None)
+        return {'users':rows, 'companies':companies,
+                'stores':list(STORE_NAMES) if actor['is_admin'] else allowed_stores(),
+                'warehouses':[{'id':w.id,'name':w.name} for w in db.scalars(select(m.Warehouse).order_by(m.Warehouse.id))]}
+
 @router.post('/users')
 def create_user(body:NewUser):
     actor=require_admin();validate_config(body)
@@ -235,8 +260,9 @@ def create_user(body:NewUser):
         with Session.begin() as db:
             u=m.User(username=body.username.lower(),name=body.name,email=body.email,password_hash=hash_password(body.password),warehouse_ids=list(set(body.warehouse_ids)),stores=list(dict.fromkeys(body.stores)),default_store=body.default_store,active=int(body.active),is_admin=0);db.add(u);db.flush()
             from .access import assign
+            apply_company_grants(db,u,body,actor)
             assign(db,u,body.role_ids);db.flush()
-            db.add(m.AccessAudit(actor=actor['username'],action='create_user',target=u.username,detail={'stores':u.stores,'default_store':u.default_store,'warehouse_ids':u.warehouse_ids,'role_ids':body.role_ids}));result={**public_user(u),'roles':[{'id':i} for i in body.role_ids]}
+            db.add(m.AccessAudit(actor=actor['username'],action='create_user',target=u.username,detail={'stores':u.stores,'default_store':u.default_store,'warehouse_ids':u.warehouse_ids,'company_ids':u.company_ids,'role_ids':body.role_ids}));result={**public_user(u),'roles':[{'id':i} for i in body.role_ids]}
     except IntegrityError:raise HTTPException(409,'账号已存在') from None
     return result
 @router.post('/users/{pk}/settings')
@@ -248,12 +274,13 @@ def settings(pk:int,body:UserConfig):
         if u.is_admin and not actor['is_admin']:raise HTTPException(403,'只有管理员可以修改管理员账号')
         if u.is_admin and not body.active:raise HTTPException(422,'管理员账号不能停用')
         from .access import assign
+        apply_company_grants(db,u,body,actor)
         assign(db,u,body.role_ids);db.flush()
         for field in ('name','email'):
             if field in body.model_fields_set:setattr(u,field,getattr(body,field))
         u.warehouse_ids=list(set(body.warehouse_ids));u.stores=list(dict.fromkeys(body.stores));u.default_store=body.default_store;u.active=int(body.active)
         db.execute(delete(m.LoginSession).where(m.LoginSession.user_id==pk))
-        db.add(m.AccessAudit(actor=actor['username'],action='set_access',target=u.username,detail={'stores':u.stores,'default_store':u.default_store,'active':u.active,'warehouse_ids':u.warehouse_ids,'role_ids':body.role_ids}))
+        db.add(m.AccessAudit(actor=actor['username'],action='set_access',target=u.username,detail={'stores':u.stores,'default_store':u.default_store,'active':u.active,'warehouse_ids':u.warehouse_ids,'company_ids':u.company_ids,'role_ids':body.role_ids}))
         return public_user(u)
 @router.post('/users/{pk}/password')
 def reset_password(pk:int,body:Password):
@@ -262,6 +289,8 @@ def reset_password(pk:int,body:Password):
         u=db.get(m.User,pk)
         if not u:raise HTTPException(404,'用户不存在')
         if u.is_admin and not actor['is_admin']:raise HTTPException(403,'只有管理员可以重置管理员密码')
+        from .access import guard_enterprise_user
+        guard_enterprise_user(db,pk)
         u.password_hash=hash_password(body.password)
         db.execute(delete(m.LoginSession).where(m.LoginSession.user_id==pk))
         db.add(m.AccessAudit(actor=actor['username'],action='reset_password',target=u.username,detail={}))

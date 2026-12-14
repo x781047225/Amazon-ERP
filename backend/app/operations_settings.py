@@ -18,10 +18,11 @@ class Body(BaseModel):model_config=ConfigDict(extra='forbid',str_strip_whitespac
 from .store_credentials import StoreCredential,encode,decode
 from typing import Literal
 from urllib.parse import urlsplit
-SECRET_FIELDS={'client_secret','refresh_token','proxy_password','ads_client_secret','ads_refresh_token'}
+PROCUREMENT_1688_SECRETS = {'procurement_1688_app_key', 'procurement_1688_app_secret', 'procurement_1688_token'}
+SECRET_FIELDS={'client_secret','refresh_token','proxy_password','ads_client_secret','ads_refresh_token'} | PROCUREMENT_1688_SECRETS
 def public_store(row):
  d=decode(row)
- return {'name':row.name,**{k:v for k,v in d.items() if k not in SECRET_FIELDS and k!='upstream_proxy'},'upstream_proxy':d.get('upstream_proxy',''),'configured':{k:bool(d.get(k)) for k in SECRET_FIELDS},'authorized':all(d.get(k) for k in ['seller_id','client_id','client_secret','refresh_token']),'ads_authorized':all(d.get('ads_'+k) for k in ['client_id','client_secret','refresh_token','api_url']),'proxy_configured':bool(d.get('proxy_host'))}
+ return {'name':row.name,**{k:v for k,v in d.items() if k not in SECRET_FIELDS and k!='upstream_proxy'},'upstream_proxy':d.get('upstream_proxy',''),'configured':{k:bool(d.get(k)) for k in SECRET_FIELDS},'authorized':all(d.get(k) for k in ['seller_id','client_id','client_secret','refresh_token']),'ads_authorized':all(d.get('ads_'+k) for k in ['client_id','client_secret','refresh_token','api_url']),'proxy_configured':bool(d.get('proxy_host')),'procurement_1688_configured':bool(d.get('procurement_1688_account')) and all(d.get(k) for k in PROCUREMENT_1688_SECRETS)}
 @router.get('/stores')
 def stores():
  from .mail_models import MailConnection
@@ -44,6 +45,10 @@ class Authorization(Body):
  ads_client_secret:str=Field(default='',max_length=1024)
  ads_refresh_token:str=Field(default='',max_length=4096)
  ads_api_url:str=Field(default='https://advertising-api-eu.amazon.com',max_length=255)
+ procurement_1688_account:str=Field(default='',max_length=128)
+ procurement_1688_app_key:str=Field(default='',max_length=512)
+ procurement_1688_app_secret:str=Field(default='',max_length=1024)
+ procurement_1688_token:str=Field(default='',max_length=4096)
  clear_secrets:list[str]=Field(default_factory=list)
 @router.post('/stores/{store}')
 def authorization(store:str,b:Authorization):
@@ -58,6 +63,13 @@ def authorization(store:str,b:Authorization):
    if not data.get(k):data.pop(k,None)
   data.update({k:'' for k in b.clear_secrets});changed=[k for k,v in data.items() if old.get(k)!=v]
   value={**old,**data};value.setdefault('ads_api_url',b.ads_api_url)
+  if old.get('procurement_1688_account') and 'procurement_1688_account' in changed:
+   if not value['procurement_1688_account']:
+    value['procurement_1688_token']=''
+   elif not data.get('procurement_1688_token'):
+    raise HTTPException(422,'更换 1688 账号时，请填写该账号对应的新 Token')
+  if old.get('procurement_1688_token') != value.get('procurement_1688_token') and 'procurement_1688_token' not in changed:
+   changed.append('procurement_1688_token')
   merged=Authorization(**value)
   if merged.ads_api_url not in ['https://advertising-api.amazon.com','https://advertising-api-eu.amazon.com','https://advertising-api-fe.amazon.com']:raise HTTPException(422,'广告 API URL 请选择亚马逊官方地址')
   if merged.proxy_host and (not merged.proxy_port or any(c in merged.proxy_host for c in '/@?# \r\n')):raise HTTPException(422,'请填写有效代理 IP/主机和端口')

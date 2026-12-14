@@ -146,3 +146,32 @@ def test_site_quote_without_price_attribute_enables_pricing(market):
     assert p['editable'] and p['price']=='11.49' and p['currency']=='EUR'
     d['offers'].append(d['offers'][1].copy())
     assert not b.pricing(SimpleNamespace(marketplace=market,attributes=d['attributes'],listing_data=d,synced_at=AT))['editable']
+
+
+def test_shared_eu_cover_is_independent_of_page_and_market_filter():
+    for market in ('DE','UK','SE'):
+        data=priced()
+        data['summaries'][0]['marketplaceId']=MARKETS[market]
+        seed(data,market=market)
+    with Session.begin() as db:
+        def add(oid,market,units,sku='TEST-SKU',asin='B0TEST0003',store='DemoStoreA',status='SHIPPED',days=1):
+            at=AT-timedelta(days=days)
+            order=Order(store=store,order_id=oid,marketplace=market,purchased_at=at,updated_at=at,status=status,quantity=units)
+            db.add(order)
+            db.flush()
+            db.add(Item(order_pk=order.id,item_id=oid,sku=sku,asin=asin,quantity=units))
+        for market,units in [('DE',56),('ES',46),('FR',62),('IE',17),('PL',1),('IT',30),('BE',7),('UK',57)]:
+            add(market,market,units)
+        add('other','FR',99,store='DemoStoreB')
+        add('different','FR',99,sku='OTHER')
+        add('asin','FR',99,asin='B0TEST0004')
+        add('cancel','FR',99,status='CANCELED')
+        add('old','FR',99,days=8)
+        add('today','FR',99,days=0)
+    with patch('app.listing_business.now',return_value=AT):
+        for market,local,cover in [('DE',56,219),('SE',0,219),('UK',57,57)]:
+            response=client.get('/api/listings',params={'marketplace':market,'page_size':1})
+            assert response.status_code==200
+            sales=response.json()['listings'][0]['sales']
+            assert sales['values']['7']['units']==local
+            assert sales['cover_units_7']==cover

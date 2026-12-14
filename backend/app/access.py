@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from .db import Session
 from .models import User,AccessAudit,now
 from .access_models import Role,UserRole,PersonalToken
-from .permissions import CATALOG,ALL,require,normalize,can
+from .permissions import CATALOG,ALL,require,normalize,can,protect_enterprise_grants,FINANCE_ROLE,LEDGER_RECONCILE
 from .auth import principal,public_user
 router=APIRouter(prefix='/api/access')
 class Body(BaseModel):model_config=ConfigDict(extra='forbid',str_strip_whitespace=True)
@@ -22,15 +22,21 @@ def catalog():return CATALOG
 @router.get('/roles')
 def roles():
  with Session() as db:return [dict(id=r.id,name=r.name,description=r.description,permissions=r.permissions,users=db.scalar(select(func.count()).select_from(UserRole).where(UserRole.role_id==r.id))) for r in db.scalars(select(Role).order_by(Role.id))]
+def validate_finance_role(name,permissions):
+ if LEDGER_RECONCILE in permissions and name!=FINANCE_ROLE:
+  raise HTTPException(422,'账本核算权限只能分配给「财务」角色')
+
 @router.post('/roles')
 @router.post('/roles/{pk}')
 def save_role(b:RoleBody,pk:int|None=None):
  require('users.roles','operate');perms=normalize(b.permissions)
+ validate_finance_role(b.name,perms)
  try:
   with Session.begin() as db:
-   r=db.get(Role,pk) if pk else Role()
+   r=db.get(Role,pk,with_for_update=True) if pk else Role()
    if not r:raise HTTPException(404,'角色不存在')
    before=list(r.permissions or [])
+   protect_enterprise_grants(before,perms)
    r.name=b.name;r.description=b.description;r.permissions=perms;db.add(r);db.flush()
    log(db,'role_save',r.id,{'name':r.name,'before':before,'permissions':perms});return {'id':r.id}
  except IntegrityError:raise HTTPException(409,'角色名称已存在') from None
@@ -41,7 +47,10 @@ def save_permissions(pk:int,b:PermissionBody):
  with Session.begin() as db:
   r=db.scalar(select(Role).where(Role.id==pk).with_for_update())
   if not r:raise HTTPException(404,'角色不存在')
-  before=r.permissions;r.permissions=normalize(b.permissions)
+  before=r.permissions; updated=normalize(b.permissions)
+  validate_finance_role(r.name,updated)
+  protect_enterprise_grants(before,updated)
+  r.permissions=updated
   log(db,'role_permissions',pk,{'before':before,'permissions':r.permissions})
  return {'ok':True}
 @router.post('/roles/{pk}/delete')
@@ -51,13 +60,22 @@ def delete_role(pk:int):
   r=db.scalar(select(Role).where(Role.id==pk).with_for_update())
   if not r:raise HTTPException(404,'角色不存在')
   if db.scalar(select(UserRole.user_id).where(UserRole.role_id==pk).limit(1)):raise HTTPException(409,'此角色已分配给用户，请先解除分配')
+  protect_enterprise_grants(r.permissions,[])
   log(db,'role_delete',pk,{'name':r.name});db.delete(r)
  return {'ok':True}
 def assign(db,u,ids):
  ids=set(ids)
- if ids and len(list(db.scalars(select(Role.id).where(Role.id.in_(ids)).with_for_update())))!=len(ids):raise HTTPException(422,'包含不存在的角色')
+ roles=list(db.scalars(select(Role).where(Role.id.in_(ids)).order_by(Role.id).with_for_update()))
+ if len(roles)!=len(ids):raise HTTPException(422,'包含不存在的角色')
+ guard_enterprise_user(db,u.id)
+ protect_enterprise_grants([], {p for role in roles for p in role.permissions})
  db.execute(delete(UserRole).where(UserRole.user_id==u.id))
  db.add_all(UserRole(user_id=u.id,role_id=i) for i in ids)
+
+def guard_enterprise_user(db,user_id):
+ current=db.scalars(select(Role).join(UserRole,UserRole.role_id==Role.id).where(UserRole.user_id==user_id)
+                    .order_by(Role.id).with_for_update(of=Role))
+ protect_enterprise_grants([], {p for role in current for p in role.permissions})
 
 def token_json(t):return {'id':t.id,'user_id':t.user_id,'prefix':t.prefix,'created_at':t.created_at,'expires_at':t.expires_at,'last_used_at':t.last_used_at,'status':'已撤销' if t.revoked_at else '已过期' if t.expires_at<=now() else '有效'}
 @router.get('/tokens')

@@ -23,12 +23,11 @@ from .procurement_models import PurchasePlan,PurchaseOrder,new_plan_batch_code
 from .shipping_models import ShippingTask
 from .replenishment_models import ReplenishmentRule,ReplenishmentGeneration
 from .auth import principal,require_store,require_admin,allowed_stores
-from .listing_query import interval,boundaries
+from .listing_query import EU,interval,boundaries
 from .listing_business import parse_dt,ZONES
 from .settings import MARKETS,STORES
 from .products import product_images,audit
 router=APIRouter(prefix='/api/replenishment')
-EU=('DE','FR','IT','ES','NL','BE','PL','SE','IE')
 TIMES={'UK':{'air':12,'truck':25,'sea':50},'EU':{'air':15,'truck':30,'sea':60}}
 def region(m):return 'UK' if m=='UK' else 'EU' if m in EU else None
 def ceil(v):return max(0,int(Decimal(str(v)).to_integral_value(rounding=ROUND_CEILING)))

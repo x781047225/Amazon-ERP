@@ -72,7 +72,7 @@ const procurementPanel=ref<any>(null),procurementGenerators=new Map<string,any>(
 function openProcurementGenerate(context:any){const key='purchase-generate-'+Date.now()+'-'+Math.random().toString(36).slice(2,7);insertTab({key,title:context.mode==='purchase'?'生成采购单':'生成发货计划',procurementGenerate:context});tab.value=key}
 function procurementGenerated(key:string){removeTab(key);navigate('procurement');nextTick(()=>procurementPanel.value?.refresh())}
 function canOpenModule(key:string){
-  return can(key)||(key==='enterprise-ledger'&&can('enterprise-ledger.public'))
+  return can(key)||(key==='enterprise-ledger'&&['public','company','employees','attendance','payslips','contributions','self'].some(tab=>can('enterprise-ledger.'+tab)))
 }
 const tabStorageKey='erp:workspace-tabs:'+session.value!.username
 const opened=ref<WorkTab[]>([{key:'home'}])
@@ -204,7 +204,7 @@ let timer:ReturnType<typeof setInterval>,polling=false
 onMounted(async()=>{void refreshUserNames().catch(()=>{});try{const o=await api('/options');Object.assign(options,o,{markets:o.order_markets||o.markets});form.stores=[...options.stores]}catch(e){error.value=(e as Error).message}if(tab.value==='orders')await refresh();timer=setInterval(async()=>{if(polling)return;polling=true;try{const wasActive=activeJobs.value.length>0;await fetchJobs();if(activeJobs.value.length||wasActive||(tab.value==='orders'&&(orderSync.value?.active||orders.value.some(o=>o.estimate?.pending))))await loadOrders(true)}finally{polling=false}},8000)})
 onUnmounted(()=>clearInterval(timer))
 
-const titles:Record<string,string>={home:'首页',todos:'待办事项',orders:'订单中心',listing:'Listing',fba:'FBA 货件',finance:'财务分析','enterprise-ledger':'企业账本',users:'用户管理',products:'产品管理',warehouse:'仓库',logistics:'物流中心',settings:'设置',procurement:'采购管理',shipping:'发货计划',replenishment:'补货建议',advertising:'广告活动'}
+const titles:Record<string,string>={home:'首页',todos:'待办事项',orders:'订单中心',listing:'Listing',fba:'FBA 货件',finance:'财务分析','enterprise-ledger':'企业管理',users:'用户管理',products:'产品管理',warehouse:'仓库',logistics:'物流中心',settings:'设置',procurement:'采购管理',shipping:'发货计划',replenishment:'补货建议',advertising:'广告活动'}
 async function switchStore(value:string){
  if(listingPanel.value&&!(await listingPanel.value.canLeave()))return
  for(const editor of listingEditors.values())if(!(await editor.canLeave()))return
@@ -234,7 +234,7 @@ async function logout(){try{await ElMessageBox.confirm('退出会清除本次会
   <button v-if="can('replenishment')" class="nav-item" aria-label="补货建议" title="补货建议" :class="{active:tab==='replenishment'}" @click="navigate('replenishment')"><el-icon><ShoppingCart/></el-icon><span class="nav-label-full">补货建议</span><span class="nav-label-short" aria-hidden="true">补货</span></button>
   <button v-if="can('warehouse')" class="nav-item" aria-label="仓库" title="仓库" :class="{active:tab==='warehouse'}" @click="navigate('warehouse')"><el-icon><OfficeBuilding/></el-icon><span class="nav-label-full">仓库</span><span class="nav-label-short" aria-hidden="true">仓库</span></button>
   <button v-if="can('finance')" class="nav-item" aria-label="财务分析" title="财务分析" :class="{active:tab==='finance'}" @click="navigate('finance')"><el-icon><ShoppingCart/></el-icon><span class="nav-label-full">财务分析</span><span class="nav-label-short" aria-hidden="true">财务</span></button>
-  <button v-if="canOpenModule('enterprise-ledger')" class="nav-item" aria-label="企业账本" title="企业账本" :class="{active:tab==='enterprise-ledger'}" @click="navigate('enterprise-ledger')"><el-icon><Document/></el-icon><span class="nav-label-full">企业账本</span><span class="nav-label-short" aria-hidden="true">账本</span></button>
+  <button v-if="canOpenModule('enterprise-ledger')" class="nav-item" aria-label="企业管理" title="企业管理" :class="{active:tab==='enterprise-ledger'}" @click="navigate('enterprise-ledger')"><el-icon><Document/></el-icon><span class="nav-label-full">企业管理</span><span class="nav-label-short" aria-hidden="true">企业</span></button>
   <button v-if="canAccessAds" class="nav-item" aria-label="广告活动" title="广告活动" :class="{active:tab==='advertising'||tab.startsWith('ads-')}" @click="navigate('advertising')"><el-icon><Document/></el-icon><span class="nav-label-full">广告活动</span><span class="nav-label-short" aria-hidden="true">广告</span></button>
   <button v-if="can('users')" class="nav-item" aria-label="用户管理" title="用户管理" :class="{active:tab==='users'}" @click="navigate('users')"><el-icon><Setting/></el-icon><span class="nav-label-full">用户管理</span><span class="nav-label-short" aria-hidden="true">用户</span></button>
   <button v-if="can('settings')" class="nav-item" aria-label="设置" title="设置" :class="{active:tab==='settings'}" @click="navigate('settings')"><el-icon><Setting/></el-icon><span class="nav-label-full">设置</span><span class="nav-label-short" aria-hidden="true">设置</span></button>

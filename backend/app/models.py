@@ -235,6 +235,7 @@ class ListingSubmission(Base):
     checked_at=Column(DateTime(timezone=True))
 
 class User(Base):
+    company_ids=Column(JSONB,nullable=False,default=list,server_default='[]')
     warehouse_ids=Column(JSONB,nullable=False,default=list,server_default='[]')
     __tablename__='users'
     id=Column(Integer,primary_key=True)
@@ -479,3 +480,5 @@ from .ads_queue_models import AdsMessageQueue,AdsMessageInbox
 from .ads_strategy_models import AdsStrategy,AdsStrategyBinding
 
 from .enterprise_ledger_models import EnterpriseCompany, EnterpriseBook, EnterpriseEntry, EnterpriseReceipt
+
+from .enterprise_people_models import EnterpriseEmployee, EnterpriseAttendance, EnterprisePayslip, EnterpriseContribution

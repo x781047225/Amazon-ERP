@@ -255,3 +255,26 @@ def test_remembered_login_rejects_bad_credentials_and_non_boolean():
  assert c.post('/api/auth/login',json={'username':'admin','password':'wrong','remember_me':True},headers=HEAD).status_code==401
  assert c.post('/api/auth/login',json={'username':'admin','password':'test-admin-password','remember_me':'false'},headers=HEAD).status_code==422
  with Session() as db:assert db.scalar(select(func.count()).select_from(LoginSession))==0
+
+
+def test_explicit_company_scope_across_stores_and_revocation():
+    admin = client()
+    root = '/api/enterprise-ledger'
+    ids = [admin.post(root+'/settings/companies', headers=HEAD, json={'name': name, 'store': store}).json()['id']
+           for name,store in [('A','DemoStoreA'),('B','DemoStoreA'),('C','DemoStoreB')]]
+    role = admin.post('/api/access/roles', headers=HEAD, json={
+        'name':'Scoped test', 'permissions':['enterprise-ledger.view','enterprise-ledger.employees.view',
+                                             'users.users.operate']}).json()['id']
+    config = dict(stores=['DemoStoreA'], default_store='DemoStoreA', role_ids=[role])
+    uid = admin.post('/api/users', headers=HEAD, json=dict(config, username='scoped',password='654321',
+                                                         company_ids=[ids[0], ids[2]])).json()['id']
+    user = client('scoped','654321')
+    path = f'/api/users/{uid}/settings'
+    assert [c['id'] for c in user.get(root+'/overview').json()['companies']] == ids[::2]
+    assert [c['id'] for c in user.get('/api/enterprise-people/employees/companies').json()] == ids[::2]
+    assert user.post(path,headers=HEAD,json=dict(config, company_ids=ids)).status_code == 403
+    assert admin.post(path,headers=HEAD,json=dict(config, company_ids=[-1])).status_code == 422
+    assert admin.post(path,headers=HEAD,json=config).json()['company_ids'] == ids[::2]
+    assert admin.post(path,headers=HEAD,json=dict(config,company_ids=[])).status_code == 200
+    assert user.get(root+'/overview').status_code == 401
+    assert client('scoped','654321').get(root+'/overview').json()['companies'] == []

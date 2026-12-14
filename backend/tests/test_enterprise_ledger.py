@@ -23,6 +23,13 @@ def post(path, **body):
     return response.json()
 
 
+def book_company(book_id):
+    from app.db import Session
+    from app.models import EnterpriseBook
+    with Session() as db:
+        return db.get(EnterpriseBook, book_id).company_id
+
+
 def create_books():
     company = post('/settings/companies', name='Test operations company', store='DemoStoreA')['id']
     fields = {'company_id': company, 'opening_balance': '0.00'}
@@ -83,7 +90,7 @@ def test_receipts_are_private_and_reject_non_images(monkeypatch):
     assert response.headers['cache-control'] == 'no-store'
     assert client.get(base+'/entries', params={'book_id': bank}).json()['rows'][0]['receipts'] == [image]
 
-    member = {'id':1,'username':'member','is_admin':False,'stores':['DemoStoreA'],'permissions':['enterprise-ledger.view']}
+    member = {'id':1,'username':'member','is_admin': False, 'company_ids': [book_company(bank)], 'stores':['DemoStoreA'],'permissions':['enterprise-ledger.view']}
     monkeypatch.setattr(auth, 'resolve_session', lambda _: member)
     assert client.get(image['url']).status_code == 200
     assert client.post(base+upload, json={'content':'PHN2Zy8+'}).status_code == 403
@@ -142,7 +149,7 @@ def test_add_eur_to_existing_account_and_list_internal_exchange_once():
     assert balances() == {gbp: 150, eur: 95}
 
 
-def test_store_isolation_and_cross_store_public_directory(monkeypatch):
+def test_company_isolation_and_cross_company_public_directory(monkeypatch):
     from app.db import Session
     from app.enterprise_ledger_models import EnterpriseCompany
 
@@ -160,7 +167,7 @@ def test_store_isolation_and_cross_store_public_directory(monkeypatch):
     with Session.begin() as db:
         db.add(EnterpriseCompany(name='Legacy unbound company'))
 
-    member = {'id': 9, 'username': 'store-a', 'is_admin': False, 'stores': ['DemoStoreA'],
+    member = {'id': 9, 'username': 'store-a', 'is_admin': False, 'company_ids': [book_company(first)], 'stores': ['DemoStoreA'],
               'permissions': ['enterprise-ledger.view', 'enterprise-ledger.operate',
                               'enterprise-ledger.settings.view', 'enterprise-ledger.settings.operate']}
     monkeypatch.setattr(auth, 'resolve_session', lambda _: member)
@@ -190,7 +197,7 @@ def test_store_isolation_and_cross_store_public_directory(monkeypatch):
                        json={'category': '仓租', 'is_public': False}).status_code == 404
     assert client.post(base+f'/entries/{shared}/receipts', json={'content': content}).status_code == 404
 
-    member['stores'] = ['DemoStoreB']
+    member['company_ids'] = [second_company]
     previous = member['permissions']
     member['permissions'] = ['enterprise-ledger.public.view']
     assert client.get(base+'/overview').status_code == 403
@@ -201,23 +208,28 @@ def test_store_isolation_and_cross_store_public_directory(monkeypatch):
     assert client.get(private_receipt).status_code == 404
     member['permissions'] = previous
     post(f'/entries/{shared}/details', category='仓租', is_public=False)
-    member['stores'] = []
+    member['company_ids'] = []
     assert client.get(shared_receipt).status_code == 404
     assert client.get(base+'/entries', params={'public_only': 'true'}).json()['total'] == 0
 
 
-def test_admin_settings_cannot_be_granted_and_role_catalog_is_independent(monkeypatch):
+def test_legacy_settings_grants_stay_inactive_and_new_permissions_are_independent(monkeypatch):
     from app.permissions import CATALOG, normalize
 
-    entries = [(item['tab'], item['parent']) for item in CATALOG if item['menu'] == '企业账本']
-    assert entries == [('账本', None), ('公共支出', None)]
-    assert normalize(['enterprise-ledger.public.view', 'enterprise-ledger.settings.operate']) == [
+    entries = [(item['tab'], item['parent']) for item in CATALOG if item['menu'] == '企业管理']
+    assert entries == [(tab, None) for tab in (
+        '企业账本', '公共支出', '企业信息', '企业 MCP 新增', '员工', '考勤管理', '薪酬及工资条管理', '社保公积金', '本人考勤及工资条',
+    )]
+    assert normalize(['enterprise-ledger.public.view', 'enterprise-ledger.settings.operate', 'enterprise-ledger.book-settings.view']) == [
         'enterprise-ledger.public.view',
+    ]
+    assert normalize(['enterprise-ledger.company.operate']) == [
+        'enterprise-ledger.company.operate', 'enterprise-ledger.company.view',
     ]
     assert normalize(['enterprise-ledger.operate']) == ['enterprise-ledger.operate', 'enterprise-ledger.view']
 
     company = post('/settings/companies', name='Existing company', store='DemoStoreA')['id']
-    member = {'id': 9, 'username': 'member', 'is_admin': False, 'stores': ['DemoStoreA'],
+    member = {'id': 9, 'username': 'member', 'is_admin': False, 'company_ids': [company], 'stores': ['DemoStoreA'],
               'permissions': ['enterprise-ledger.view', 'enterprise-ledger.settings.view',
                               'enterprise-ledger.settings.operate']}
     monkeypatch.setattr(auth, 'resolve_session', lambda _: member)
@@ -250,7 +262,7 @@ def test_all_books_type_filter_and_chart_respect_store_scope(monkeypatch):
     scoped_book = client.get(base+'/entries', params={'account_id': gbp, 'kind': 'transfer'}).json()
     assert scoped_book['total'] == 1 and scoped_book['type_counts'] == {'income': 1, 'transfer': 1}
 
-    member = {'id': 9, 'username': 'store-a', 'is_admin': False, 'stores': ['DemoStoreA'],
+    member = {'id': 9, 'username': 'store-a', 'is_admin': False, 'company_ids': [owns_company], 'stores': ['DemoStoreA'],
               'permissions': ['enterprise-ledger.view']}
     monkeypatch.setattr(auth, 'resolve_session', lambda _: member)
     member_rows = client.get(base+'/entries').json()
@@ -291,6 +303,11 @@ def test_optional_times_follow_the_current_account_and_sort():
     post(f'/entries/{identifier}/receive', received_on=day, received_time='11:45')
     incoming = client.get(base+'/entries', params={'book_id': bank}).json()['rows']
     assert [row['time'] for row in incoming] == ['19:30:00', '11:45:00', '08:10:00', None]
+    params = {'account_id': bank, 'date_order': 'asc', 'page_size': 2}
+    first = client.get(base+'/entries', params=params).json()['rows']
+    second = client.get(base+'/entries', params={**params, 'page': 2}).json()['rows']
+    assert [row['time'] for row in first] == ['08:10:00', '11:45:00']
+    assert [row['time'] for row in second] == ['19:30:00', None]
     outgoing = client.get(base+'/entries', params={'account_id': sender}).json()['rows']
     assert outgoing[0]['time'] == '09:10:00'
     assert post('/entries', **transfer)['id'] == identifier
@@ -332,22 +349,30 @@ def test_full_edit_changes_both_balances_and_reconciliation_locks_all_writes():
     assert client.post(base+f'/entries/{transfer}/receive', json={'received_on': day}).status_code == 409
 
 
-def test_edit_and_reconcile_enforce_store_scope_and_batch_is_atomic(monkeypatch):
+def test_edit_enforces_company_scope_and_reconciliation_requires_finance_grant(monkeypatch):
     _, _, own = create_books()
     company = post('/settings/companies', name='Another company', store='DemoStoreB')['id']
     other_book = post('/settings/books', company_id=company, name='Other bank', currency='CNY')['id']
     own_entry = post('/entries', **entry(own, 'expense', '20', '其他'))['id']
     other_entry = post('/entries', **entry(other_book, 'income', '50', '回款', is_public=True))['id']
-    actor = {'id':9,'username':'member','is_admin':False,'stores':['DemoStoreA'],
+    actor = {'id':9,'username':'member','is_admin': False, 'company_ids': [book_company(own)], 'stores':['DemoStoreA'],
              'permissions':['enterprise-ledger.view','enterprise-ledger.operate','enterprise-ledger.public.view']}
     monkeypatch.setattr(auth, 'resolve_session', lambda _: actor)
     data = client.get(base+'/entries').json()['rows'][0]
     changes = entry(other_book, 'income', '55', '回款')
     changes.pop('request_id')
     assert client.post(base+f'/entries/{own_entry}/edit', json={**changes,'revision':data['revision']}).status_code == 404
-    assert client.post(base+'/entries/reconcile', json={'ids':[own_entry,other_entry]}).status_code == 404
+    assert client.post(base+'/entries/reconcile', json={'ids':[own_entry,other_entry]}).status_code == 403
+    assert client.post(base+'/entries/reconcile', json={'ids':[own_entry]}).status_code == 403
     assert client.get(base+'/entries').json()['rows'][0]['reconciled_at'] is None
     assert client.get(base+'/entries',params={'public_only':True}).json()['rows'][0]['editable'] is False
+    actor['permissions'].remove('enterprise-ledger.operate')
+    actor['permissions'].append('enterprise-ledger.reconcile')
+    row = client.get(base+'/entries').json()['rows'][0]
+    assert row['reconcilable'] and not row['editable']
+    assert client.post(base+'/entries/reconcile', json={'ids':[own_entry,other_entry]}).status_code == 404
+    assert client.get(base+'/entries').json()['rows'][0]['reconciled_at'] is None
+    assert post('/entries/reconcile', ids=[own_entry]) == {'changed':1}
 
 
 def test_payer_payee_partial_search_respects_the_actual_direction():
@@ -402,7 +427,7 @@ def test_optional_account_number_matching_and_privacy(monkeypatch):
     other=post('/settings/accounts',company_id=other_company,name='Other bank',balances=balances_config)['id']
     assert post('/match-account',book_id=other,account_number=number)=={'book_id':None}
 
-    member={'id':9,'username':'member','is_admin':False,'stores':['DemoStoreA'],
+    member={'id':9,'username':'member','is_admin': False, 'company_ids': [company], 'stores':['DemoStoreA'],
             'permissions':['enterprise-ledger.view','enterprise-ledger.operate']}
     with monkeypatch.context() as patch:
         patch.setattr(auth,'resolve_session',lambda _:member)
@@ -413,3 +438,54 @@ def test_optional_account_number_matching_and_privacy(monkeypatch):
     post(f'/settings/accounts/{target}',company_id=company,name='Renamed test bank',
          balances=balances_config,account_number='')
     assert post('/match-account',book_id=source,account_number=number)=={'book_id':None}
+
+
+def test_company_registration_and_multiselect_keep_permission_boundaries(monkeypatch):
+    first = post('/settings/companies', name='Profile A', store='DemoStoreA',
+                 license_number='TEST-LICENSE', address='Sample address', legal_representative='Sample person',
+                 phone='TEST-PHONE', business_scope='Sample services', registered_capital='1200.00')['id']
+    second = post('/settings/companies', name='Profile B', store='DemoStoreB')['id']
+    third = post('/settings/companies', name='Profile C', store='DemoStoreC')['id']
+    for company in (first, second, third):
+        book = post('/settings/books', company_id=company, name='Bank', currency='CNY')['id']
+        post('/entries', **entry(book, 'income', '1', '回款'))
+    params = [('company_ids',first),('company_ids',third)]
+    assert client.get(base+'/entries', params=params).json()['total'] == 2
+    assert 'license_number' not in client.get(base+'/overview').json()['companies'][0]
+    actor = {'id':9,'username':'member','is_admin': False, 'company_ids': [first,second], 'stores':['DemoStoreA','DemoStoreB'],
+             'permissions':['enterprise-ledger.view','enterprise-ledger.company.view',
+                            'enterprise-ledger.company.operate']}
+    monkeypatch.setattr(auth, 'resolve_session', lambda _: actor)
+    assert client.get(base+'/entries', params=params).json()['total'] == 1
+    profiles = client.get(base+'/settings/companies').json()
+    assert [profile['id'] for profile in profiles] == [first,second]
+    assert profiles[0]['license_number'] == 'TEST-LICENSE'
+    assert profiles[0]['registered_capital'] == '1200.00'
+    post(f'/settings/companies/{first}', name='Profile A', store='DemoStoreA', address='Updated address')
+    assert client.get(base+'/settings/companies').json()[0]['license_number'] == 'TEST-LICENSE'
+    for endpoint, payload in (
+        ('books', {'company_id':first,'name':'Denied','currency':'CNY'}),
+        ('accounts', {'company_id':first,'name':'Denied','balances':[{'currency':'CNY'}]}),
+    ):
+        assert client.post(base+'/settings/'+endpoint,json=payload).status_code==403
+
+
+def test_only_finance_role_can_receive_reconciliation_grant():
+    from app.db import Session
+    from app.models import User
+    from app.access_models import UserRole
+    from app.permissions import grants
+
+    permissions = ['enterprise-ledger.reconcile']
+    url = '/api/access/roles'
+    assert client.post(url, json={'name':'Company manager','permissions':permissions}).status_code == 422
+    role = client.post(url,json={'name':'财务','permissions':permissions})
+    assert role.status_code == 200
+    role_id = role.json()['id']
+    assert client.post(url+f'/{role_id}',json={'name':'Company manager','permissions':permissions}).status_code == 422
+    with Session.begin() as db:
+        user=User(username='finance-fixture',password_hash='fixture',stores=['DemoStoreA'],default_store='DemoStoreA')
+        db.add(user)
+        db.flush()
+        db.add(UserRole(user_id=user.id, role_id=role_id))
+    assert grants(user.id)['permissions'] == ['enterprise-ledger.reconcile','enterprise-ledger.view']

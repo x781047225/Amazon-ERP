@@ -1,5 +1,5 @@
 """Company cashbooks and their private supporting receipts."""
-from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Integer, LargeBinary, Numeric, String, Time, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Integer, LargeBinary, Numeric, String, Text, Time, UniqueConstraint
 from .db import Base
 
 
@@ -9,6 +9,7 @@ class EnterpriseCompany(Base):
     id = Column(Integer, primary_key=True)
     name = Column(String(120), nullable=False, unique=True)
     store = Column(String(80), index=True)
+    encrypted_registration = Column(Text)
 
 
 class EnterpriseBook(Base):

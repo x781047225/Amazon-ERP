@@ -54,6 +54,9 @@ TOOLS.extend(PRICING_TOOLS)
 TOOLS.extend(LOGISTICS_TOOLS)
 TOOLS.extend(SETTLEMENT_TOOLS)
 TOOLS.extend(WAREHOUSE_TOOLS)
+from . import integration_enterprise as enterprise
+router.include_router(enterprise.router)
+TOOLS.extend(enterprise.TOOLS)
 from .integration_packing import TOOLS as PACKING_TOOLS,router as packing_remove_router
 TOOLS.extend(PACKING_TOOLS)
 DESTRUCTIVE=DESTRUCTIVE|{'shipping_packing_delete'}
@@ -61,6 +64,7 @@ router.include_router(packing_remove_router)
 from .mcp_features import router as features_router,enabled_names
 router.include_router(features_router)
 def tool_allowed(p,key,action):
+ if key in enterprise.KEYS.values():return enterprise.allowed(p,key)
  return any(can(p,k,action) for k in (key if isinstance(key,tuple) else (key,)))
 
 @router.get('/api/integration/capabilities')
@@ -122,7 +126,11 @@ async def dispatch(request:Request):
  # Re-enter the normal API guard: expiry, revocation, grants, store isolation and
  # persistent mutation audits are identical for REST and MCP requests.
  async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request.app),base_url='http://127.0.0.1',timeout=120) as client:
-  r=await client.request(m,path,headers={'Authorization':request.headers['authorization']},params=args if m=='GET' else None,json=args.get('body',{}) if m=='POST' else None)
+  scope=enterprise.dispatch_path.set(path if tool in enterprise.TOOLS else None)
+  try:
+   r=await client.request(m,path,headers={'Authorization':request.headers['authorization']},params=args if m=='GET' else None,json=args.get('body',{}) if m=='POST' else None)
+  finally:
+   enterprise.dispatch_path.reset(scope)
  try:data=r.json()
  except Exception:data={'detail':'接口返回异常'}
  return response({'content':[{'type':'text','text':json.dumps(data,ensure_ascii=False)}],'isError':r.status_code>=400})

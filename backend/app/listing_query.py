@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select,func,case,and_,or_
 from .models import Listing,Order,Item,now
 from .listing_business import ZONES
+EU=('DE','FR','IT','ES','NL','BE','PL','SE','IE')
 PERIODS=('today','yesterday','7','14','30')
 def boundaries(at,key):
     starts={};ends={}
@@ -23,7 +24,10 @@ def sort_totals(at,key):
 
 def sales_totals(db,rows,at):
     if not rows:return {}
-    filters=[and_(Order.store==r.store,Order.marketplace==r.marketplace,Item.sku==r.sku,Item.asin==r.asin) for r in rows]
+    # Expand before aggregation so filtering or paginating Listings cannot hide shared demand.
+    pools={(r.store,EU if r.marketplace in EU else (r.marketplace,),r.sku,r.asin) for r in rows}
+    filters=[and_(Order.store==store,Order.marketplace.in_(markets),Item.sku==sku,Item.asin==asin)
+             for store,markets,sku,asin in pools]
     starts,_=boundaries(at,'30')
     result=db.execute(select(Order.store,Order.marketplace,Item.sku,Item.asin,*[func.sum(case((interval(at,k),Item.quantity),else_=0)) for k in PERIODS]).select_from(Item).join(Order).where(or_(*filters),Order.status.notin_(['CANCELLED','CANCELED']),Order.purchased_at>=min(starts.values()),Order.purchased_at<at).group_by(Order.store,Order.marketplace,Item.sku,Item.asin))
     return {tuple(x[:4]):[int(v or 0) for v in x[4:]] for x in result}

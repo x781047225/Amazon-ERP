@@ -62,3 +62,23 @@ def test_empty_install_requires_password_and_allows_no_stores(monkeypatch):
  monkeypatch.setenv('ERP_ADMIN_PASSWORD','new-install-password');auth.bootstrap()
  with Session() as db:
   u=db.scalar(select(User));assert u.default_store=='' and auth.verify_password('new-install-password',u.password_hash)
+
+
+def test_1688_credentials_are_private_and_account_switch_requires_reauthorization():
+ account='example-buyer'
+ secrets={'procurement_1688_app_key':'sample-app-key','procurement_1688_app_secret':'sample-app-secret',
+          'procurement_1688_token':'sample-private-token'}
+ assert save('DemoStoreA',procurement_1688_account=account,**secrets).status_code==200
+ public=next(row for row in client.get('/api/settings/stores').json() if row['name']=='DemoStoreA')
+ assert public['procurement_1688_account']==account and public['procurement_1688_configured']
+ assert not set(secrets)&public.keys()
+ with Session() as db:
+  record=db.get(StoreCredential,'DemoStoreA')
+  assert all(value not in record.encrypted for value in secrets.values())
+  assert all(value not in json.dumps([a.detail for a in db.scalars(select(AccessAudit))]) for value in secrets.values())
+ assert save('DemoStoreA',procurement_1688_token='').status_code==200
+ assert get('DemoStoreA')['procurement_1688_token']==secrets['procurement_1688_token']
+ assert save('DemoStoreA',procurement_1688_account='other-buyer').status_code==422
+ assert save('DemoStoreA',procurement_1688_account='other-buyer',procurement_1688_token='replacement-token').status_code==200
+ assert save('DemoStoreA',procurement_1688_account='').status_code==200
+ assert not get('DemoStoreA')['procurement_1688_token']

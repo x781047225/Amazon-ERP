@@ -2,17 +2,24 @@
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {ElMessage, ElMessageBox} from 'element-plus'
 import {api, can, session} from './session'
+import PayrollSummary from './PayrollSummary.vue'
+import EnterprisePeoplePanel from './EnterprisePeoplePanel.vue'
 
 type Kind = 'income' | 'expense' | 'transfer' | 'exchange'
-type Page = 'books' | 'public' | 'settings'
+type PeoplePage = 'employees' | 'attendance' | 'contributions'
+type Page = 'books' | 'public' | 'settings' | 'payroll' | PeoplePage
 type Company = {id:number; name:string; store:string|null}
+type CompanyProfile = Company & {
+  license_number?:string; address?:string; legal_representative?:string; phone?:string;
+  established_on?:string|null; email?:string; platform_phone?:string; business_scope?:string; registered_capital?:string|null
+}
 type Book = {id:number; company_id:number; name:string; currency:string; opening_balance:string; balance:string; has_entries:boolean; account_hint?:string|null}
 type Account = {id:number; company_id:number; name:string; wallets:Book[]; account_hint?:string|null}
 type Receipt = {id:number; url:string}
 type Entry = {
   id:number; book_id:number; to_book_id:number|null; kind:Kind; posted_on:string; date:string; time:string|null;
   received_on:string|null; posted_time:string|null; received_time:string|null; amount:string; received_amount:string|null; category:string; counterparty:string; note:string;
-  is_public:boolean; actor:string; receipts:Receipt[]; editable:boolean; revision:string; reconciled_at:string|null;
+  is_public:boolean; actor:string; receipts:Receipt[]; editable:boolean; reconcilable:boolean; revision:string; reconciled_at:string|null;
   company_name:string; book_name:string; currency:string; to_book_name:string|null; to_currency:string|null
 }
 type Summary = {category:string; currency:string; expense:string; income:string; net:string}
@@ -22,14 +29,22 @@ const kinds:Record<Kind,string> = {income:'收入', expense:'支出', transfer:'
 const categories = ['亚马逊回款','采购','运费','工资','社保','仓租','仓库人工','办公室租金','水电','办公费用','手续费','公司间往来','其他']
 const currencies = ['CNY','GBP','EUR','USD','JPY','HKD','CAD','AUD','PLN','SEK']
 const canViewBooks = computed(()=>can('enterprise-ledger'))
-const page = ref<Page>(canViewBooks.value?'books':'public')
+const canViewPublic = computed(()=>can('enterprise-ledger.public'))
+const canViewSettings = computed(()=>can('enterprise-ledger.company'))
+const canViewEmployees = computed(()=>can('enterprise-ledger.employees'))
+const canViewAttendance = computed(()=>['attendance','payslips','self'].some(tab=>can('enterprise-ledger.'+tab)))
+const canViewContributions = computed(()=>can('enterprise-ledger.contributions'))
+const page = ref<Page>(canViewBooks.value?'books':canViewPublic.value?'public':canViewEmployees.value?'employees':
+  canViewAttendance.value?'attendance':canViewContributions.value?'contributions':'settings')
+const peoplePage = computed<PeoplePage|null>(()=>
+  page.value==='employees'||page.value==='attendance'||page.value==='contributions'?page.value:null)
 const companies = ref<Company[]>([])
+const companyProfiles = ref<CompanyProfile[]>([])
 const publicCompanies = ref<Pick<Company,'id'|'name'>[]>([])
 const storeOptions = computed(()=>session.value?.stores??[])
-const canViewPublic = computed(()=>can('enterprise-ledger.public'))
 const books = ref<Book[]>([])
 const selectedBook = ref<number|null>(null)
-const ledgerCompany = ref<number|null>(null)
+const ledgerCompanies = ref<number[]>([])
 const publicCompany = ref<number|null>(null)
 const rows = ref<Entry[]>([])
 const summary = ref<Summary[]>([])
@@ -44,6 +59,8 @@ const publicSearch = ref({category:'',payer:'',payee:''})
 const search = computed(()=>page.value==='public'?publicSearch.value:ledgerSearch.value)
 const selectedEntryIds = ref<number[]>([])
 const reconciling = ref(false)
+const canReconcile = computed(()=>can('enterprise-ledger','reconcile'))
+const canManageBooks = computed(()=>session.value?.is_admin===true)
 const typeCounts = ref<Partial<Record<Kind,number>>>({})
 const typeBars = computed(()=>Object.entries(kinds).map(([key,label])=>({
   kind:key,label,count:typeCounts.value[key as Kind]??0,
@@ -51,12 +68,13 @@ const typeBars = computed(()=>Object.entries(kinds).map(([key,label])=>({
 const maxTypeCount = computed(()=>Math.max(1,...typeBars.value.map(bar=>bar.count)))
 const pageNumber = ref(1)
 const pageSize = ref(25)
+const dateOrder = ref<'asc'|'desc'>('desc')
 const total = ref(0)
 const busy = ref(false)
 const saving = ref(false)
 const error = ref('')
 const operable = computed(()=>can('enterprise-ledger','operate'))
-const canConfigure = computed(()=>session.value?.is_admin===true)
+const canConfigure = computed(()=>can('enterprise-ledger.company','operate'))
 const companyNames = computed(()=>new Map(companies.value.map(company=>[company.id,company.name])))
 const bookMap = computed(()=>new Map(books.value.map(book=>[book.id,book])))
 const accounts = computed(()=>{
@@ -69,7 +87,8 @@ const accounts = computed(()=>{
   }
   return [...grouped.values()]
 })
-const bookCards = computed(()=>accounts.value.filter(account=>ledgerCompany.value==null||account.company_id===ledgerCompany.value))
+const bookCards = computed(()=>accounts.value.filter(account=>!ledgerCompanies.value.length||ledgerCompanies.value.includes(account.company_id)))
+const activeAccount = computed(()=>bookCards.value.find(account=>account.id===selectedBook.value))
 const selectedWallets = computed(()=>accounts.value.find(account=>account.id===selectedBook.value)?.wallets??[])
 function currentDate() {
   return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
@@ -94,24 +113,24 @@ async function loadOverview() {
   const result=await api(path+'/overview')
   companies.value=result.companies
   books.value=result.books
-  if(ledgerCompany.value!==null&&!companies.value.some(company=>company.id===ledgerCompany.value))ledgerCompany.value=null
+  ledgerCompanies.value=ledgerCompanies.value.filter(id=>companies.value.some(company=>company.id===id))
   if(!bookCards.value.some(book=>book.id===selectedBook.value))selectedBook.value=null
 }
 let sequence=0
 let searchTimer:number|undefined
 async function loadEntries() {
   const request=++sequence
-  if(page.value==='settings'){
+  if(page.value==='settings'||page.value==='payroll'||peoplePage.value){
     rows.value=[];summary.value=[];total.value=0;busy.value=false
     return
   }
-  const params=new URLSearchParams({page:String(pageNumber.value),page_size:String(pageSize.value)})
+  const params=new URLSearchParams({page:String(pageNumber.value),page_size:String(pageSize.value),date_order:dateOrder.value})
   if(page.value==='public'){
     params.set('public_only','true')
     if(publicCompany.value!=null)params.set('company_id',String(publicCompany.value))
   }else{
     if(selectedBook.value!=null)params.set('account_id',String(selectedBook.value))
-    if(ledgerCompany.value!=null)params.set('company_id',String(ledgerCompany.value))
+    for(const id of ledgerCompanies.value)params.append('company_ids',String(id))
   }
   if(entryKind.value!=null)params.set('kind',entryKind.value)
   for(const [field,value] of Object.entries(search.value)){
@@ -144,6 +163,12 @@ function refreshEntries(){
   rows.value=[];summary.value=[];total.value=0
   void loadEntries()
 }
+function sortDates({order}:{order:'ascending'|'descending'|null}){
+  const nextOrder=order==='ascending'?'asc':'desc'
+  if(nextOrder===dateOrder.value)return
+  dateOrder.value=nextOrder
+  refreshEntries()
+}
 function scheduleSearch(){
   window.clearTimeout(searchTimer)
   searchTimer=window.setTimeout(refreshEntries,250)
@@ -164,6 +189,7 @@ async function loadPublicCompanies(){
 async function reload(){
   try{
     if(canViewBooks.value)await loadOverview()
+    if(page.value==='settings')await loadCompanyProfiles()
     if(page.value==='public')await loadPublicCompanies()
     await loadEntries()
   }catch(cause){error.value=asError(cause)}
@@ -173,6 +199,8 @@ watch(page,async value=>{
   refreshEntries()
   if(value==='public'){
     try{await loadPublicCompanies()}catch(cause){error.value=asError(cause)}
+  } else if(value==='settings'){
+    try{await loadCompanyProfiles()}catch(cause){error.value=asError(cause)}
   }
 })
 onMounted(()=>{
@@ -186,7 +214,21 @@ onUnmounted(()=>{
 
 const settingDialog=ref<'company'|'book'|null>(null)
 const settingId=ref<number|null>(null)
-const companyForm=ref({name:'',store:''})
+const companyForm=ref({
+  name:'',store:'',license_number:'',address:'',legal_representative:'',phone:'',established_on:'',email:'',platform_phone:'',business_scope:'',registered_capital:'',
+})
+const companyFields = [
+  {key:'license_number', label:'营业执照号', max:80},
+  {key:'address', label:'地址', max:300},
+  {key:'legal_representative', label:'法人', max:100},
+  {key:'phone', label:'手机号', max:40},
+  {key:'platform_phone', label:'后台绑定手机', max:40},
+  {key:'email', label:'企业邮箱', max:254},
+  {key:'business_scope', label:'经营范围', max:3000},
+] as const
+async function loadCompanyProfiles(){
+  companyProfiles.value=await api(path+'/settings/companies')
+}
 type BalanceForm = {currency:string; opening_balance:string; existing:boolean; used:boolean}
 const bookForm=ref({company_id:0,name:'',balances:[] as BalanceForm[],account_number:''})
 const configuredAccountHint=ref<string|null>(null)
@@ -195,9 +237,14 @@ const bookLocked=computed(()=>bookForm.value.balances.some(balance=>balance.used
 function addCurrency(currency=''){
   bookForm.value.balances.push({currency,opening_balance:'0',existing:false,used:false})
 }
-function configureCompany(company?:Company){
+function configureCompany(company?:CompanyProfile){
   settingId.value=company?.id??null
-  companyForm.value={name:company?.name??'',store:company?company.store??'':storeOptions.value.length===1?storeOptions.value[0]!:''}
+  companyForm.value={
+    name:company?.name??'',store:company?company.store??'':storeOptions.value.length===1?storeOptions.value[0]!:'',
+    license_number:company?.license_number??'',address:company?.address??'',legal_representative:company?.legal_representative??'',
+    established_on:company?.established_on??'',email:company?.email??'',platform_phone:company?.platform_phone??'',
+    phone:company?.phone??'',business_scope:company?.business_scope??'',registered_capital:company?.registered_capital??'',
+  }
   settingDialog.value='company'
 }
 function configureBook(account?:Account){
@@ -205,7 +252,7 @@ function configureBook(account?:Account){
   configuredAccountHint.value=account?.account_hint??null
   clearAccountNumber.value=false
   bookForm.value={
-    company_id:account?.company_id??ledgerCompany.value??companies.value[0]?.id??0,
+    company_id:account?.company_id??ledgerCompanies.value[0]??companies.value[0]?.id??0,
     name:account?.name??'',
     account_number:'',
     balances:account?.wallets.map(wallet=>({
@@ -217,9 +264,9 @@ function configureBook(account?:Account){
 }
 async function saveSettings(){
   const type=settingDialog.value
-  if(!type)return
+  if(!type||(type==='company'?!canConfigure.value:!canManageBooks.value))return
   const {company_id,name,balances,account_number}=bookForm.value
-  const values=type==='company'?companyForm.value:{company_id,name,
+  const values=type==='company'?{...companyForm.value,established_on:companyForm.value.established_on||null,registered_capital:companyForm.value.registered_capital.trim()||null}:{company_id,name,
     account_number:clearAccountNumber.value?'':account_number.trim()||undefined,
     balances:balances.map(balance=>({
     currency:balance.currency.trim().toUpperCase(),opening_balance:balance.opening_balance.trim()||'0',
@@ -413,7 +460,7 @@ async function saveReceipts(){
   finally{saving.value=false;await loadEntries()}
 }
 function selectEntries(selected:Entry[]){
-  selectedEntryIds.value=selected.filter(row=>row.editable).map(row=>row.id)
+  selectedEntryIds.value=selected.filter(row=>row.reconcilable).map(row=>row.id)
 }
 async function reconcileEntries(ids:number[]){
   try{
@@ -493,13 +540,29 @@ function signedAmount(row:Entry){
 <template>
   <section class="panel ledger-panel">
     <el-tabs v-model="page">
-      <el-tab-pane v-if="canViewBooks" label="账本" name="books"/>
+      <el-tab-pane v-if="canViewEmployees" label="员工" name="employees"/>
+      <el-tab-pane v-if="canViewAttendance" label="考勤" name="attendance"/>
+      <el-tab-pane v-if="canViewContributions" label="社保公积金" name="contributions"/>
+      <el-tab-pane v-if="can('enterprise-ledger.payslips')" label="薪酬" name="payroll"/>
+      <el-tab-pane v-if="canViewBooks" label="企业账本"  name="books"/>
       <el-tab-pane v-if="canViewPublic" label="公共支出" name="public"/>
-      <el-tab-pane v-if="canConfigure" label="设置" name="settings"/>
+      <el-tab-pane v-if="canViewSettings" label="企业信息" name="settings"/>
     </el-tabs>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon/>
-    <template v-if="page!=='settings'">
+    <EnterprisePeoplePanel v-if="peoplePage" :key="peoplePage" :page="peoplePage"/>
+    <PayrollSummary v-else-if="page==='payroll'"/>
+    <template v-else-if="page!=='settings'">
       <template v-if="page==='books'">
+        <div class="ledger-toolbar ledger-card-toolbar">
+          <el-select v-model="ledgerCompanies" multiple collapse-tags collapse-tags-tooltip filterable clearable
+            placeholder="全部企业" aria-label="账本所属企业" @change="filterBooks">
+            <el-option v-for="company in companies" :key="company.id" :label="company.name" :value="company.id"/>
+          </el-select>
+          <div v-if="canManageBooks" class="book-actions">
+            <el-button v-if="activeAccount" @click="configureBook(activeAccount)">编辑账本</el-button>
+            <el-button type="primary" :disabled="!companies.length" @click="configureBook()">添加账本</el-button>
+          </div>
+        </div>
         <div v-if="bookCards.length" class="ledger-cards account-cards">
           <button v-for="(book,index) in bookCards" :key="book.id" type="button" class="ledger-card"
             :data-color="index%5" :class="{'is-selected':book.id===selectedBook}" :aria-pressed="book.id===selectedBook" @click="chooseBook(book.id)">
@@ -508,7 +571,7 @@ function signedAmount(row:Entry){
             <small>{{companyNames.get(book.company_id)}}</small>
           </button>
         </div>
-        <el-empty v-else description="暂无账本，请在设置中添加企业和账本"/>
+        <el-empty v-else description="所选企业暂无账本"/>
         <figure v-if="bookCards.length" class="ledger-type-chart">
           <figcaption>按类型统计流水（笔）</figcaption>
           <ul class="ledger-type-columns">
@@ -532,14 +595,11 @@ function signedAmount(row:Entry){
         <p v-else class="muted ledger-empty-summary">所选期间暂无公共收支统计</p>
       </template>
       <div class="ledger-toolbar">
-        <el-select v-if="page==='books'" v-model="ledgerCompany" placeholder="全部企业" clearable :value-on-clear="null" aria-label="账本所属企业" @change="filterBooks">
-          <el-option v-for="company in companies" :key="company.id" :label="company.name" :value="company.id"/>
-        </el-select>
-        <el-select v-else v-model="publicCompany" placeholder="全部企业" clearable :value-on-clear="null" aria-label="公共支出所属企业" @change="refreshEntries">
+        <el-select v-if="page==='public'" v-model="publicCompany" placeholder="全部企业" clearable :value-on-clear="null" aria-label="公共支出所属企业" @change="refreshEntries">
           <el-option v-for="company in publicCompanies" :key="company.id" :label="company.name" :value="company.id"/>
         </el-select>
         <el-select v-if="page==='books'" v-model="selectedBook" placeholder="全部账本" clearable :value-on-clear="null" aria-label="筛选账本" @change="refreshEntries">
-          <el-option v-for="account in bookCards" :key="account.id" :label="ledgerCompany==null&&companies.length>1?account.name+' · '+companyNames.get(account.company_id):account.name" :value="account.id"/>
+          <el-option v-for="account in bookCards" :key="account.id" :label="ledgerCompanies.length!==1&&companies.length>1?account.name+' · '+companyNames.get(account.company_id):account.name" :value="account.id"/>
         </el-select>
         <el-select v-model="entryKind" placeholder="全部类型" clearable :value-on-clear="null" aria-label="筛选流水类型" @change="refreshEntries">
           <el-option v-for="(label,kind) in kinds" :key="kind" :label="label" :value="kind"/>
@@ -553,12 +613,14 @@ function signedAmount(row:Entry){
         <el-date-picker v-model="dates" class="ledger-dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="refreshEntries"/>
         <el-button @click="reload">刷新</el-button>
         <el-button v-if="operable" type="primary" :disabled="!books.length" @click="openEntry">记一笔</el-button>
-        <el-button v-if="operable" :disabled="!selectedEntryIds.length" :loading="reconciling"
+        <el-button v-if="canReconcile" :disabled="!selectedEntryIds.length" :loading="reconciling"
           @click="reconcileEntries(selectedEntryIds)">批量核算</el-button>
       </div>
-      <el-table class="ledger-entries" v-loading="busy" :data="rows" border empty-text="暂无流水" row-key="id" @selection-change="selectEntries">
-        <el-table-column v-if="operable" type="selection" width="44" :selectable="(row:Entry)=>row.editable"/>
-        <el-table-column prop="date" label="日期时间" width="166">
+      <el-table class="ledger-entries" v-loading="busy" :data="rows" border empty-text="暂无流水" row-key="id"
+        :default-sort="{prop:'date',order:dateOrder==='asc'?'ascending':'descending'}"
+        @selection-change="selectEntries" @sort-change="sortDates">
+        <el-table-column v-if="canReconcile" type="selection" width="44" :selectable="(row:Entry)=>row.reconcilable"/>
+        <el-table-column prop="date" label="日期时间" width="166" sortable="custom" :sort-orders="['descending','ascending']">
           <template #default="{row}">{{row.date}}{{row.time?' '+row.time.slice(0,5):''}}</template>
         </el-table-column>
         <el-table-column v-if="page==='public'" label="企业 / 账本" min-width="165">
@@ -592,7 +654,7 @@ function signedAmount(row:Entry){
           <template #default="{row}">
             <el-button v-if="row.editable||row.receipts.length" link type="primary" @click="openReceipts(row)">凭证{{row.receipts.length?' ('+row.receipts.length+')':''}}</el-button>
             <el-button v-if="row.editable" link @click="openEntryEdit(row)">编辑</el-button>
-            <el-button v-if="row.editable" link type="primary" :disabled="reconciling" @click="reconcileEntries([row.id])">核算</el-button>
+            <el-button v-if="canReconcile&&row.reconcilable" link type="primary" :disabled="reconciling" @click="reconcileEntries([row.id])">核算</el-button>
             <el-button v-if="row.editable&&row.kind==='transfer'&&!row.received_on" link type="primary" @click="openArrival(row)">确认到账</el-button>
           </template>
         </el-table-column>
@@ -602,39 +664,30 @@ function signedAmount(row:Entry){
         @current-change="loadEntries" @size-change="loadEntries"/>
     </template>
     <template v-else>
-      <div class="settings-section">
-        <div class="settings-title"><h3>企业</h3><el-button v-if="canConfigure" type="primary" @click="configureCompany()">新增企业</el-button></div>
-        <el-table :data="companies" border empty-text="暂无企业">
-          <el-table-column prop="name" label="企业名称"/>
-          <el-table-column label="绑定店铺">
-            <template #default="{row}">{{row.store||'未绑定'}}</template>
-          </el-table-column>
-          <el-table-column v-if="canConfigure" label="操作" width="90">
-            <template #default="{row}"><el-button link type="primary" @click="configureCompany(row)">编辑</el-button></template>
-          </el-table-column>
-        </el-table>
-      </div>
-      <div class="settings-section">
-        <div class="settings-title"><h3>账本</h3><el-button v-if="canConfigure" :disabled="!companies.length" type="primary" @click="configureBook()">新增账本</el-button></div>
-        <el-table :data="accounts" border empty-text="暂无账本">
-          <el-table-column label="企业"><template #default="{row}">{{companyNames.get(row.company_id)}}</template></el-table-column>
-          <el-table-column prop="name" label="账本名称"/>
-          <el-table-column label="账号" min-width="110">
-            <template #default="{row}">{{row.account_hint||'—'}}</template>
-          </el-table-column>
-          <el-table-column label="期初余额" min-width="150">
-            <template #default="{row}"><div v-for="wallet in row.wallets" :key="wallet.id">{{money(wallet.opening_balance,wallet.currency)}}</div></template>
-          </el-table-column>
-          <el-table-column v-if="canConfigure" label="操作" width="90">
-            <template #default="{row}"><el-button link type="primary" @click="configureBook(row)">编辑</el-button></template>
-          </el-table-column>
-        </el-table>
-      </div>
+      <div class="settings-title"><el-button v-if="session?.is_admin" type="primary" @click="configureCompany()">新增企业</el-button></div>
+      <el-table :data="companyProfiles" border empty-text="暂无企业">
+        <el-table-column prop="name" label="企业名称" min-width="165"/>
+        <el-table-column prop="store" label="绑定店铺" min-width="110"/>
+        <el-table-column prop="license_number" label="营业执照号" min-width="160" show-overflow-tooltip/>
+        <el-table-column prop="legal_representative" label="法人" min-width="90"/>
+        <el-table-column prop="phone" label="手机号" min-width="125"/>
+        <el-table-column label="注册资金（元）" min-width="130" align="right">
+          <template #default="{row}">{{money(row.registered_capital)}}</template>
+        </el-table-column>
+        <el-table-column prop="established_on" label="注册时间" min-width="115"/>
+        <el-table-column prop="email" label="企业邮箱" min-width="160" show-overflow-tooltip/>
+        <el-table-column prop="platform_phone" label="后台绑定手机" min-width="130"/>
+        <el-table-column prop="address" label="地址" min-width="150" show-overflow-tooltip/>
+        <el-table-column prop="business_scope" label="经营范围" min-width="150" show-overflow-tooltip/>
+        <el-table-column label="操作" width="90">
+          <template #default="{row}"><el-button link type="primary" @click="configureCompany(row)">{{canConfigure?'编辑':'查看'}}</el-button></template>
+        </el-table-column>
+      </el-table>
     </template>
 
-    <el-dialog :model-value="settingDialog!==null" :title="(settingId?'编辑':'新增')+(settingDialog==='company'?'企业':'账本')"
+    <el-dialog :model-value="settingDialog!==null" :title="(settingDialog==='company'&&!canConfigure?'查看':settingId?'编辑':'新增')+(settingDialog==='company'?'企业':'账本')"
       width="min(480px,94vw)" :close-on-click-modal="false" @close="settingDialog=null">
-      <el-form label-position="top" @submit.prevent="saveSettings">
+      <el-form label-position="top" :disabled="settingDialog==='company'&&!canConfigure" @submit.prevent="saveSettings">
         <template v-if="settingDialog==='company'">
           <el-form-item label="企业名称"><el-input v-model="companyForm.name" maxlength="120"/></el-form-item>
           <el-form-item label="绑定店铺">
@@ -642,6 +695,11 @@ function signedAmount(row:Entry){
               <el-option v-for="store in storeOptions" :key="store" :label="store" :value="store"/>
             </el-select>
           </el-form-item>
+          <el-form-item label="注册时间"><el-date-picker v-model="companyForm.established_on" type="date" value-format="YYYY-MM-DD"/></el-form-item>
+          <el-form-item v-for="field in companyFields" :key="field.key" :label="field.label">
+            <el-input v-model="companyForm[field.key]" :maxlength="field.max" :type="field.key==='business_scope'?'textarea':'text'"/>
+          </el-form-item>
+          <el-form-item label="注册资金（元）"><el-input v-model="companyForm.registered_capital" inputmode="decimal"/></el-form-item>
         </template>
         <template v-else>
           <el-form-item label="所属企业"><el-select v-model="bookForm.company_id" :disabled="bookLocked"><el-option v-for="company in companies" :key="company.id" :label="company.name" :value="company.id"/></el-select></el-form-item>
@@ -661,7 +719,7 @@ function signedAmount(row:Entry){
           <el-button @click="addCurrency()">添加币种</el-button>
         </template>
       </el-form>
-      <template #footer><el-button @click="settingDialog=null">取消</el-button><el-button type="primary" :loading="saving" @click="saveSettings">保存</el-button></template>
+      <template #footer><el-button @click="settingDialog=null">取消</el-button><el-button v-if="settingDialog!=='company'||canConfigure" type="primary" :loading="saving" @click="saveSettings">保存</el-button></template>
     </el-dialog>
 
     <el-dialog v-model="entryDialog" :title="editingEntry?'编辑流水':'记一笔'" width="min(620px,94vw)" :close-on-click-modal="false" :show-close="!saving" :close-on-press-escape="!saving">
@@ -766,8 +824,9 @@ button.ledger-card:hover,button.ledger-card:focus-visible,button.ledger-card.is-
 .ledger-empty-summary{margin:0 0 14px}
 .ledger-panel>.el-pagination{justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
 .incoming{color:#227660}
-.settings-section+.settings-section{margin-top:20px}
-.settings-title h3{margin:0 auto 0 0}
+.ledger-card-toolbar .el-select{width:min(320px,100%)}
+.book-actions{display:flex;gap:8px;margin-left:auto}
+.book-actions .el-button+.el-button{margin-left:0}
 .entry-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}
 .entry-wide{grid-column:1/-1}
 .balance-form-row{display:grid;grid-template-columns:minmax(90px,1fr) minmax(90px,1fr) auto;gap:8px;align-items:center}

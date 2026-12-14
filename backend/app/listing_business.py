@@ -148,7 +148,7 @@ def inventory_values(row,inv):
 def enrich(db,rows,results):
     from .listing_arrivals import arrival_info
     from .listing_status import mapped_status
-    from .listing_query import sales_totals
+    from .listing_query import EU, PERIODS, sales_totals
     jobs=list(db.scalars(select(SyncJob).where(SyncJob.status=='succeeded',SyncJob.store.in_({r.store for r in rows}))));at=now();totals=sales_totals(db,rows,at);sales_meta={}
     from .listing_price_state import latest_submissions,state
     pending=latest_submissions(db,[r.id for r in rows])
@@ -161,6 +161,8 @@ def enrich(db,rows,results):
         if key not in sales_meta:sales_meta[key]=sales(db,row,jobs,at,[0]*5)
         result['sales']=copy.deepcopy(sales_meta[key])
         for i,value in enumerate(result['sales']['values'].values()):value['units']=int(totals.get((row.store,row.marketplace,row.sku,row.asin),[0]*5)[i])
+        markets=EU if row.marketplace in EU else (row.marketplace,)
+        result['sales']['cover_units_7']=sum(totals.get((row.store,m,row.sku,row.asin),[0]*5)[PERIODS.index('7')] for m in markets)
         result['arrivals']=arrival_info(db,row,at)
         result['has_draft']=result['has_draft'] or bool(result['pricing']['draft'] and result['pricing']['draft']['changes'])
     from .listing_metrics import enrich as enrich_metrics

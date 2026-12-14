@@ -1,6 +1,7 @@
 """Cash movements recorded independently of Amazon operating figures."""
 import base64
 import binascii
+import json
 from collections import defaultdict
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
@@ -27,7 +28,7 @@ from .enterprise_ledger_models import EnterpriseBook as Book, EnterpriseCompany 
 from .enterprise_ledger_models import EnterpriseEntry as Entry, EnterpriseReceipt as Receipt
 from .permissions import can, require
 from .products import audit
-from .store_credentials import StoreCredential, cipher
+from .store_credentials import StoreCredential, cipher, encode
 
 router = APIRouter(prefix='/api/enterprise-ledger')
 Money = Annotated[Decimal, Field(max_digits=18, decimal_places=2)]
@@ -52,6 +53,15 @@ class Body(BaseModel):
 class CompanyBody(Body):
     name: Name
     store: str = Field(min_length=1, max_length=80)
+    license_number: str = Field(default='', max_length=80)
+    address: str = Field(default='', max_length=300)
+    legal_representative: str = Field(default='', max_length=100)
+    phone: str = Field(default='', max_length=40)
+    established_on: date | None = None
+    email: str = Field(default='', max_length=254, pattern=r'^(?:[^@\s]+@[^@\s]+\.[^@\s]+)?$')
+    platform_phone: str = Field(default='', max_length=40)
+    business_scope: str = Field(default='', max_length=3000)
+    registered_capital: Annotated[Decimal, Field(ge=0, max_digits=18, decimal_places=2)] | None = None
 
 
 class BookBody(Body):
@@ -138,7 +148,7 @@ def flush_named(db):
 
 def company_scope():
     user = principal.get()
-    return true() if user['is_admin'] else Company.store.in_(user['stores'])
+    return true() if user['is_admin'] else Company.id.in_(user.get('company_ids', []))
 
 
 def require_company(db, company_id):
@@ -238,10 +248,26 @@ def overview():
             )}
         return {'companies': companies, 'books': [
             {'id': b.id, 'company_id': b.company_id, 'name': b.name, 'currency': b.currency,
-             'opening_balance': str(b.opening_balance), 'balance': str(balance), 'has_entries': has_entries,
+             'opening_balance': str(b.opening_balance), 'balance': str(balance) if can(principal.get(), 'enterprise-ledger') else None, 'has_entries': has_entries,
              **({'account_hint': hints.get((b.company_id, b.name))} if principal.get()['is_admin'] else {})}
             for b, balance, has_entries in rows
         ]}
+
+
+@router.get('/settings/companies')
+def company_profiles():
+    with Session() as db:
+        return [
+            {'id': company.id, 'name': company.name, 'store': company.store,
+             **decode_registration(company)}
+            for company in db.scalars(select(Company).where(company_scope()).order_by(Company.name, Company.id))
+        ]
+
+
+def decode_registration(company):
+    if not company.encrypted_registration:
+        return {}
+    return json.loads(cipher().decrypt(company.encrypted_registration.encode()))
 
 
 @router.post('/settings/companies')
@@ -249,6 +275,8 @@ def overview():
 def save_company(body: CompanyBody, identifier: int | None = None):
     with Session.begin() as db:
         user = principal.get()
+        if identifier is None and not user['is_admin']:
+            raise HTTPException(403, '只有管理员可以新增企业')
         if not user['is_admin'] and body.store not in user['stores']:
             raise HTTPException(403, '没有此店铺的访问权限')
         if db.get(StoreCredential, body.store) is None:
@@ -260,15 +288,19 @@ def save_company(body: CompanyBody, identifier: int | None = None):
             raise HTTPException(404, '企业不存在')
         company.name = body.name
         company.store = body.store
+        registration = body.model_dump(mode='json', exclude_unset=True, exclude={'name', 'store'})
+        if registration:
+            company.encrypted_registration = encode({**decode_registration(company), **registration})
         db.add(company)
         flush_named(db)
-        audit(db, 'enterprise_company_save', company.id, body.model_dump(mode='json'))
+        audit(db, 'enterprise_company_save', company.id, {'store': company.store, 'fields': sorted(registration)})
         return {'id': company.id}
 
 
 @router.post('/settings/books')
 @router.post('/settings/books/{identifier}')
 def save_book(body: BookBody, identifier: int | None = None):
+    require_book_admin()
     with Session.begin() as db:
         lock_book_settings(db)
         book = Book() if identifier is None else db.get(Book, identifier, with_for_update=True)
@@ -338,9 +370,15 @@ def save_account_number(db, anchor, body):
     return True
 
 
+def require_book_admin():
+    if not principal.get()['is_admin']:
+        raise HTTPException(403, '只有管理员可以管理账本')
+
+
 @router.post('/settings/accounts')
 @router.post('/settings/accounts/{identifier}')
 def save_account(body: AccountBody, identifier: int | None = None):
+    require_book_admin()
     balances = {balance.currency: balance.opening_balance for balance in body.balances}
     if len(balances) != len(body.balances):
         raise HTTPException(422, '同一账本内的币种不能重复')
@@ -534,6 +572,7 @@ def edit_entry(identifier: int, body: EntryEdit):
 
 @router.post('/entries/reconcile')
 def reconcile_entries(body: EntryReconciliation):
+    require('enterprise-ledger', 'reconcile')
     with Session.begin() as db:
         entries = [get_entry(db, identifier, allow_reconciled=True) for identifier in sorted(set(body.ids))]
         reconciled_at = datetime.now(timezone.utc)
@@ -591,6 +630,8 @@ def entries(
     account_id: int | None = Query(default=None, gt=0), kind: EntryKind | None = None,
     category: str = Query(default='', max_length=60),
     payer: str = Query(default='', max_length=120), payee: str = Query(default='', max_length=120),
+    date_order: Literal['asc', 'desc'] = 'desc',
+    company_ids: list[Annotated[int, Field(gt=0)]] | None = Query(default=None),
 ):
     if public_only:
         require('enterprise-ledger.public')
@@ -625,6 +666,8 @@ def entries(
         time_column = case((received, Entry.received_time), else_=Entry.posted_time)
     if company_id is not None:
         conditions.append(Book.company_id == company_id)
+    if company_ids:
+        conditions.append(Book.company_id.in_(company_ids))
     if start:
         conditions.append(date_column >= start)
     if end:
@@ -642,7 +685,7 @@ def entries(
         conditions.append(payee_name.icontains(payee.strip(), autoescape=True))
     row_conditions = [*conditions, Entry.kind == kind] if kind else conditions
     matching = (
-        select(Entry, date_column.label('display_date'), time_column.label('display_time'), Company.name, Company.store, Book.name, Book.currency,
+        select(Entry, date_column.label('display_date'), time_column.label('display_time'), Company.name, Company.id, Book.name, Book.currency,
                target.name, target.currency)
         .join(Book, Book.id == Entry.book_id).join(Company, Company.id == Book.company_id)
         .outerjoin(target, target.id == Entry.to_book_id).where(*row_conditions)
@@ -655,7 +698,13 @@ def entries(
             .where(*conditions).group_by(Entry.kind)
         ).all())
         total = type_counts.get(kind, 0) if kind else sum(type_counts.values())
-        records = db.execute(matching.order_by(date_column.desc(), time_column.desc().nulls_last(), Entry.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
+        if date_order == 'asc':
+            ordering = (date_column.asc(), time_column.asc().nulls_last(), Entry.id.asc())
+        else:
+            ordering = (date_column.desc(), time_column.desc().nulls_last(), Entry.id.desc())
+        records = db.execute(
+            matching.order_by(*ordering).offset((page - 1) * page_size).limit(page_size)
+        ).all()
         images = defaultdict(list)
         for pic in db.scalars(select(Receipt).options(defer(Receipt.data)).where(
             Receipt.entry_id.in_([row[0].id for row in records])
@@ -670,10 +719,12 @@ def entries(
             'company_name': company_name, 'book_name': book_name, 'currency': currency,
             'to_book_name': target_name, 'to_currency': target_currency,
             'reconciled_at': e.reconciled_at,
+            'reconcilable': e.reconciled_at is None and can(user, 'enterprise-ledger', 'reconcile')
+            and (user['is_admin'] or row_company_id in user.get('company_ids', [])),
             'editable': e.reconciled_at is None and can(user, 'enterprise-ledger', 'operate')
-            and (user['is_admin'] or store in user['stores']),
+            and (user['is_admin'] or row_company_id in user.get('company_ids', [])),
             'receipts': images[e.id], 'revision': entry_revision(entry_fields(e)),
-        } for e, display_date, display_time, company_name, store, book_name, currency, target_name, target_currency in records]
+        } for e, display_date, display_time, company_name, row_company_id, book_name, currency, target_name, target_currency in records]
         summary = []
         if public_only:
             # Transfers and exchanges appear in the list when tagged but aren't expenses.

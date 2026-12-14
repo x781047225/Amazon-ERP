@@ -28,6 +28,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 @app.exception_handler(RequestValidationError)
 async def validation_error(request,exc):
+    if request.url.path.startswith('/api/enterprise-ledger/settings/companies'):
+        return JSONResponse({'detail':'企业信息格式无效，请检查字段长度及注册资金。'},status_code=422)
+    if request.url.path.startswith(('/api/enterprise-people/', '/api/integration/enterprise/')):
+        return JSONResponse({'detail':'人事资料格式无效，请检查必填项、金额及日期。'},status_code=422)
     if request.url.path.startswith('/api/enterprise-ledger/') and any(
         err['loc'][-1:] == ('account_number',) for err in exc.errors()
     ):
@@ -76,12 +80,14 @@ async def authenticate(request:Request,call_next):
     if (not path.startswith('/api/') and path!='/mcp') or path in ['/api/health','/api/auth/login']:
         return await call_next(request)
     bearer=bool(request.headers.get('authorization'))
+    if bearer and path.startswith('/api/enterprise-people/'):
+        return JSONResponse({'detail':'请通过网页访问企业人事资料'},status_code=403)
     p=access.resolve_token(request) if bearer else auth.resolve_session(request)
     if not p or (path=='/mcp' and not p.get('token_id')):return JSONResponse({'detail':'凭证无效、已过期或已撤销'},status_code=401,headers={'WWW-Authenticate':'Bearer'})
     p={**p, "client_source":"mobile" if mobile_audit.is_mobile(request,p) else "web"}
     scope=auth.principal.set(p);grant=permissions.operation_grant.set(False);audit_id=None;mobile_audit_id=None;status=500
     try:
-        try:body=await request.json() if request.method not in ('GET','HEAD','OPTIONS') and path!='/api/todos/images' else {}
+        try:body=await request.json() if request.method not in ('GET','HEAD','OPTIONS') and path!='/api/todos/images' and not path.startswith('/api/enterprise-people/') else {}
         except Exception:body={}
         if mobile_audit.is_mobile(request,p) and request.method not in ('GET','HEAD','OPTIONS'):
             mobile_audit_id=mobile_audit.begin(p,request)
@@ -218,6 +224,8 @@ from .finance import router as finance_router
 app.include_router(finance_router)
 from .enterprise_ledger import router as enterprise_ledger_router
 app.include_router(enterprise_ledger_router)
+from .enterprise_people import router as enterprise_people_router
+app.include_router(enterprise_people_router)
 from .finance_summary import router as finance_summary_router
 app.include_router(finance_summary_router)
 from .profit_analysis import router as profit_analysis_router

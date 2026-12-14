@@ -11,7 +11,7 @@ MENU={
  'fba':('FBA货件',{'list':'货件列表','sta':'STA任务','invoice':'清关发票','declaration':'报关单'}),
  'procurement':('采购管理',{'plans':'采购计划','orders':'采购单'}),'shipping':('发货计划',{}),
  'replenishment':('补货建议',{}),'warehouse':('仓库',{}),
- 'enterprise-ledger':('企业账本',{'public':'公共支出'}),
+ 'enterprise-ledger':('企业管理',{'public':'公共支出','company':'企业信息','mcp':'企业 MCP 新增','employees':'员工','attendance':'考勤管理','payslips':'薪酬及工资条管理','contributions':'社保公积金','self':'本人考勤及工资条'}),
  'finance':('财务分析',{'records':'利润分析与结算明细','jobs':'同步记录','summary':'财务报表下载'}),
  'advertising':('广告活动',{'ad':'广告','target':'投放','negative':'否定投放','search':'搜索词','logs':'操作记录'}),
  'users':('用户管理',{'users':'用户管理','roles':'角色管理','mcp':'MCP'}),
@@ -20,33 +20,49 @@ MENU={
 CATALOG=[{'key':key,'menu':label,'tab':'菜单','parent':None} for key,(label,tabs) in MENU.items()]
 for key,(label,tabs) in MENU.items():CATALOG.extend({'key':key+'.'+t,'menu':label,'tab':name,'parent':key} for t,name in tabs.items())
 LEDGER_PUBLIC='enterprise-ledger.public'
-LEDGER_SETTINGS='enterprise-ledger.settings'
-LEGACY_LEDGER_SETTINGS={LEDGER_SETTINGS+'.view', LEDGER_SETTINGS+'.operate'}
+LEDGER_SETTINGS='enterprise-ledger.company'
+LEGACY_LEDGER_SETTINGS={
+ 'enterprise-ledger.settings.view', 'enterprise-ledger.settings.operate',
+ 'enterprise-ledger.book-settings.view', 'enterprise-ledger.book-settings.operate',
+}
+SELF_RECORDS='enterprise-ledger.self'
+LEDGER_RECONCILE='enterprise-ledger.reconcile'
+FINANCE_ROLE='财务'
+
+def independent_enterprise(key):
+ return key == 'enterprise-ledger' or key.startswith('enterprise-ledger.')
 # Keep persisted grants/API guards stable while moving code catalogues in the UI.
 for entry in CATALOG:
- if entry['key']=='enterprise-ledger':entry['tab']='账本'
- if entry['key']==LEDGER_PUBLIC:entry['parent']=None
+ if entry['key']=='enterprise-ledger':entry.update(tab='企业账本', reconcile_role=FINANCE_ROLE)
+ if independent_enterprise(entry['key']):entry['parent']=None
+ if entry['key']==SELF_RECORDS:entry['view_only']=True
  if entry['key'] in ('settings.clearance','settings.declaration'):entry.update(menu='产品管理',parent='products')
 KEYS={r['key'] for r in CATALOG}
-ALL={k+'.'+a for k in KEYS for a in ('view','operate')}
+ALL={k+'.'+a for k in KEYS for a in ('view','operate') if k!=SELF_RECORDS or a=='view'} | {LEDGER_RECONCILE}
+
+def protect_enterprise_grants(before, after):
+ from .auth import principal
+ changed=set(before)^set(after)
+ if not principal.get()['is_admin'] and any(independent_enterprise(p.rsplit('.',1)[0]) for p in changed):
+  raise HTTPException(403,'只有管理员可以分配企业管理权限')
 operation_grant=ContextVar('erp_operation_grant',default=False)
 def grants(user_id):
  with Session() as db:
   roles=list(db.scalars(select(Role).join(UserRole,UserRole.role_id==Role.id).where(UserRole.user_id==user_id)))
-  return {'roles':[{'id':r.id,'name':r.name} for r in roles],'permissions':sorted(set(p for r in roles for p in r.permissions if p in ALL))}
+  return {'roles':[{'id':r.id,'name':r.name} for r in roles],'permissions':sorted(set(p for r in roles for p in r.permissions if p in ALL and (p!=LEDGER_RECONCILE or r.name==FINANCE_ROLE)))}
 def normalize(values):
  out=set(values)-LEGACY_LEDGER_SETTINGS
  if not out<=ALL:raise HTTPException(422,'包含未知权限')
  for p in list(out):
   key,action=p.rsplit('.',1)
   out.add(key+'.view')
-  if '.' in key and key!=LEDGER_PUBLIC:out.add(key.split('.')[0]+'.view')
+  if '.' in key and not independent_enterprise(key):out.add(key.split('.')[0]+'.view')
  return sorted(out)
 def can(p,key,action='view'):
  if p and p.get('is_admin'):return True
- if not p or key==LEDGER_SETTINGS:return False
+ if not p:return False
  perms=p.get('permissions',[])
- return key+'.'+action in perms and ('.' not in key or key==LEDGER_PUBLIC or key.split('.')[0]+'.view' in perms)
+ return key+'.'+action in perms and ('.' not in key or independent_enterprise(key) or key.split('.')[0]+'.view' in perms)
 def require(key,action='view'):
  from .auth import principal
  if not can(principal.get(),key,action):raise HTTPException(403,'没有此页面的'+('操作' if action=='operate' else '查看')+'权限')
@@ -67,7 +83,10 @@ def route_keys(path,query,body,method):
   return ['settings.mail'] if path.split('/')[3] in ('messages','message') else ['settings.stores']
  if path.startswith('/api/todos'):return ['todos']
  if path.startswith('/api/users'):return ['users.users']
- if path=='/api/integration/capabilities':return ['advertising','advertising.ad','advertising.target','advertising.negative','advertising.search','advertising.logs','procurement.plans','procurement.orders','shipping','listing','orders','fba.list','fba.invoice','fba.declaration','warehouse','products.products','products.suppliers','products.declaration','products.clearance','settings.clearance','settings.declaration']
+ if path.startswith('/api/integration/enterprise/'):
+  from .integration_enterprise import KEYS
+  return [KEYS.get(path,'__denied__')]
+ if path=='/api/integration/capabilities':return ['enterprise-ledger.mcp','advertising','advertising.ad','advertising.target','advertising.negative','advertising.search','advertising.logs','procurement.plans','procurement.orders','shipping','listing','orders','fba.list','fba.invoice','fba.declaration','warehouse','products.products','products.suppliers','products.declaration','products.clearance','settings.clearance','settings.declaration']
  if path.startswith('/api/customs/profiles'):return ['products.products','products.declaration','products.clearance','fba.invoice'] if read else ['products.declaration','products.clearance']
  if path.startswith('/api/customs/choices'):return ['products.products','products.declaration','products.clearance']
  if path.startswith('/api/customs/'):
@@ -133,9 +152,14 @@ def route_keys(path,query,body,method):
  if path.startswith('/api/listing'):return ['listing']
  if path.startswith('/api/orders') or path.startswith('/api/order-overview') or path.startswith('/api/sync'):return ['orders']
  if path.startswith('/api/dashboard'):return ['home']
+ if path.startswith('/api/enterprise-people/'):
+  leaf=path.split('/')[3]
+  if leaf in ('employees','attendance','payslips','contributions','self'):return ['enterprise-ledger.'+leaf]
+  return ['__denied__']
  if path.startswith('/api/enterprise-ledger/'):
   leaf=path.removeprefix('/api/enterprise-ledger/')
-  if leaf.startswith('settings/'):return [LEDGER_SETTINGS]
+  if leaf.startswith('settings/companies'):return [LEDGER_SETTINGS]
+  if leaf.startswith('settings/'):return ['__denied__']
   if read and leaf=='public-companies':return [LEDGER_PUBLIC]
   if read and (leaf=='entries' or leaf.startswith('receipts/')):return ['enterprise-ledger',LEDGER_PUBLIC]
   return ['enterprise-ledger']
@@ -181,6 +205,7 @@ def enforce(request,p,body):
   enforce_token_route(request.method,path)
  keys=route_keys(path,request.query_params,body,request.method)
  action='view' if request.method in ('GET','HEAD','OPTIONS') else 'operate'
+ if path=='/api/enterprise-ledger/entries/reconcile' and request.method=='POST':action='reconcile'
  # Read-only calculations still use POST, but do not modify business records.
  if path.endswith('/income-estimate') or path.endswith('/estimate') or path in ('/api/advertising/column-widths','/api/advertising/column-preferences','/api/advertising/campaign-refresh','/api/advertising/campaign-current','/api/advertising/target-suggestions/ensure','/api/advertising/term-translations','/api/listings/ratings/read'):action='view'
  if path.endswith('/search-actions/suggestions') or re.fullmatch(r'/api/listings/\d+/editor/resolve',path):action='view'
@@ -193,6 +218,9 @@ def enforce(request,p,body):
  return True
 
 def token_route(method,path):
+ if path.startswith('/api/integration/enterprise/'):
+  from .integration_enterprise import KEYS,dispatch_path
+  return method=='POST' and path in KEYS and dispatch_path.get()==path
  from .integration_products import TOKEN_ROUTES
  from .integration_planning import TOKEN_ROUTES as PLANNING_ROUTES
  from .integration_documents import TOKEN_ROUTES as DOCUMENT_ROUTES
