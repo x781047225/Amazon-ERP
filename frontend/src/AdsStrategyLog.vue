@@ -8,7 +8,7 @@ const rows=ref<any[]>([]),page=ref(1),total=ref(0),busy=ref(false),error=ref('')
 const statuses:Record<string,string>={sending:'提交中／待核对',succeeded:'成功',failed:'失败',unknown:'结果待核对'}
 const actions:Record<string,string>={apply:'策略调整',rollback:'失效回调',check:'执行检查',reconcile:'结果核对'}
 const fields:Record<string,string>={state:'开关状态',bid:'竞价',dailyBudget:'每日预算'}
-const kinds:Record<string,string>={campaign:'广告活动',keyword:'关键词',target:'商品投放',ad:'广告商品'}
+const kinds:Record<string,string>={campaign:'广告活动',keyword:'关键词',target:'投放',ad:'广告商品'}
 let generation=0
 function time(log:any){return executionTime(log.created_at,log.timezone||'UTC')}
 function value(v:any){if(v==null)return '—';return ({ENABLED:'启用',PAUSED:'暂停',ARCHIVED:'归档'} as Record<string,string>)[String(v)]||String(v)}

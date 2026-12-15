@@ -102,3 +102,29 @@ def test_current_bid_tracks_synced_object_and_group(monkeypatch):
         save_entities(PID,'keyword',[{'campaignId':'1','adGroupId':'3','keywordId':'9','state':'ENABLED','keywordText':'demo',**fields}])
         row=client.get(path).json()['bindings'][0]
         assert row['current_bid']==expected and row['bid_inherited']==inherited
+
+
+def test_target_labels_for_options_existing_bindings_and_logs(monkeypatch):
+    setup(monkeypatch)
+    path='/api/advertising/strategies'
+    tid=client.post(path,json={'name':'投放展示','country':'FR','kind':'bid','config':config()},headers=HEAD).json()['id']
+    types=['QUERY_HIGH_REL_MATCHES','QUERY_BROAD_REL_MATCHES','ASIN_SUBSTITUTE_RELATED','ASIN_ACCESSORY_RELATED']
+    save_entities(PID,'target',[{'targetId':str(i),'campaignId':'1','adGroupId':'3','state':'ENABLED',
+        'expressionType':'AUTO','expression':[{'type':key}],'bid':.25} for i,key in enumerate(types,10)])
+    opts=client.get('/api/advertising/strategy-options',params={'profile_id':PID,'template_id':tid}).json()['rows']
+    assert {r['id']:r['name'] for r in opts if r['kind']=='target'}=={'10':'紧密匹配','11':'宽泛匹配','12':'同类商品','13':'关联商品'}
+    monkeypatch.setattr(rules,'remote_one',lambda *a:{'state':'ENABLED','bid':.25})
+    body={'profile_id':PID,'entities':[{'kind':'target','id':'10'}]}
+    assert client.post(path+'/'+tid+'/apply',json=body,headers=HEAD).status_code==200
+    binding=records(tid)[0]
+    assert binding.name=='紧密匹配'
+    with Session.begin() as db:
+        db.get(AdsStrategyBinding,binding.id).name='10'
+        db.add(rules.AdsChange(id='event',profile_id=PID,kind='target',entity_id='10',actor='test',
+            status='succeeded',before={'_strategy':tid,'_name':'10'},changes={'bid':.2}))
+    row=client.get(path).json()['bindings'][0]
+    assert (row['entity_id'],row['name'],row['current_bid'])==('10','紧密匹配',.25)
+    assert client.get(path+'/'+tid+'/logs').json()['rows'][0]['name']=='紧密匹配'
+    assert rules.strategy_name('target','10','10',None)=='投放详情待同步'
+    assert rules.strategy_name('target','10','10',{'expression':[{'type':'ASIN_SAME_AS','value':'B0TEST0001'}]})=='B0TEST0001'
+    assert rules.strategy_name('keyword','11','demo',{'keywordText':'demo','matchType':'EXACT'})=='demo · 精准匹配'

@@ -12,7 +12,7 @@ const assert=require('node:assert/strict');
  const candidates=t=>campaigns.map(c=>({kind:entityKind[t.kind],id:c.id+'-'+t.kind,name:['state','state_budget','budget'].includes(t.kind)?c.name:'投放对象-'+c.id,campaign_id:c.id,campaign_name:c.name,current_bid:0.72,daily_budget:c.id==="c1"?3.5:c.id==="c2"?10:null}));
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/**',async route=>{
-  const req=route.request(),u=new URL(req.url()),p=u.pathname,b=req.postDataJSON();let d;
+  const req=route.request(),u=new URL(req.url()),p=u.pathname,body=req.postDataJSON();let d;const b=body?.profiles?.[0]||body;
   if(p.endsWith('/strategies')&&req.method()==='GET')d={templates,bindings};
   else if(p.endsWith('/strategies')&&req.method()==='POST'){assert.equal(b.enabled,true);d={...b,id:String(templates.length+1),created_at:'2026-11-28T12:00:00Z',owner:'test'};templates.push(d)}
   else if(p.endsWith('/create/options'))d={campaigns,groups:[]};
@@ -21,7 +21,7 @@ const assert=require('node:assert/strict');
    // Deliberately include bound rows: the UI must also defend against stale candidates.
    d={rows:candidates(t)};
   }
-  else if(p.endsWith('/apply')){
+  else if(p.endsWith('/apply-job')){
    const tid=p.split('/').at(-2),t=templates.find(t=>t.id===tid);
    for(const id of b.remove_binding_ids||[]){const row=bindings.find(v=>v.id===id&&v.template_id===tid&&v.profile_id===b.profile_id);assert(row);row.active=false}
    for(const e of b.entities){
@@ -29,7 +29,7 @@ const assert=require('node:assert/strict');
     const row=candidates(t).find(r=>r.kind===e.kind&&r.id===e.id);assert(row);
     bindings.push({...row,id:'b'+bindings.length,entity_id:e.id,profile_id:b.profile_id,template_id:tid,active:true,runtime:{status:'waiting'}});
    }
-   applications.push({p,b});d={applied:b.entities.length};
+   applications.push({p,b});d={id:'j'+applications.length,template_id:tid,status:'succeeded',total:b.entities.length};
   }
   else throw new Error('Unexpected API: '+req.method()+' '+p);
   await route.fulfill({json:d});
@@ -74,8 +74,8 @@ const assert=require('node:assert/strict');
   await expect(leftRows).toHaveCount(6);await expect(rightRows).toHaveCount(0);
   const country=dialog.getByLabel('搜索应用国家'),amount=dialog.getByRole('spinbutton',{name:'筛选预算金额'});
   const chooseCountry=async text=>{
-   await country.click();await country.fill(text);
-   await page.getByRole('option',{name:text==='德国'?'DE · 德国':'UK · 英国',exact:true}).click();
+   await dialog.locator('.apply-filters .el-select').nth(1).click();await country.fill(text);
+   await page.getByRole('option',{name:text==='德国'?'DE · 德国':'UK · 英国',exact:true}).click();await country.press('Escape');
   };
   const coords=await left.locator('.apply-search').evaluate(el=>Array.from(el.children,c=>c.getBoundingClientRect().top));
   assert.equal(new Set(coords).size,1);
@@ -85,9 +85,10 @@ const assert=require('node:assert/strict');
   }
   await chooseCountry('德国');await expect(leftRows).toHaveCount(3);
   await expect(leftRows.first()).toContainText(kind==='bid'?'0.72 EUR':'3.50 EUR');
-  await chooseCountry('UK');await expect(leftRows.first()).toContainText(kind==='bid'?'0.72 GBP':'3.50 GBP');
-  await expect(dialog.locator('.apply-filters')).toContainText('UK');
-  await chooseCountry('英国');await expect(leftRows).toHaveCount(3);
+  await chooseCountry('UK');await expect(leftRows).toHaveCount(6);
+  await chooseCountry('德国');await expect(leftRows).toHaveCount(3);
+  await expect(leftRows.first()).toContainText(kind==='bid'?'0.72 GBP':'3.50 GBP');
+  await chooseCountry('英国');await expect(leftRows).toHaveCount(6);
   await chooseCountry('gb');await expect(leftRows).toHaveCount(3);
   await amount.fill('3.50');await amount.press('Enter');await expect(leftRows).toHaveCount(2);
   for(const [op,n] of [['>',1],['=',1],['<',0],['≤',1],['≥',2]]){
@@ -115,6 +116,12 @@ const assert=require('node:assert/strict');
   await rightRows.first().getByRole('button',{name:'移除',exact:true}).click();
   await expect(rightRows).toHaveCount(1);await expect(leftRows).toHaveCount(1);assert.equal(applications.length,before);
   await leftRows.first().locator('label.el-checkbox').click();await add.click();await submit.click();
+  const reopen=async()=>{
+   await expect(dialog).toBeHidden();
+   await row.getByRole('button',{name:'应用',exact:true}).click();
+   await chooseCountry('UK');
+  }
+  await reopen();
   await expect(rightRows).toHaveCount(2);await expect(submit).toBeDisabled();assert.equal(applications.length,before+1);
   assert.deepEqual(new Set(applications.at(-1).b.entities.map(e=>e.id)),new Set(['c1','c2'].map(c=>c+'-'+kind)));
   assert.deepEqual(applications.at(-1).b.remove_binding_ids,[]);
@@ -137,12 +144,12 @@ const assert=require('node:assert/strict');
   await search.fill('Red');await query.click();await expect(leftRows).toHaveCount(1);
   await leftRows.first().locator('label.el-checkbox').click();await add.click();
   if(kind==='state'){await expect(rightRows.filter({hasText:'Red Ribbon'})).toContainText('待添加');await submit.hover();await page.screenshot({path:'docs/qa/strategy-staged-preview.png',fullPage:true,animations:'disabled'});}
-  assert.equal(applications.length,before+1);await submit.click();await expect(submit).toBeDisabled();
+  assert.equal(applications.length,before+1);await submit.click();await reopen();await expect(submit).toBeDisabled();
   assert.equal(applications.length,before+2);assert.equal(applications.at(-1).b.remove_binding_ids.length,1);
   assert.deepEqual(applications.at(-1).b.entities,[{kind:entityKind[kind],id:'c3-'+kind}]);
   await expect(rightRows).toHaveCount(2);
   await right.locator('.el-table__header label.el-checkbox').click();await right.getByRole('button',{name:'批量移除',exact:true}).click();
-  await submit.click();await expect(rightRows).toHaveCount(0);await expect(submit).toBeDisabled();
+  await submit.click();await reopen();await expect(rightRows).toHaveCount(0);await expect(submit).toBeDisabled();
   assert.equal(applications.at(-1).b.entities.length,0);assert.equal(applications.at(-1).b.remove_binding_ids.length,2);
   await dialog.getByRole('button',{name:'取消',exact:true}).click();await expect(dialog).toBeHidden();
   console.log('PASS '+name+': staged addition, single/bulk removal, right search, cancel, atomic confirm, no duplicates');

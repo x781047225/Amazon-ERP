@@ -1,6 +1,6 @@
 const {chromium,expect}=require('@playwright/test');
 (async()=>{const browser=await chromium.launch({headless:true,channel:'chrome'});try{
- const bindings=[],writes=[];
+ const bindings=[],writes=[];let job;
  const page=await browser.newPage({viewport:{width:1800,height:1000}}),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/**',async route=>{
@@ -12,13 +12,14 @@ const {chromium,expect}=require('@playwright/test');
   else if(p.endsWith('/strategies'))d={templates:[{id:'t1',name:'测试策略',country:'UK',kind:'state',enabled:true,config:{},created_at:'2026-12-01T00:00:00Z'}],bindings};
   else if(p.endsWith('/create/options'))d={campaigns:[],groups:[]};
   else if(p.endsWith('/strategy-options'))d={rows:[{kind:'campaign',id:'same-id',name:'活动-'+url.searchParams.get('profile_id')}]};
-  else if(p.endsWith('/apply-batch')||p.endsWith('/apply')){
+  else if(p.endsWith('/strategy-apply-jobs'))d={rows:job?[job]:[]};
+  else if(p.endsWith('/apply-job')){
     const body=route.request().postDataJSON(),changes=body.profiles||[body];writes.push(changes);
     for(const c of changes){
       for(const id of c.remove_binding_ids)bindings.find(b=>b.id===id).active=false;
       for(const e of c.entities)bindings.push({id:'binding-'+bindings.length,template_id:'t1',profile_id:c.profile_id,entity_id:e.id,kind:e.kind,name:'活动-'+c.profile_id,active:true,runtime:{}});
     }
-    d={applied:changes.reduce((n,c)=>n+c.entities.length,0)};
+    job=d={id:'job'+writes.length,template_id:'t1',name:'测试策略',total:3,checked:0,status:'queued'};
   }
   await route.fulfill({json:d});
  });
@@ -31,8 +32,8 @@ const {chromium,expect}=require('@playwright/test');
  await page.getByRole('button',{name:'应用',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'应用策略',exact:true}),left=dialog.locator('.available-pane'),right=dialog.locator('.applied-pane');
  const leftRows=left.locator('.el-table__body tr'),rightRows=right.locator('.el-table__body tr');
- const store=dialog.locator('.apply-filters .el-select'),confirm=dialog.getByRole('button',{name:'确认应用',exact:true});
- await expect(dialog.locator('.apply-filters .el-select')).toHaveCount(1);
+ const store=dialog.locator('.apply-filters .el-select').first(),confirm=dialog.getByRole('button',{name:'确认应用',exact:true});
+ await expect(dialog.locator('.apply-filters .el-select')).toHaveCount(3);
  await expect(dialog.getByPlaceholder('筛选结果：名称 / ASIN / SKU')).toHaveCount(0);
  await expect(leftRows).toHaveCount(2);
  await left.locator('.el-table__header label.el-checkbox').click();await left.getByRole('button',{name:'添加到右侧 →',exact:true}).click();
@@ -41,9 +42,14 @@ const {chromium,expect}=require('@playwright/test');
  await expect(leftRows).toHaveCount(1);await expect(rightRows).toHaveCount(2);
  await leftRows.first().locator('label.el-checkbox').click();await left.getByRole('button',{name:'添加到右侧 →',exact:true}).click();
  await expect(rightRows).toHaveCount(3);if(writes.length)throw Error('saved before final confirmation');
- await confirm.click();await expect(confirm).toBeDisabled();
+ await confirm.click();await expect(dialog).toBeHidden();
  if(writes.length!==1||writes[0].length!==3)throw Error('not one atomic cross-account request');
- await dialog.getByRole('button',{name:'取消',exact:true}).click();
+ await page.getByRole('button',{name:'查看后台任务'}).click()
+ await expect(page.getByText('排队中',{exact:true})).toBeVisible()
+ job.status='running';job.checked=2
+ await page.getByText('刷新结果',{exact:true}).click()
+ await expect(page.getByText(/已核对 2 \/ 3/)).toBeVisible()
+ job.status='succeeded';job.checked=3
  await page.reload();await page.getByRole('button',{name:'应用',exact:true}).click();
  await expect(rightRows).toHaveCount(3);await expect(leftRows).toHaveCount(0);
  await expect(rightRows.filter({hasText:'活动-111'})).toContainText('已应用');
@@ -56,8 +62,8 @@ const {chromium,expect}=require('@playwright/test');
  await right.getByRole('textbox',{name:'右侧对象关键词',exact:true}).fill('');await right.getByRole('button',{name:'查询',exact:true}).click();
  await right.locator('.el-table__header label.el-checkbox').click();await right.getByRole('button',{name:'批量移除',exact:true}).click();
  await expect(rightRows).toHaveCount(0);if(writes.length!==1)throw Error('removal saved prematurely');
- await confirm.click();await expect(confirm).toBeDisabled();
- await dialog.getByRole('button',{name:'取消',exact:true}).click();await page.reload();await page.getByRole('button',{name:'应用',exact:true}).click();
+ await confirm.click();await expect(dialog).toBeHidden();
+ job.status='succeeded';job.checked=3;await page.reload();await page.getByRole('button',{name:'应用',exact:true}).click();
  await expect(rightRows).toHaveCount(0);await expect(leftRows).toHaveCount(2);
  if(errors.length)throw Error(errors.join('\n'));
  console.log('PASS: inventory 52 and tooltip processing 2 exclude shipped 289; cross-profile/store additions saved atomically, reload restores saved list, left excludes bindings, cross-store removal persisted. All APIs mocked.');

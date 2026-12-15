@@ -5,15 +5,16 @@ from zoneinfo import ZoneInfo
 from typing import Literal
 from fastapi import Depends,HTTPException,Query
 from pydantic import BaseModel,ConfigDict,Field,model_validator,field_validator
-from sqlalchemy import select,text,func
+from sqlalchemy import select,text,func,tuple_
 from sqlalchemy.orm import aliased
 from .models import AdsEntity,AdsProfile,AdsChange,now
 from .ads_strategy_models import AdsStrategy,AdsStrategyBinding
 from .ads_profile_policy import disabled_ads_profile_ids
-from .advertising import router,profile_checked
+from .advertising import router,profile_checked,IDS
+from .ads_strategy_models import StrategyApplyJob as Job
 from .auth import require_admin,principal,allowed_stores
 from .db import Session
-from .ads_workspace import remote_one
+from .ads_workspace import AUTO,remote_one
 from .ads_controls import campaign_values
 from .ads_client import Client,AdsError
 
@@ -130,6 +131,26 @@ def daily_budget(budget):
     amount=budget.get('budget')
     return amount if type(amount) in (float,int) else None
 
+def strategy_name(kind,entity_id,name,data):
+    if kind not in ('keyword','target'):
+        return name
+    data=data or {}
+    fallback=name if name and name!=entity_id else None
+    if kind=='keyword':
+        word=data.get('keywordText')
+        match={'EXACT':'精准匹配','PHRASE':'词组匹配','BROAD':'广泛匹配'}.get(data.get('matchType'))
+        if word and match:return f'{word} · {match}'
+        return word or fallback or '关键词（待同步）'
+    parts=[]
+    for expr in data.get('expression') or data.get('resolvedExpression') or []:
+        key=expr.get('type')
+        value=expr.get('value')
+        if key in AUTO:parts.append(AUTO[key])
+        elif value is not None:
+            parts.append(('品类 ' if key=='ASIN_CATEGORY_SAME_AS' else '')+str(value))
+    return ' / '.join(parts) or fallback or ('自动投放（待同步）' if data.get('expressionType')=='AUTO' else '投放详情待同步')
+
+
 def binding_data(b):return {k:getattr(b,k) for k in ('id','template_id','profile_id','kind','entity_id','campaign_id','adgroup_id','name','field','active','original','runtime','updated_at')}
 
 @router.get('/strategies')
@@ -153,7 +174,7 @@ def strategies(profile_id:str='',campaign_id:str='',adgroup_id:str=''):
                               (item.kind==binding.kind)&(item.entity_id==binding.entity_id))
         query=query.outerjoin(group,(group.profile_id==item.profile_id)&(group.kind=='adgroup')&
                               (group.entity_id==item.adgroup_id))
-        rows=db.execute(query.add_columns(campaign.data['budget'],item.data['bid'],group.data['defaultBid'])).all()
+        rows=db.execute(query.add_columns(campaign.data['budget'],item.data,group.data['defaultBid'])).all()
         bindings=[row[0] for row in rows]
         templates=list(db.scalars(select(AdsStrategy).where(AdsStrategy.deleted==False).order_by(AdsStrategy.name)))
         p=principal.get()
@@ -161,8 +182,9 @@ def strategies(profile_id:str='',campaign_id:str='',adgroup_id:str=''):
         if campaign_id or adgroup_id:templates=[t for t in templates if t.id in {b.template_id for b in bindings if b.active}]
         # Keep the capability field for clients loaded before this update.
         return {'templates':[template_data(t) for t in templates],'bindings':[
-            {**binding_data(b),'daily_budget':daily_budget(budget),**bid_info(b.kind,bid,default)}
-            for b,budget,bid,default in rows],'execution_enabled':True}
+            {**binding_data(b),'name':strategy_name(b.kind,b.entity_id,b.name,settings),
+             'daily_budget':daily_budget(budget),**bid_info(b.kind,(settings or {}).get('bid'),default)}
+            for b,budget,settings,default in rows],'execution_enabled':True}
 
 @router.get('/strategies/{identifier}/logs')
 def strategy_logs(identifier:str,profile_id:str='',campaign_id:str='',adgroup_id:str='',status:Literal['','sending','succeeded','failed','unknown']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
@@ -183,10 +205,14 @@ def strategy_logs(identifier:str,profile_id:str='',campaign_id:str='',adgroup_id
             conditions.append((AdsChange.adgroup_id==adgroup_id)|((AdsChange.kind=='campaign')&(AdsChange.entity_id==(group.campaign_id if group else ''))))
         if status:conditions.append(AdsChange.status==status)
         total=db.scalar(select(func.count()).select_from(AdsChange).where(*conditions))
-        records=db.execute(select(AdsChange,AdsProfile).join(AdsProfile,AdsProfile.id==AdsChange.profile_id).where(*conditions).order_by(AdsChange.created_at.desc(),AdsChange.id.desc()).offset((page-1)*page_size).limit(page_size))
+        records=db.execute(select(AdsChange,AdsProfile,AdsEntity.data).join(AdsProfile,AdsProfile.id==AdsChange.profile_id)
+            .outerjoin(AdsEntity,(AdsEntity.profile_id==AdsChange.profile_id)&(AdsEntity.kind==AdsChange.kind)&
+                       (AdsEntity.entity_id==AdsChange.entity_id)&AdsChange.kind.in_(['keyword','target']))
+            .where(*conditions).order_by(AdsChange.created_at.desc(),AdsChange.id.desc()).offset((page-1)*page_size).limit(page_size))
         rows=[]
-        for log,profile in records:
-            rows.append({'id':log.id,'created_at':log.created_at,'updated_at':log.updated_at,'store':profile.account,'country':canonical(profile.country),'timezone':profile.timezone,'profile_id':profile.id,'name':log.before.get('_name') or log.entity_id,'kind':log.kind,'entity_id':log.entity_id,'action':log.before.get('_strategy_action','apply'),'status':log.status,'error':log.error,'changes':log.changes,'before':{k:log.before.get(k) for k in log.changes}})
+        for log,profile,settings in records:
+            name=strategy_name(log.kind,log.entity_id,log.before.get('_name') or log.entity_id,settings)
+            rows.append({'id':log.id,'created_at':log.created_at,'updated_at':log.updated_at,'store':profile.account,'country':canonical(profile.country),'timezone':profile.timezone,'profile_id':profile.id,'name':name,'kind':log.kind,'entity_id':log.entity_id,'action':log.before.get('_strategy_action','apply'),'status':log.status,'error':log.error,'changes':log.changes,'before':{k:log.before.get(k) for k in log.changes}})
         return {'rows':rows,'total':total}
 
 @router.post('/strategies')
@@ -248,32 +274,35 @@ def strategy_options(profile_id:str,template_id:str,campaign_id:str='',adgroup_i
         rows=[]
         for e in entities:
             campaign=campaigns.get(e.entity_id if e.kind=='campaign' else e.campaign_id)
-            rows.append({'kind':e.kind,'id':e.entity_id,'name':e.name,'campaign_id':e.campaign_id,
+            rows.append({'kind':e.kind,'id':e.entity_id,'name':strategy_name(e.kind,e.entity_id,e.name,e.data),'campaign_id':e.campaign_id,
                          'campaign_name':campaign.name if campaign else None,
                          **bid_info(e.kind,e.data.get('bid'),defaults.get(e.adgroup_id)),
                          'daily_budget':daily_budget(campaign.data.get('budget')) if campaign else None,
                          'adgroup_id':e.adgroup_id,'asin':e.data.get('asin'),'sku':e.data.get('sku')})
         return {'rows':rows}
 
+APPLY_LIMIT=3000
+
 class Selection(Strict):
     kind:Literal['campaign','keyword','target','ad']
     id:str
 class Apply(Strict):
     profile_id:str
-    entities:list[Selection]=Field(default_factory=list,max_length=500)
-    remove_binding_ids:list[str]=Field(default_factory=list,max_length=500)
+    entities:list[Selection]=Field(default_factory=list,max_length=APPLY_LIMIT)
+    remove_binding_ids:list[str]=Field(default_factory=list,max_length=APPLY_LIMIT)
     @model_validator(mode='after')
     def check_changes(self):
+        if len(self.entities)+len(self.remove_binding_ids)>APPLY_LIMIT:raise ValueError(f'一次最多调整{APPLY_LIMIT}个对象')
         if not self.entities and not self.remove_binding_ids:raise ValueError('请先添加或移除对象')
         if len(set(self.remove_binding_ids))!=len(self.remove_binding_ids):raise ValueError('移除对象重复')
         return self
 
 def removal_checked(db,ids,template_id,profile_id):
-    rows=[]
-    for identifier in sorted(ids):
-        b=db.get(AdsStrategyBinding,identifier,with_for_update=True)
-        if not b or b.template_id!=template_id or b.profile_id!=profile_id:raise HTTPException(404,'待移除应用记录不存在或不属于当前策略及账户')
-        rows.append(b)
+    if not ids:return []
+    rows=list(db.scalars(select(AdsStrategyBinding).where(
+        AdsStrategyBinding.id.in_(ids),AdsStrategyBinding.template_id==template_id,
+        AdsStrategyBinding.profile_id==profile_id).order_by(AdsStrategyBinding.id).with_for_update()))
+    if len(rows)!=len(ids):raise HTTPException(404,'待移除应用记录不存在或不属于当前策略及账户')
     return rows
 
 def deactivate_binding(b):
@@ -287,7 +316,7 @@ class BatchApply(Strict):
     @model_validator(mode='after')
     def check_batch(self):
         if len({p.profile_id for p in self.profiles})!=len(self.profiles):raise ValueError('广告账户重复')
-        if sum(len(p.entities)+len(p.remove_binding_ids) for p in self.profiles)>500:raise ValueError('一次最多调整500个对象')
+        if sum(len(p.entities)+len(p.remove_binding_ids) for p in self.profiles)>APPLY_LIMIT:raise ValueError(f'一次最多调整{APPLY_LIMIT}个对象')
         return self
 
 @router.post('/strategies/{identifier}/apply')
@@ -298,11 +327,27 @@ def apply_template(identifier:str,body:Apply,actor=Depends(require_admin)):
 def apply_template_batch(identifier:str,body:BatchApply,actor=Depends(require_admin)):
     return apply_profiles(identifier,body.profiles)
 
-def apply_profiles(identifier,changes):
+def read_targets(client, entities, batch):
+    if not batch:
+        for e in entities:
+            yield [(e,remote_one(client,e.kind,e.entity_id))]
+        return
+    for kind in dict.fromkeys(e.kind for e in entities):
+        group=[e for e in entities if e.kind==kind]
+        key=IDS[kind]
+        for i in range(0,len(group),50):
+            chunk=group[i:i+50]
+            rows=client.list(kind,{key+'Filter':{'include':[e.entity_id for e in chunk]}})
+            by_id={str(row[key]):row for row in rows}
+            yield [(e,by_id.get(e.entity_id)) for e in chunk]
+
+
+def apply_profiles(identifier,changes,job=None):
     # Validate every account before remote reads; save the entire draft in one transaction.
     accounts={};targets=[]
     with Session() as db:
         t=template_checked(db,identifier);revision=t.revision
+        if job and revision!=job.revision:raise HTTPException(409,'模板已修改，请重新选择对象')
         for body in changes:
             p=profile_checked(db,body.profile_id);accounts[p.id]=p
             if canonical(p.country) not in template_sites(t):raise HTTPException(422,'站点与模板不一致')
@@ -312,22 +357,35 @@ def apply_profiles(identifier,changes):
             if any((r.kind,r.id) in applied for r in body.entities):raise HTTPException(409,'所选对象已应用此策略，请勿重复应用')
             allowed={(r['kind'],r['id']) for r in strategy_options(p.id,identifier)['rows']}
             if any((r.kind,r.id) not in allowed for r in body.entities):raise HTTPException(422,'所选对象不适用于此模板')
-            targets.append((p,[db.get(AdsEntity,(p.id,r.kind,r.id)) for r in body.entities]))
+            keys=[(r.kind,r.id) for r in body.entities]
+            items={(e.kind,e.entity_id):e for e in db.scalars(select(AdsEntity).where(
+                AdsEntity.profile_id==p.id,tuple_(AdsEntity.kind,AdsEntity.entity_id).in_(keys)))}
+            if len(items)!=len(keys):raise HTTPException(409,'广告对象已变更，请刷新后重试')
+            targets.append((p,[items[key] for key in keys]))
     field={'state':'state','state_budget':'state','budget':'dailyBudget','bid':'bid','inventory':'state'}[t.kind]
     prepared=[]
     for p,entities in targets:
         c=Client(p.id) if entities else None
         try:
-            for e in entities:
-                remote=remote_one(c,e.kind,e.entity_id)
-                if not remote or remote.get('state')=='ARCHIVED':raise HTTPException(409,'广告对象已归档或不存在')
-                value=(campaign_values(remote) if e.kind=='campaign' else remote).get(field)
-                if value is None:raise HTTPException(409,'未取得原始值，请先同步广告')
-                prepared.append((p,e,value))
+            for chunk in read_targets(c,entities,job is not None):
+                for e,remote in chunk:
+                    if not remote or remote.get('state')=='ARCHIVED':raise HTTPException(409,'广告对象已归档或不存在')
+                    value=(campaign_values(remote) if e.kind=='campaign' else remote).get(field)
+                    if value is None:raise HTTPException(409,'未取得原始值，请先同步广告')
+                    prepared.append((p,e,value))
+                if job:
+                    with Session.begin() as db:
+                        progress=running_job(db,job.id)
+                        progress.checked=len(prepared)
+                        progress.updated_at=now()
         except AdsError as ex:raise HTTPException(502,str(ex)) from None
         finally:
             if c:c.close()
+    if job:
+        principal.set(job_actor(job))
     with Session.begin() as db:
+        if job:
+            progress=running_job(db,job.id)
         # Stable lock order also serializes old single-account requests with batch requests.
         for pid in sorted(accounts):
             profile_checked(db,pid)
@@ -336,15 +394,24 @@ def apply_profiles(identifier,changes):
         if current.revision!=revision:raise HTTPException(409,'模板已修改，请重新应用')
         removals=[]
         for body in changes:removals.extend(removal_checked(db,body.remove_binding_ids,identifier,body.profile_id))
+        binding=AdsStrategyBinding
+        keys=[(p.id,e.kind,e.entity_id) for p,e,_ in prepared]
+        conflicts={(b.profile_id,b.kind,b.entity_id) for b in db.scalars(select(binding).where(
+            binding.field==field,tuple_(binding.profile_id,binding.kind,binding.entity_id).in_(keys)))
+            if b.active or not b.runtime.get('rolled_back')}
         for p,e,value in prepared:
-            conflicts=list(db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.profile_id==p.id,AdsStrategyBinding.kind==e.kind,AdsStrategyBinding.entity_id==e.entity_id,AdsStrategyBinding.field==field)))
-            if any(b.active or not b.runtime.get('rolled_back') for b in conflicts):raise HTTPException(409,'对象已有同类策略或回调尚未完成：'+e.name)
+            label=strategy_name(e.kind,e.entity_id,e.name,e.data)
+            if (p.id,e.kind,e.entity_id) in conflicts:raise HTTPException(409,'对象已有同类策略或回调尚未完成：'+label)
             next_at=now()
             if t.kind=='inventory' and t.config.get('inventory_frequency')=='daily':
                 from .ads_strategy_worker import next_check
                 next_at=next_check(t,p,next_at)
-            db.add(AdsStrategyBinding(id=str(uuid.uuid4()),template_id=t.id,profile_id=p.id,kind=e.kind,entity_id=e.entity_id,campaign_id=e.entity_id if e.kind=='campaign' else e.campaign_id,adgroup_id=e.adgroup_id,name=e.name,field=field,original={'value':value},runtime={'last_value':value,'status':'waiting'},next_at=next_at))
+            db.add(AdsStrategyBinding(id=str(uuid.uuid4()),template_id=t.id,profile_id=p.id,kind=e.kind,entity_id=e.entity_id,campaign_id=e.entity_id if e.kind=='campaign' else e.campaign_id,adgroup_id=e.adgroup_id,name=label,field=field,original={'value':value},runtime={'last_value':value,'status':'waiting'},next_at=next_at))
         for b in removals:deactivate_binding(b)
+        if job:
+            progress.status='succeeded'
+            progress.checked=progress.total
+            progress.updated_at=now()
     return {'applied':len(prepared),'removed':len(removals)}
 
 @router.delete('/strategy-bindings/{identifier}')
@@ -364,4 +431,118 @@ def approve_binding(identifier:str,actor=Depends(require_admin)):
         profile_checked(db,b.profile_id)
         if b.runtime.get('status')!='pending':raise HTTPException(409,'没有待确认的调整')
         b.runtime={**b.runtime,'approved':b.runtime.get('pending_value')};b.next_at=now()
+    return {'ok':True}
+
+
+LIVE=('queued','running')
+
+
+def job_data(job):
+    return {k:getattr(job,k) for k in ('id','template_id','name','status','checked','total','error','created_at')}
+
+
+def enqueue_apply(db,identifier,body,actor,revision=None):
+    t=template_checked(db,identifier,lock=True)
+    if revision is not None and t.revision!=revision:
+        raise HTTPException(409,'模板已修改，请重新选择对象')
+    for change in body.profiles:
+        profile=profile_checked(db,change.profile_id)
+        if canonical(profile.country) not in template_sites(t):
+            raise HTTPException(422,'站点与模板不一致')
+    payload=body.model_dump(mode='json')
+    existing=db.scalar(select(Job).where(Job.template_id==identifier,Job.status.in_(LIVE)))
+    if existing:
+        if existing.user_id==actor['id'] and existing.payload==payload and existing.revision==t.revision:
+            return job_data(existing)
+        raise HTTPException(409,'该模板已有应用任务，请待任务完成后刷新')
+    job=Job(id=str(uuid.uuid4()),user_id=actor['id'],template_id=t.id,name=t.name,
+            revision=t.revision,payload=payload,
+            total=sum(len(c.entities)+len(c.remove_binding_ids) for c in body.profiles))
+    db.add(job)
+    db.flush()
+    return job_data(job)
+
+
+@router.post('/strategies/{identifier}/apply-job',status_code=202)
+def submit_apply(identifier:str,body:BatchApply,actor=Depends(require_admin)):
+    with Session.begin() as db:
+        return enqueue_apply(db,identifier,body,actor)
+
+
+@router.get('/strategy-apply-jobs')
+def apply_jobs():
+    from .permissions import require
+    require('advertising','operate')
+    with Session() as db:
+        q=select(Job).where(Job.user_id==principal.get()['id']).order_by(Job.created_at.desc())
+        return {'rows':[job_data(j) for j in db.scalars(q.where(Job.status.in_(LIVE)))]+[
+            job_data(j) for j in db.scalars(q.where(Job.status.not_in(LIVE)).limit(10))]}
+
+
+@router.post('/strategy-apply-jobs/{job_id}/retry',status_code=202)
+def retry_apply(job_id:str,actor=Depends(require_admin)):
+    with Session.begin() as db:
+        j=db.get(Job,job_id)
+        if not j or j.user_id!=actor['id'] or j.status!='failed':
+            raise HTTPException(409,'仅可重试自己的失败任务')
+        return enqueue_apply(db,j.template_id,BatchApply.model_validate(j.payload),actor,j.revision)
+
+
+def job_actor(job):
+    from .auth import public_user
+    from .models import User
+    from .permissions import can
+    with Session() as db:
+        user=db.get(User,job.user_id)
+        actor=public_user(user) if user and user.active else None
+        if not can(actor,'advertising','operate'):
+            raise HTTPException(403,'广告操作权限已失效')
+        return actor
+
+
+def running_job(db,identifier):
+    row=db.get(Job,identifier,with_for_update=True)
+    if not row or row.status!='running':
+        raise HTTPException(409,'任务已结束')
+    return row
+
+
+def run_next_apply():
+    from sqlalchemy import update
+    with Session.begin() as db:
+        db.execute(update(Job).where(Job.status=='queued',Job.created_at<now()-timedelta(minutes=30))
+                   .values(status='failed',error='排队超时，未保存，请重试',updated_at=now()))
+        db.execute(update(Job).where(Job.status=='running',Job.updated_at<now()-timedelta(minutes=15))
+                   .values(status='failed',error='处理超时，未保存，请重试',updated_at=now()))
+        job=db.scalar(select(Job).where(Job.status=='queued').order_by(Job.created_at)
+                      .limit(1).with_for_update(skip_locked=True))
+        if not job:return
+        job.status='running'
+        job.updated_at=now()
+    token=principal.set(None)
+    try:
+        principal.set(job_actor(job))
+        apply_profiles(job.template_id,BatchApply.model_validate(job.payload).profiles,job)
+    except Exception as ex:
+        message=str(ex.detail) if isinstance(ex,HTTPException) and ex.status_code<500 else '核对或保存失败，请稍后重试'
+        with Session.begin() as db:
+            row=db.get(Job,job.id,with_for_update=True)
+            if row and row.status=='running':
+                row.status='failed'
+                row.error=message
+                row.updated_at=now()
+    finally:
+        principal.reset(token)
+
+
+class ClearJobs(Strict):
+    ids:list[str]=Field(max_length=10)
+
+
+@router.post('/strategy-apply-jobs/clear')
+def clear_apply_jobs(body:ClearJobs,actor=Depends(require_admin)):
+    from sqlalchemy import delete
+    with Session.begin() as db:
+        db.execute(delete(Job).where(Job.user_id==actor['id'],Job.id.in_(body.ids),
+                                     Job.status.in_(['failed','succeeded'])))
     return {'ok':True}

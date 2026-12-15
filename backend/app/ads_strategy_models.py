@@ -32,3 +32,19 @@ class AdsStrategyBinding(Base):
     runtime=Column(JSONB,nullable=False,default=dict)
     next_at=Column(DateTime(timezone=True),nullable=False,default=stamp,index=True)
     updated_at=Column(DateTime(timezone=True),nullable=False,default=stamp)
+
+
+class StrategyApplyJob(Base):
+    __tablename__='ads_strategy_apply_jobs'
+    id=Column(String(36),primary_key=True)
+    user_id=Column(Integer,nullable=False,index=True)
+    template_id=Column(String(36),nullable=False)
+    name=Column(String(120),nullable=False)
+    revision=Column(Integer,nullable=False)
+    payload=Column(JSONB,nullable=False)
+    status=Column(String(20),nullable=False,index=True,default='queued')
+    checked=Column(Integer,nullable=False,default=0)
+    total=Column(Integer,nullable=False)
+    error=Column(Text)
+    created_at=Column(DateTime(timezone=True),nullable=False,default=stamp)
+    updated_at=Column(DateTime(timezone=True),nullable=False,default=stamp)

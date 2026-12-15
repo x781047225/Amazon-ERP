@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {adsProfileLabel} from './adsProfileLabel'
 import {orderedCountries} from './countryOrder'
 
 import {ref,computed,onMounted,onBeforeUnmount} from 'vue'
@@ -146,7 +147,7 @@ onMounted(()=>{if(props.mode==='keyword')void loadOptions()})
 <el-alert v-if="error" :title="error" type="error" :closable="false"/>
 <template v-if="mode==='keyword'">
 <el-alert v-if="invalidKeywords.length" type="error" :closable="false" class="keyword-validation" title="有无效关键词，请先处理后再提交"><div v-for="item in invalidKeywords" :key="item.text">{{item.text}}：{{item.error}}</div><el-button type="danger" plain size="small" @click="removeInvalidKeywords">移除无效关键词</el-button></el-alert>
-<div class="destination"><el-select v-model="pid" aria-label="投放店铺站点" filterable :disabled="busy||!!manualDestination?.campaignId" @change="loadOptions"><el-option v-for="p in orderedCountries(siteProfiles, (p:any)=>p.country)" :key="p.id" :value="p.id" :label="p.account+' / '+p.country+' · '+p.currency"/></el-select><el-select v-model="cid" placeholder="选择手动广告活动" aria-label="目标广告活动" filterable :filter-method="filterCampaigns" @visible-change="(open:boolean)=>{if(open)campaignQuery=''}" :loading="optionsLoading&&!campaigns.length" :disabled="!!manualDestination?.campaignId" @change="changeCampaign"><el-option v-for="c in filteredCampaigns" :key="c.id" :value="c.id" :label="campaignLabel(c)"/></el-select><el-select v-model="gid" placeholder="选择广告组" aria-label="目标广告组" filterable :disabled="!cid||!!manualDestination?.adgroupId" @change="loadContext"><el-option v-for="g in groups" :key="g.id" :value="g.id" :label="g.name"/></el-select></div>
+<div class="destination"><el-select v-model="pid" aria-label="投放店铺站点" filterable :disabled="busy||!!manualDestination?.campaignId" @change="loadOptions"><el-option v-for="p in orderedCountries(siteProfiles, (p:any)=>p.country)" :key="p.id" :value="p.id" :label="adsProfileLabel(p)+' · '+p.currency"/></el-select><el-select v-model="cid" placeholder="选择手动广告活动" aria-label="目标广告活动" filterable :filter-method="filterCampaigns" @visible-change="(open:boolean)=>{if(open)campaignQuery=''}" :loading="optionsLoading&&!campaigns.length" :disabled="!!manualDestination?.campaignId" @change="changeCampaign"><el-option v-for="c in filteredCampaigns" :key="c.id" :value="c.id" :label="campaignLabel(c)"/></el-select><el-select v-model="gid" placeholder="选择广告组" aria-label="目标广告组" filterable :disabled="!cid||!!manualDestination?.adgroupId" @change="loadContext"><el-option v-for="g in groups" :key="g.id" :value="g.id" :label="g.name"/></el-select></div>
 <div><el-button link :loading="refreshing" :disabled="optionsLoading" @click="refreshOptions">刷新活动列表</el-button><span class="muted">按创建时间从新到旧排列</span></div>
 <el-alert v-if="optionsWarning" :title="optionsWarning" type="warning" :closable="false"/>
 <p class="muted">默认使用目标广告组当前默认竞价：{{context.default_bid??'未同步'}} {{currency}}。已存在的匹配类型不会重复添加。</p>

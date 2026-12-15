@@ -223,3 +223,12 @@ def listing_sync_cleanup_task():
 celery.conf.beat_schedule['listing_sync_cleanup'] = {
     'task': 'erp.listing_sync_cleanup', 'schedule': crontab(hour=4, minute=30),
 }
+
+
+@celery.task(name='erp.strategy_apply', expires=15)
+def strategy_apply_tick():
+    from .ads_strategies import run_next_apply
+    run_next_apply()
+
+
+celery.conf.beat_schedule['strategy_apply']={'task':'erp.strategy_apply','schedule':10.0}

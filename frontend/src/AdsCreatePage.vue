@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {adsProfileLabel} from './adsProfileLabel'
 import {orderedCountries} from './countryOrder'
 
 import {keywordError} from './adsKeywordValidation'
@@ -14,6 +15,25 @@ const props=defineProps<{mode:string,profileId:string,profiles?:any[],campaign?:
 const emit=defineEmits(['close','created'])
 const initialDraft=ref('')
 const profiles=ref<any[]>(props.profiles||[])
+const refreshingProfiles=ref(false),profileError=ref('')
+const profileOptions=computed(()=>{
+ const unique=[...new Map(profiles.value.map(p=>[p.id,p])).values()]
+ const site=(p:any)=>p.country==='GB'?'UK':p.country
+ return orderedCountries(unique,site).map(p=>({id:p.id,label:adsProfileLabel(p)}))
+})
+async function refreshProfiles(open:boolean){
+ if(!open||refreshingProfiles.value||props.profiles?.length)return
+ refreshingProfiles.value=true
+ try{
+  const data=await api('/advertising/profiles')
+  if(!alive)return
+  profiles.value=data.profiles
+  if(profile.value&&!activeProfile.value)profile.value=''
+  profileError.value=profile.value?'':'原广告账户已不可用，请重新选择店铺和国家'
+ }catch{
+  profileError.value='广告账户列表更新失败，请重新打开下拉框重试'
+ }finally{refreshingProfiles.value=false}
+}
 const profile=ref(props.profileId),options=ref<any>({campaigns:[]}),advanced=ref<any>({portfolios:[],audiences:[],warnings:[]}),error=ref(''),busy=ref(false),optionsBusy=ref(false)
 const isCampaign=props.mode==='campaign',title=isCampaign?'创建广告活动':'创建广告组'
 const campaignId=ref(props.campaign?.id||''),name=ref(''),defaultBid=ref<number|undefined>(),state=ref('ENABLED'),targeting=ref('AUTO')
@@ -55,7 +75,7 @@ async function loadOptions(){optionsBusy.value=true;try{options.value=await api(
 async function loadAdvanced(){optionsBusy.value=true;try{advanced.value=await api('/advertising/create/advanced-options?profile_id='+profile.value)}catch(e){error.value=(e as Error).message}finally{optionsBusy.value=false}}
 function selectCampaign(){if(!isCampaign&&parent.value?.targeting){targeting.value=parent.value.targeting;clearSuggestions()}}
 function clearSuggestions(){suggestions.value={};keywordSuggestions.value={};cachedContext='';scheduleSuggestions()}
-async function changeProfile(){selected.value=[];campaignId.value='';campaign.value.portfolioId=null;campaign.value.audiences=[];advanced.value={portfolios:[],audiences:[],warnings:[]};clearSuggestions();await loadOptions()}
+async function changeProfile(){profileError.value='';selected.value=[];campaignId.value='';campaign.value.portfolioId=null;campaign.value.audiences=[];advanced.value={portfolios:[],audiences:[],warnings:[]};clearSuggestions();await loadOptions()}
 function changeSite(){if(campaign.value.site==='AMAZON_BUSINESS'){campaign.value.audiences=[];campaign.value.placementBusiness=0}}
 function audienceChange(id:string){campaign.value.audiences=id?[{shopperCohortType:'AUDIENCE_SEGMENT',percentage:0,audienceSegments:[{audienceId:id}]}]:[]}
 function addProduct(row:any){if(selectedSkus.value.has(row.sku))return;if(selected.value.length>=100){ElMessage.warning('一次最多选择100个商品');return}selected.value.push({...row});clearSuggestions()}
@@ -125,12 +145,14 @@ function draftSnapshot(){return JSON.stringify({values:payload(),text:[paste.val
 async function canLeave(){if(busy.value){ElMessage.warning('正在处理，请稍后关闭');return false}if(!result.value&&initialDraft.value&&draftSnapshot()!==initialDraft.value){try{await ElMessageBox.confirm('离开后，尚未提交的填写内容将丢失。','关闭创建页面',{confirmButtonText:'离开',cancelButtonText:'继续填写',type:'warning'})}catch{return false}}return true}
 async function close(){if(await canLeave())emit('close')}
 defineExpose({canLeave})
-onMounted(async()=>{if(!profiles.value.length){try{profiles.value=(await api('/advertising/profiles')).profiles}catch(e){error.value=(e as Error).message;return}}if(!profiles.value.some(p=>p.id===profile.value)){error.value='该广告账户不可用，请关闭后重新选择店铺和国家';return}await loadOptions();initialDraft.value=draftSnapshot();const id=localStorage.getItem(taskKey());if(id){result.value={id,status:'sending'};watchResult()}})
-onUnmounted(()=>{alive=false;request++;suggestionSeq++;clearTimeout(suggestionTimer);if(poll)clearInterval(poll)})
+function accountChanged(){void refreshProfiles(true)}
+onMounted(async()=>{window.addEventListener('erp:ads-accounts-changed',accountChanged);await refreshProfiles(true);if(!alive||!activeProfile.value)return;await loadOptions();initialDraft.value=draftSnapshot();const id=localStorage.getItem(taskKey());if(id){result.value={id,status:'sending'};watchResult()}})
+onUnmounted(()=>{window.removeEventListener('erp:ads-accounts-changed',accountChanged);alive=false;request++;suggestionSeq++;clearTimeout(suggestionTimer);if(poll)clearInterval(poll)})
 </script>
 <template>
 <div class="ads-create">
- <header class="create-heading"><div><h2>{{title}}</h2><p>商品推广 · SP · {{activeProfile?.account}} · {{activeProfile?.country}} · {{currency}}</p></div><el-tag effect="plain">预览后确认创建</el-tag></header>
+ <header class="create-heading"><div><h2>{{title}}</h2><p>商品推广 · SP · {{adsProfileLabel(activeProfile)}} · {{currency}}</p></div><el-tag effect="plain">预览后确认创建</el-tag></header>
+ <el-alert v-if="profileError" :title="profileError" type="warning" :closable="false"/>
  <el-alert v-if="error" :title="error" type="error" show-icon :closable="false"/>
  <section v-if="result" class="create-card creation-result">
   <h3 ref="resultHeading" tabindex="-1">{{result.status==='succeeded'?'创建完成':result.status==='sending'?'正在创建':result.status==='unknown'?'结果待核对':'创建未完成'}}</h3>
@@ -142,7 +164,7 @@ onUnmounted(()=>{alive=false;request++;suggestionSeq++;clearTimeout(suggestionTi
  <template v-else>
  <el-form label-position="top" :disabled="busy">
  <section class="create-card"><h3>设置</h3><div class="settings-grid">
-  <el-form-item label="店铺 / 国家" required><el-select v-model="profile" @change="changeProfile"><el-option v-for="p in orderedCountries(profiles, (p:any)=>p.country)" :key="p.id" :value="p.id" :label="p.account+' · '+p.country"/></el-select></el-form-item>
+  <el-form-item label="店铺 / 国家" required><el-select v-model="profile" aria-label="店铺 / 国家" placeholder="请选择店铺 / 国家" :loading="refreshingProfiles" @visible-change="refreshProfiles" @change="changeProfile"><el-option v-for="p in profileOptions" :key="p.id" :value="p.id" :label="p.label"/></el-select></el-form-item>
   <el-form-item v-if="!isCampaign" label="所属广告活动" required><el-select v-model="campaignId" filterable placeholder="请选择广告活动" @change="selectCampaign"><el-option v-for="c in options.campaigns" :key="c.id" :value="c.id" :label="c.name+' · '+(c.targeting==='AUTO'?'自动':'手动')"/></el-select></el-form-item>
   <template v-if="isCampaign">
    <el-form-item label="广告活动名称" required><el-input v-model="campaign.name" maxlength="128" show-word-limit placeholder="请输入广告活动名称"/></el-form-item>
@@ -195,11 +217,11 @@ onUnmounted(()=>{alive=false;request++;suggestionSeq++;clearTimeout(suggestionTi
  <section class="create-card"><h3>否定关键词 <span class="hint">可选</span></h3><div class="entry-columns"><div><el-checkbox-group v-model="negativeMatches" aria-label="否定匹配方式"><el-checkbox value="NEGATIVE_EXACT">否定精准</el-checkbox><el-checkbox value="NEGATIVE_PHRASE">否定词组</el-checkbox></el-checkbox-group><el-input v-model="negativeText" type="textarea" :rows="7" placeholder="每行一个，最多1000个"/><el-button @click="addKeywords(true)">添加否定词</el-button></div><div><div class="section-actions"><span>已添加 {{negativeKeywords.length}} 个</span><el-button link @click="negativeKeywords=[]">全部移除</el-button><TableReset table-key="AdsCreatePage/table-4"/></div><template v-if="true"><el-table border data-width-key="AdsCreatePage/table-4" @header-dragend="(width: number, _old: number, column: any) => tableWidths.resize('table-4', width, column)" @header-contextmenu="(column: any, event: MouseEvent) => tableWidths.resetColumn('table-4', column, event)" :data="negativeKeywords" max-height="300"><el-table-column :column-key="'text'" :width="tableWidths.width('table-4', 'text', undefined)" prop="text" label="关键词"/><el-table-column :column-key="'column-2'" :width="tableWidths.width('table-4', 'column-2', undefined)" label="匹配类型"><template #default="{row}">{{matchLabels[row.match]}}</template></el-table-column><el-table-column :column-key="'column-3'" :width="tableWidths.width('table-4', 'column-3', '70')"><template #default="{$index}"><el-button link @click="negativeKeywords.splice($index,1)">移除</el-button></template></el-table-column></el-table></template></div></div></section>
  <section class="create-card"><h3>否定商品 <span class="hint">可选</span></h3><div class="entry-columns"><div><el-input v-model="negativeAsinText" type="textarea" :rows="7" placeholder="输入ASIN，每行一个，最多1000个"/><el-button @click="addAsins(true)">添加否定ASIN</el-button></div><div><div class="section-actions"><span>已添加 {{negativeAsins.length}} 个</span><el-button link @click="negativeAsins=[]">全部移除</el-button><TableReset table-key="AdsCreatePage/table-5"/></div><template v-if="true"><el-table border data-width-key="AdsCreatePage/table-5" @header-dragend="(width: number, _old: number, column: any) => tableWidths.resize('table-5', width, column)" @header-contextmenu="(column: any, event: MouseEvent) => tableWidths.resetColumn('table-5', column, event)" :data="negativeAsins.map(asin=>({asin}))" max-height="300"><el-table-column :column-key="'asin'" :width="tableWidths.width('table-5', 'asin', undefined)" prop="asin" label="否定ASIN"/><el-table-column :column-key="'column-2'" :width="tableWidths.width('table-5', 'column-2', undefined)" label="否定类型"><template #default>否定商品</template></el-table-column><el-table-column :column-key="'column-3'" :width="tableWidths.width('table-5', 'column-3', '70')"><template #default="{$index}"><el-button link @click="negativeAsins.splice($index,1)">移除</el-button></template></el-table-column></el-table></template></div></div></section>
  </el-form>
- <footer class="create-footer"><span v-if="error" class="warning">{{error}}</span><span v-else>已选 {{selected.length}} 个商品 · {{targeting==='AUTO'?'自动投放':'手动投放'}}</span><div><el-button @click="close">取消</el-button><el-button type="primary" :loading="busy" @click="showPreview">提交预览</el-button></div></footer>
+ <footer class="create-footer"><span v-if="error" class="warning">{{error}}</span><span v-else>已选 {{selected.length}} 个商品 · {{targeting==='AUTO'?'自动投放':'手动投放'}}</span><div><el-button @click="close">取消</el-button><el-button type="primary" :loading="busy" :disabled="refreshingProfiles||!!profileError||!activeProfile" @click="showPreview">提交预览</el-button></div></footer>
  </template>
  <el-dialog v-model="previewOpen" @closed="revealResult" class="ads-creation-preview" title="确认创建内容" width="780px" top="5vh" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
  <template v-if="preview"><el-alert title="确认后将提交亚马逊。配置期间保持暂停，完成后按所选状态开启；若提交中断，请核对已完成的步骤。" type="info" :closable="false"/>
- <el-descriptions :column="2" border class="preview-summary"><el-descriptions-item label="店铺 / 国家">{{activeProfile?.account}} / {{activeProfile?.country}}</el-descriptions-item><el-descriptions-item label="投放">{{preview.plan.targeting==='AUTO'?'自动':'手动'}}</el-descriptions-item><el-descriptions-item label="广告活动">{{preview.plan.campaign.name||preview.parent?.name}}</el-descriptions-item><el-descriptions-item label="广告组">{{preview.plan.name}}</el-descriptions-item><el-descriptions-item label="默认竞价">{{money(preview.plan.default_bid)}}</el-descriptions-item><el-descriptions-item label="完成后状态">{{preview.plan.state==='ENABLED'?'开启':'暂停'}}</el-descriptions-item></el-descriptions>
+ <el-descriptions :column="2" border class="preview-summary"><el-descriptions-item label="店铺 / 国家">{{adsProfileLabel(activeProfile)}}</el-descriptions-item><el-descriptions-item label="投放">{{preview.plan.targeting==='AUTO'?'自动':'手动'}}</el-descriptions-item><el-descriptions-item label="广告活动">{{preview.plan.campaign.name||preview.parent?.name}}</el-descriptions-item><el-descriptions-item label="广告组">{{preview.plan.name}}</el-descriptions-item><el-descriptions-item label="默认竞价">{{money(preview.plan.default_bid)}}</el-descriptions-item><el-descriptions-item label="完成后状态">{{preview.plan.state==='ENABLED'?'开启':'暂停'}}</el-descriptions-item></el-descriptions>
  <template v-if="isCampaign"><h4>活动设置</h4><dl class="preview-details"><template v-for="(value,key) in Object.fromEntries(Object.entries(preview.plan.campaign).filter(([k])=>!k.endsWith('Id')))" :key="key"><dt>{{({name:'活动名称',dailyBudget:'每日预算',portfolioId:'广告组合ID',startDate:'开始日期',endDate:'结束日期',biddingStrategy:'竞价策略',site:'展示站点',offAmazonStrategy:'站外设置',placementTop:'首页加价 %',placementRest:'其余位置加价 %',placementProduct:'商品页加价 %',placementBusiness:'企业购加价 %',audiences:'受众加价',note:'备注'} as any)[key]||key}}</dt><dd>{{strategyLabels[String(value)]||({ALL:'亚马逊及其他网站',AMAZON_BUSINESS:'亚马逊企业购',MAXIMIZE_REACH:'扩大受众触达',MINIMIZE_SPEND:'限制站外花费'} as any)[String(value)]||(value===null?'未设置':Array.isArray(value)?(value.length?JSON.stringify(adDisplayData(value)):'无'):value)}}</dd></template></dl></template>
  <h4>商品（{{preview.plan.products.length}}）</h4><div class="preview-items"><div v-for="p in preview.plan.products" :key="p.sku">{{p.sku}} · {{p.asin||'ASIN未核实'}}</div></div>
  <h4>投放</h4><div class="preview-items"><div v-for="t in preview.plan.auto_targets" :key="t.type">{{auto.find(a=>a.type===t.type)?.label}} · {{t.enabled?'开启':'暂停'}} · {{money(t.bid??preview.plan.default_bid)}}</div><div v-for="k in preview.plan.keywords" :key="k.text+k.match">{{k.text}} · {{matchLabels[k.match]}} · {{money(k.bid??preview.plan.default_bid)}}</div><div v-for="t in preview.plan.targets" :key="t.asin">{{t.asin}} · {{money(t.bid??preview.plan.default_bid)}}</div></div>
