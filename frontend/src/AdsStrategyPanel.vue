@@ -275,7 +275,23 @@ onMounted(polling);onUnmounted(()=>{disposed=true;if(timer)clearTimeout(timer)})
 </template>
 <template #footer><span class="apply-note pending-note">待新增 {{added.length}} 个，待移除 {{removed.length}} 个。<strong v-if="changeCount>applyLimit" style="color:var(--el-color-danger)">单次最多 {{applyLimit}} 个，请减少 {{changeCount-applyLimit}} 个变更。</strong><template v-else>单次最多 {{applyLimit}} 个，移除后按模板回调设置处理。</template></span><el-button :disabled="busy" @click="closeApply">取消</el-button><el-button type="primary" :disabled="!hasChanges" :loading="busy" @click="apply">确认应用</el-button></template>
 </el-dialog>
-<el-dialog :model-value="!!details" :title="details?.name+' · 应用记录'" width="min(1100px,95vw)" @close="details=null"><el-table v-if="details" :data="bindings(details)"><el-table-column prop="name" label="对象" min-width="190"/><el-table-column label="状态" width="100"><template #default="{row}">{{states[row.runtime.status]||row.runtime.status}}</template></el-table-column><el-table-column label="当前策略值" width="120"><template #default="{row}">{{row.runtime.last_value}}</template></el-table-column><el-table-column label="执行结果" min-width="250"><template #default="{row}">{{row.runtime.message||'等待执行'}}</template></el-table-column><el-table-column label="最近检查（北京时间）" width="190"><template #default="{row}">{{executionTime(row.updated_at,'Asia/Shanghai')}}</template></el-table-column><el-table-column v-if="can('advertising','operate')" label="操作" width="150"><template #default="{row}"><el-button v-if="row.runtime.status==='pending'" link type="primary" @click="approve(row)">确认调整</el-button><el-button v-if="row.active" link @click="unbind(row)">取消应用</el-button></template></el-table-column></el-table></el-dialog>
+<el-dialog :model-value="!!details" :title="details?.name+' · 应用记录'"  :width="details?.kind==='budget'?'min(1380px,96vw)':'min(1100px,95vw)'" @close="details=null">
+<p v-if="details?.kind==='budget'" class="apply-note">目标预算按各站点当前时间计算。当前策略值为系统上次记录的预算，执行结果以最近一次检查为准。</p>
+<el-table v-if="details" :data="bindings(details)"><el-table-column prop="name" label="对象" min-width="190"/><el-table-column label="状态" width="100"><template #default="{row}">{{states[row.runtime.status]||row.runtime.status}}</template></el-table-column>
+<el-table-column v-if="details.kind==='budget'" label="基准预算" width="125" align="right">
+  <template #default="{row}">{{moneyLabel(row,row.base_budget)}}</template>
+</el-table-column>
+<el-table-column label="当前策略值" width="125" :align="details.kind==='budget'?'right':'left'">
+  <template #default="{row}">{{details.kind==='budget'?moneyLabel(row,row.runtime.last_value):row.runtime.last_value}}</template>
+</el-table-column>
+<el-table-column v-if="details.kind==='budget'" label="目标预算" width="160" align="right">
+  <template #default="{row}">
+    <strong v-if="row.target_budget!=null">{{moneyLabel(row,row.target_budget)}}</strong>
+    <span v-else-if="!row.budget_note">—</span>
+    <div v-if="row.budget_note" class="muted">{{row.budget_note}}</div>
+  </template>
+</el-table-column>
+<el-table-column label="执行结果" min-width="250"><template #default="{row}">{{row.runtime.message||'等待执行'}}</template></el-table-column><el-table-column label="最近检查（北京时间）" width="190"><template #default="{row}">{{executionTime(row.updated_at,'Asia/Shanghai')}}</template></el-table-column><el-table-column v-if="can('advertising','operate')" label="操作" width="150"><template #default="{row}"><el-button v-if="row.runtime.status==='pending'" link type="primary" @click="approve(row)">确认调整</el-button><el-button v-if="row.active" link @click="unbind(row)">取消应用</el-button></template></el-table-column></el-table></el-dialog>
 <AdsStrategyLog v-if="executionLog" :template="executionLog" :context="context" @close="executionLog=null"/>
 </section></template>
 <style scoped>.strategy-panel{padding:18px 22px;box-sizing:border-box}.heading{flex-wrap:wrap}.heading{display:flex;gap:12px;align-items:center;margin-bottom:15px}.heading h3{margin-right:auto}.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:24px}.window{display:flex;align-items:center;gap:8px 5px;flex-wrap:wrap;margin-bottom:12px;padding:12px;background:#f6f9f7}.site-code{font-weight:600;color:var(--el-color-primary)}.budget-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.apply-filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}.apply-filters .el-select{width:220px}.apply-panes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}.apply-pane{min-width:0;border:1px solid #dfe8e3;border-radius:8px;padding:16px}.apply-pane h4{display:flex;justify-content:space-between;gap:12px;margin:0 0 14px;font-size:16px}.apply-pane h4 span{font-size:13px;font-weight:normal;color:#64786e}.apply-search{display:flex;gap:10px;margin-bottom:10px}

@@ -289,3 +289,38 @@ def test_staged_removal_cannot_touch_other_template_or_missing_binding(monkeypat
     assert client.post(url,json={'profile_id':PID,'remove_binding_ids':[bid,bid]},headers=HEAD).status_code==422
     assert client.post(url,json={'profile_id':PID},headers=HEAD).status_code==422
     with Session() as db:assert db.get(AdsStrategyBinding,bid).active
+
+
+def test_budget_preview_by_local_time(monkeypatch):
+    seed()
+    cfg=config()
+    cfg['windows'][0].update(start='07:30',end='18:30',percent=-50)
+    path='/api/advertising/strategies'
+    tid=client.post(path,json={'name':'预算预览','kind':'budget','country':'FR','config':cfg},headers=HEAD).json()['id']
+    with Session.begin() as db:
+        db.add(AdsStrategyBinding(id='preview',template_id=tid,profile_id=PID,kind='campaign',entity_id='1',
+            campaign_id='1',name='demo',field='dailyBudget',original={'value':6},
+            runtime={'last_value':4,'budget_baseline':4,'status':'idle'}))
+    def preview(hour):
+        monkeypatch.setattr(rules,'now',lambda:AT.replace(hour=hour,minute=30))
+        return client.get(path).json()['bindings'][0]
+    row=preview(6)  # 07:30 Paris
+    assert row['base_budget']==4 and row['target_budget']==2 and row['runtime']['last_value']==4
+    assert preview(17)['target_budget']==4
+    with Session.begin() as db:
+        t=db.get(AdsStrategy,tid)
+        t.config={**t.config,'start':'2026-11-22'}
+    row=preview(6)
+    assert row['target_budget'] is None and '未生效' in row['budget_note']
+
+
+def test_budget_preview_fixed_and_rollback():
+    b=binding('dailyBudget',4)
+    b.runtime={}
+    t=template('budget',baseline='fixed',fixed=10)
+    assert rules.budget_preview(t,b,PROFILE,AT)['target_budget']==8
+    t.enabled=False
+    assert rules.budget_preview(t,b,PROFILE,AT)['target_budget']==4
+    t.config['rollback']='none'
+    assert rules.budget_preview(t,b,PROFILE,AT)['target_budget'] is None
+    assert rules.budget_preview(template('state'),b,PROFILE,AT)=={}

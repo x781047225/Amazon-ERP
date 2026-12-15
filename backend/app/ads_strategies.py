@@ -153,12 +153,28 @@ def strategy_name(kind,entity_id,name,data):
 
 def binding_data(b):return {k:getattr(b,k) for k in ('id','template_id','profile_id','kind','entity_id','campaign_id','adgroup_id','name','field','active','original','runtime','updated_at')}
 
+def budget_preview(template,binding,profile,at):
+    """Read-only target at response time, independent of the last worker result."""
+    if not template or template.kind!='budget' or not profile:return {}
+    from .ads_strategy_worker import baseline,desired,NO_CHANGE
+    reference=binding.runtime.get('budget_baseline')
+    try:
+        base=baseline(template.config,binding.original['value'] if reference is None else reference)
+        target,rolling=desired(template,binding,profile,at,budget_baseline=reference)
+    except (ValueError,KeyError,TypeError,ArithmeticError):
+        return {'target_budget':None,'budget_note':'无法计算'}
+    if target is NO_CHANGE:
+        note='不回调' if rolling else '未生效 · '+str(template.config['start'])
+        return {'base_budget':base,'target_budget':None,'budget_note':note}
+    return {'base_budget':base,'target_budget':target,'budget_note':'失效回调' if rolling else ''}
+
+
 @router.get('/strategies')
 def strategies(profile_id:str='',campaign_id:str='',adgroup_id:str=''):
     with Session() as db:
         if profile_id:profile_checked(db,profile_id)
-        allowed=list(db.scalars(select(AdsProfile.id).where(AdsProfile.account.in_(allowed_stores()))))
-        q=select(AdsStrategyBinding).where(AdsStrategyBinding.profile_id.in_(allowed),AdsStrategyBinding.profile_id.not_in(disabled_ads_profile_ids()))
+        profiles={p.id:p for p in db.execute(select(AdsProfile.id,AdsProfile.timezone).where(AdsProfile.account.in_(allowed_stores())))}
+        q=select(AdsStrategyBinding).where(AdsStrategyBinding.profile_id.in_(list(profiles)),AdsStrategyBinding.profile_id.not_in(disabled_ads_profile_ids()))
         if profile_id:q=q.where(AdsStrategyBinding.profile_id==profile_id)
         if campaign_id:q=q.where(AdsStrategyBinding.campaign_id==campaign_id)
         if adgroup_id:
@@ -180,9 +196,12 @@ def strategies(profile_id:str='',campaign_id:str='',adgroup_id:str=''):
         p=principal.get()
         if p and not p['is_admin']:templates=[t for t in templates if t.owner==p['username'] or t.id in {b.template_id for b in bindings}]
         if campaign_id or adgroup_id:templates=[t for t in templates if t.id in {b.template_id for b in bindings if b.active}]
+        by_id={t.id:t for t in templates}
+        at=now()
         # Keep the capability field for clients loaded before this update.
         return {'templates':[template_data(t) for t in templates],'bindings':[
             {**binding_data(b),'name':strategy_name(b.kind,b.entity_id,b.name,settings),
+             **budget_preview(by_id.get(b.template_id),b,profiles.get(b.profile_id),at),
              'daily_budget':daily_budget(budget),**bid_info(b.kind,(settings or {}).get('bid'),default)}
             for b,budget,settings,default in rows],'execution_enabled':True}
 
