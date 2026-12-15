@@ -24,10 +24,14 @@ def records(tid):
 
 def test_batch_cross_store_identity_reopen_exclusion_and_removal(monkeypatch):
     tid,url=setup(monkeypatch)
+    for pid,amount in [(PID,5),(OTHER,None)]:
+        opts=client.get('/api/advertising/strategy-options',params={'profile_id':pid,'template_id':tid}).json()['rows']
+        assert next(r for r in opts if r['id']=='1')['daily_budget']==amount
     r=client.post(url,json={'profiles':[change(PID),change(OTHER)]},headers=HEAD)
     assert r.status_code==200,r.text
     assert r.json()=={'applied':2,'removed':0}
     rows=client.get('/api/advertising/strategies').json()['bindings']
+    assert {r['profile_id']:r['daily_budget'] for r in rows}=={PID:5,OTHER:None}
     assert {(r['profile_id'],r['entity_id']) for r in rows}=={(PID,'1'),(OTHER,'1')}
     for pid in (PID,OTHER):
         opts=client.get('/api/advertising/strategy-options',params={'profile_id':pid,'template_id':tid}).json()['rows']
@@ -62,3 +66,24 @@ def test_batch_checks_all_accounts_before_remote(monkeypatch,failure):
     response=client.post(url,json={'profiles':[change(PID),second]},headers=HEAD)
     assert response.status_code=={'missing':404,'duplicate':422,'country':422,'permission':404}[failure],response.text
     assert records(tid)==[]
+
+
+def test_multi_country_sites_and_local_clock(monkeypatch):
+    from datetime import datetime,timezone
+    from types import SimpleNamespace
+    from app.ads_strategy_worker import desired
+    tid,url=setup(monkeypatch)
+    save_profile({'profileId':OTHER,'countryCode':'GB','currencyCode':'GBP','timezone':'Europe/London'},'DemoStoreA')
+    body={'name':'多站点','country':'FR','kind':'state','config':config(countries=['FR','GB','UK'])}
+    path='/api/advertising/strategies/'+tid
+    res=client.put(path,json=body,headers=HEAD)
+    assert res.status_code==200,res.text
+    assert res.json()['config']['countries']==['FR','UK']
+    assert client.post(url,json={'profiles':[change(PID),change(OTHER)]},headers=HEAD).status_code==200
+    assert client.put(path,json={**body,'config':config()},headers=HEAD).status_code==409
+    t=SimpleNamespace(kind='budget',config=body['config'],enabled=True,deleted=False)
+    b=SimpleNamespace(field='dailyBudget',original={'value':10},active=True)
+    for month,hour in ((1,7),(7,6)):
+        at=datetime(2026,month,12,hour,30,tzinfo=timezone.utc)
+        assert desired(t,b,SimpleNamespace(timezone='Europe/London'),at)==(10,False)
+        assert desired(t,b,SimpleNamespace(timezone='Europe/Paris'),at)==(8,False)

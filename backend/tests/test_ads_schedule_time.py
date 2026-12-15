@@ -55,6 +55,6 @@ def test_save_short_overnight_and_bid_includes_manual_product_targets():
     assert r.status_code==200,r.text
     assert r.json()['config']['windows'][0]['end']=='05:00'
     options=client.get('/api/advertising/strategy-options',params={'profile_id':PID,'template_id':r.json()['id']}).json()['rows']
-    assert any(row['id']=='manual-product' for row in options)
+    assert any(row['id']=='manual-product' and row['daily_budget']==5 for row in options)
     invalid=client.post('/api/advertising/strategies',json={'name':'错误','country':'FR','kind':'state','config':{'windows':[{'start':'18','end':'25'}]}},headers=HEAD)
     assert invalid.status_code==422 and '请输入有效时间' in invalid.text and 'String should match' not in invalid.text

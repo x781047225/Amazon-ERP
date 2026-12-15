@@ -1,5 +1,5 @@
 const zones:Record<string,string>={UK:'Europe/London',GB:'Europe/London',DE:'Europe/Berlin',FR:'Europe/Paris',IT:'Europe/Rome',ES:'Europe/Madrid',NL:'Europe/Amsterdam',BE:'Europe/Brussels',SE:'Europe/Stockholm',PL:'Europe/Warsaw',IE:'Europe/Dublin',US:'America/Los_Angeles',CA:'America/Los_Angeles',MX:'America/Mexico_City',JP:'Asia/Tokyo',AU:'Australia/Sydney',AE:'Asia/Dubai',SA:'Asia/Riyadh',SG:'Asia/Singapore',IN:'Asia/Kolkata'}
-const countries:Record<string,string>={UK:'英国',GB:'英国',DE:'德国',FR:'法国',IT:'意大利',ES:'西班牙',NL:'荷兰',BE:'比利时',SE:'瑞典',PL:'波兰',IE:'爱尔兰',US:'美国',CA:'加拿大',MX:'墨西哥',JP:'日本',AU:'澳大利亚',AE:'阿联酋',SA:'沙特',SG:'新加坡',IN:'印度'}
+export const countries:Record<string,string>={UK:'英国',GB:'英国',DE:'德国',FR:'法国',IT:'意大利',ES:'西班牙',NL:'荷兰',BE:'比利时',SE:'瑞典',PL:'波兰',IE:'爱尔兰',US:'美国',CA:'加拿大',MX:'墨西哥',JP:'日本',AU:'澳大利亚',AE:'阿联酋',SA:'沙特',SG:'新加坡',IN:'印度'}
 export const strategyZone=(country:string,profiles:any[]=[])=>profiles.find(p=>(p.country==='GB'?'UK':p.country)===(country==='GB'?'UK':country))?.timezone||zones[country]||'UTC'
 export const strategyTimeName=(country:string,zone:string)=>zone==='America/Los_Angeles'?'美西时间':`${countries[country]||country||'站点'}时间`
 export function normalizeStrategyTime(value:string,end=false){

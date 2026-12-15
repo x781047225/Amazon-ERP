@@ -48,6 +48,13 @@ class Window(Strict):
         if self.minimum and self.maximum and self.minimum>self.maximum:raise ValueError('下限不能高于上限')
         return self
 class Configuration(Strict):
+    # Legacy single-site rules only have the primary country on the template.
+    countries:list[str]=Field(default_factory=list,max_length=64)
+    @field_validator('countries')
+    @classmethod
+    def sites(cls,values):
+        if any(not re.fullmatch('[A-Z]{2}',v) for v in values):raise ValueError('站点代码无效')
+        return list(dict.fromkeys(canonical(v) for v in values))
     start:date|None=None
     end:date|None=None
     mode:Literal['daily','weekly','calendar']='daily'
@@ -82,6 +89,8 @@ class Template(Strict):
     config:Configuration
     @model_validator(mode='after')
     def check(self):
+        if self.config.countries and self.config.countries[0]!=canonical(self.country):
+            raise ValueError('首个适用站点与模板不一致')
         if not self.name.strip():raise ValueError('请填写模板名称')
         if self.kind!='inventory' and not self.config.windows:raise ValueError('请添加时间段')
         if self.kind in ('bid','budget') and self.config.rollback in ('fixed','multiple') and self.config.rollback_value is None:raise ValueError('请填写回调值')
@@ -101,12 +110,20 @@ class Template(Strict):
 
 def minute(v):h,m=v.split(':');return int(h)*60+int(m)
 def canonical(c):return 'UK' if c=='GB' else c
-def template_checked(db,identifier):
-    t=db.get(AdsStrategy,identifier);p=principal.get()
+def template_sites(t):
+    return t.config.get('countries') or [t.country]
+
+def template_checked(db,identifier,lock=False):
+    t=db.get(AdsStrategy,identifier,with_for_update=lock);p=principal.get()
     if not t or t.deleted or (p and not p['is_admin'] and t.owner!=p['username']):raise HTTPException(404,'策略模板不存在')
     return t
 
 def template_data(t):return {k:getattr(t,k) for k in ('id','name','country','kind','enabled','revision','config','owner','created_at','updated_at')}
+def daily_budget(budget):
+    if not isinstance(budget,dict) or budget.get('budgetType','DAILY')!='DAILY':return None
+    amount=budget.get('budget')
+    return amount if type(amount) in (float,int) else None
+
 def binding_data(b):return {k:getattr(b,k) for k in ('id','template_id','profile_id','kind','entity_id','campaign_id','adgroup_id','name','field','active','original','runtime','updated_at')}
 
 @router.get('/strategies')
@@ -120,12 +137,18 @@ def strategies(profile_id:str='',campaign_id:str='',adgroup_id:str=''):
         if adgroup_id:
             group=db.get(AdsEntity,(profile_id,'adgroup',adgroup_id))
             q=q.where((AdsStrategyBinding.adgroup_id==adgroup_id)|((AdsStrategyBinding.kind=='campaign')&(AdsStrategyBinding.entity_id==(group.campaign_id if group else ''))))
-        bindings=list(db.scalars(q));templates=list(db.scalars(select(AdsStrategy).where(AdsStrategy.deleted==False).order_by(AdsStrategy.name)))
+        # Scope campaign budgets to the binding's own advertising profile.
+        campaign=AdsEntity
+        query=q.outerjoin(campaign,(campaign.profile_id==AdsStrategyBinding.profile_id)&
+                          (campaign.kind=='campaign')&(campaign.entity_id==AdsStrategyBinding.campaign_id))
+        rows=db.execute(query.add_columns(campaign.data['budget'])).all()
+        bindings=[b for b,_ in rows]
+        templates=list(db.scalars(select(AdsStrategy).where(AdsStrategy.deleted==False).order_by(AdsStrategy.name)))
         p=principal.get()
         if p and not p['is_admin']:templates=[t for t in templates if t.owner==p['username'] or t.id in {b.template_id for b in bindings}]
         if campaign_id or adgroup_id:templates=[t for t in templates if t.id in {b.template_id for b in bindings if b.active}]
         # Keep the capability field for clients loaded before this update.
-        return {'templates':[template_data(t) for t in templates],'bindings':[binding_data(b) for b in bindings],'execution_enabled':True}
+        return {'templates':[template_data(t) for t in templates],'bindings':[{**binding_data(b),'daily_budget':daily_budget(budget)} for b,budget in rows],'execution_enabled':True}
 
 @router.get('/strategies/{identifier}/logs')
 def strategy_logs(identifier:str,profile_id:str='',campaign_id:str='',adgroup_id:str='',status:Literal['','sending','succeeded','failed','unknown']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
@@ -160,11 +183,24 @@ def create_template(body:Template,actor=Depends(require_admin)):
 @router.put('/strategies/{identifier}')
 def edit_template(identifier:str,body:Template,actor=Depends(require_admin)):
     with Session.begin() as db:
-        t=template_checked(db,identifier)
-        if t.kind!=body.kind or t.country!=canonical(body.country):raise HTTPException(422,'模板类型与国家不能修改，请新建模板')
+        t=template_checked(db,identifier,lock=True)
+        if t.kind!=body.kind:raise HTTPException(422,'模板类型不能修改，请新建模板')
+        sites=body.config.countries or [canonical(body.country)]
+        if set(template_sites(t))-set(sites):
+            used=db.scalars(select(AdsProfile.country).join(AdsStrategyBinding,AdsStrategyBinding.profile_id==AdsProfile.id)
+                            .where(AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.active==True))
+            if any(canonical(code) not in sites for code in used):
+                raise HTTPException(409,'请先移除该站点已应用的对象，再取消勾选站点')
+        t.country=sites[0]
         t.name=body.name.strip();t.enabled=body.enabled;t.config=body.config.model_dump(mode='json');t.revision+=1;t.updated_at=now()
-        for b in db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.active==True)):
-            b.next_at=now();b.runtime={**b.runtime,'rolled_back':False}
+        bindings=select(AdsStrategyBinding,AdsProfile).join(AdsProfile,AdsStrategyBinding.profile_id==AdsProfile.id).where(
+            AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.active==True)
+        for b,profile in db.execute(bindings):
+            b.next_at=now()
+            if t.enabled and t.kind=='inventory' and t.config.get('inventory_frequency')=='daily':
+                from .ads_strategy_worker import next_check
+                b.next_at=next_check(t,profile,b.next_at)
+            b.runtime={**b.runtime,'rolled_back':False}
         return template_data(t)
 
 @router.delete('/strategies/{identifier}')
@@ -181,7 +217,7 @@ def delete_template(identifier:str,actor=Depends(require_admin)):
 def strategy_options(profile_id:str,template_id:str,campaign_id:str='',adgroup_id:str=''):
     with Session() as db:
         p=profile_checked(db,profile_id);t=template_checked(db,template_id)
-        if canonical(p.country)!=t.country:raise HTTPException(422,'站点与模板不一致')
+        if canonical(p.country) not in template_sites(t):raise HTTPException(422,'站点与模板不一致')
         kinds=['campaign'] if t.kind in ('state','state_budget','budget') else ['keyword','target'] if t.kind=='bid' else ['ad']
         q=select(AdsEntity).where(AdsEntity.profile_id==profile_id,AdsEntity.kind.in_(kinds),AdsEntity.state!='ARCHIVED')
         if campaign_id:q=q.where((AdsEntity.entity_id==campaign_id) if kinds==['campaign'] else AdsEntity.campaign_id==campaign_id)
@@ -189,8 +225,16 @@ def strategy_options(profile_id:str,template_id:str,campaign_id:str='',adgroup_i
         entities=list(db.scalars(q.order_by(AdsEntity.name)))
         applied={(b.kind,b.entity_id) for b in db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==template_id,AdsStrategyBinding.profile_id==profile_id,AdsStrategyBinding.active==True))}
         entities=[e for e in entities if (e.kind,e.entity_id) not in applied]
-        campaigns={e.entity_id:e.name for e in db.scalars(select(AdsEntity).where(AdsEntity.profile_id==profile_id,AdsEntity.kind=='campaign'))}
-        return {'rows':[{'kind':e.kind,'id':e.entity_id,'name':e.name,'campaign_id':e.campaign_id,'campaign_name':campaigns.get(e.campaign_id or e.entity_id),'adgroup_id':e.adgroup_id,'asin':e.data.get('asin'),'sku':e.data.get('sku')} for e in entities]}
+        campaigns={e.entity_id:e for e in (entities if kinds==['campaign'] else db.scalars(
+            select(AdsEntity).where(AdsEntity.profile_id==profile_id,AdsEntity.kind=='campaign')))}
+        rows=[]
+        for e in entities:
+            campaign=campaigns.get(e.entity_id if e.kind=='campaign' else e.campaign_id)
+            rows.append({'kind':e.kind,'id':e.entity_id,'name':e.name,'campaign_id':e.campaign_id,
+                         'campaign_name':campaign.name if campaign else None,
+                         'daily_budget':daily_budget(campaign.data.get('budget')) if campaign else None,
+                         'adgroup_id':e.adgroup_id,'asin':e.data.get('asin'),'sku':e.data.get('sku')})
+        return {'rows':rows}
 
 class Selection(Strict):
     kind:Literal['campaign','keyword','target','ad']
@@ -242,7 +286,7 @@ def apply_profiles(identifier,changes):
         t=template_checked(db,identifier);revision=t.revision
         for body in changes:
             p=profile_checked(db,body.profile_id);accounts[p.id]=p
-            if canonical(p.country)!=t.country:raise HTTPException(422,'站点与模板不一致')
+            if canonical(p.country) not in template_sites(t):raise HTTPException(422,'站点与模板不一致')
             removal_checked(db,body.remove_binding_ids,identifier,p.id)
             if len({(r.kind,r.id) for r in body.entities})!=len(body.entities):raise HTTPException(422,'应用对象重复')
             applied={(b.kind,b.entity_id) for b in db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.profile_id==p.id,AdsStrategyBinding.active==True))}
@@ -269,7 +313,7 @@ def apply_profiles(identifier,changes):
         for pid in sorted(accounts):
             profile_checked(db,pid)
             db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:k))'),{'k':'ads-strategy-apply:'+pid})
-        current=template_checked(db,identifier)
+        current=template_checked(db,identifier,lock=True)
         if current.revision!=revision:raise HTTPException(409,'模板已修改，请重新应用')
         removals=[]
         for body in changes:removals.extend(removal_checked(db,body.remove_binding_ids,identifier,body.profile_id))
