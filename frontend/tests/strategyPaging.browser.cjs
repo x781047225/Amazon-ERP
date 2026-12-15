@@ -1,0 +1,81 @@
+// Run against Vite on port 5175 with synthetic campaign data only.
+const {chromium,expect}=require('@playwright/test')
+const assert=require('node:assert/strict')
+;(async()=>{
+ const browser=await chromium.launch({headless:true,channel:'chrome'})
+ try{
+  const page=await browser.newPage({viewport:{width:1600,height:1000}})
+  page.setDefaultTimeout(10000)
+  const templates=[],errors=[],jobs=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  const rows=Array.from({length:5975},(_,i)=>({id:String(i+1),name:(i<120?'目标':'其他')+i,kind:'campaign',daily_budget:5}))
+  await page.route('**/api/**',async route=>{
+   const req=route.request(),path=new URL(req.url()).pathname
+   let json
+   if(path.endsWith('/strategies')){
+    if(req.method()==='GET')json={templates,bindings:[]}
+    else {json={...req.postDataJSON(),id:'1',owner:'test'};templates.push(json)}
+   }else if(path.endsWith('/strategy-options'))json={rows,stock_cover:{'1':{days:8.7,products:[{sku:'demo',available:87,units:70,days:8.7}]}}}
+   else if(path.endsWith('/apply-job')){
+    jobs.push(req.postDataJSON())
+    json={id:'job',template_id:'1',status:'succeeded',total:119}
+   }else throw Error(path)
+   await route.fulfill({json})
+  })
+  await page.goto('http://127.0.0.1:5175/tests/strategyApply.html')
+  const click=(root,name)=>root.getByRole('button',{name}).click()
+  await click(page,'添加策略')
+  await page.getByRole('menuitem',{name:'ACOS 整点加预算'}).click()
+  const form=page.getByRole('dialog',{name:/新增ACOS/})
+  await form.locator('input[maxlength="120"]').fill('模拟预算')
+  await form.locator('.el-select').first().click()
+  await page.getByRole('option',{name:'UK',exact:true}).click()
+  await form.getByText('模板名称',{exact:true}).click()
+  await form.locator('.el-select').filter({has:page.getByLabel('预计可售天数',{exact:true})}).click()
+  await page.getByRole('option',{name:'不小于 7 天',exact:true}).click()
+  await expect(form.getByLabel('每次增加金额')).toHaveValue('1.00')
+  await form.locator('.el-select').filter({has:page.getByLabel('加预算方式')}).click()
+  await page.getByRole('option',{name:'原预算百分比',exact:true}).click()
+  await form.getByRole('spinbutton',{name:'原预算百分比'}).fill('12.5')
+  await click(form,'保存')
+  await expect(form).toBeHidden()
+  assert.equal(templates[0].kind,'acos_budget')
+  assert.equal(templates[0].config.acos_limit,20)
+  assert.equal(templates[0].config.min_stock_days,7)
+  assert.equal(templates[0].config.budget_step,1)
+  assert.equal(templates[0].config.budget_step_mode,'percent')
+  assert.equal(templates[0].config.budget_percent,12.5)
+  await page.getByRole('button',{name:'应用',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'应用策略'})
+  const left=dialog.locator('.available-pane'),right=dialog.locator('.applied-pane')
+  const body='.el-table__body tr'
+  await expect(left).toContainText('5975 个待选对象')
+  await expect(left.locator(body)).toHaveCount(50)
+  await expect(left.locator(body).first()).toContainText('8.7 天')
+  await click(left,'选前 3000 个')
+  await expect(left).toContainText('已选择 3000 个对象')
+  await dialog.getByLabel('广告活动关键词').fill('目标')
+  await click(left,'查询')
+  await expect(left).toContainText('120 个待选对象')
+  await expect(left).toContainText('已选择 0 个对象')
+  await left.locator('.el-table__header label.el-checkbox').click()
+  await left.locator('.btn-next').click()
+  await left.locator(body).first().locator('label.el-checkbox').click()
+  await expect(left).toContainText('已选择 51 个对象')
+  await click(left,'全选筛选结果')
+  await expect(left).toContainText('已选择 120 个对象')
+  await click(left,'添加到右侧')
+  await expect(right.locator(body)).toHaveCount(50)
+  await expect(right.locator(body).first()).toContainText('8.7 天')
+  await right.getByLabel('右侧对象关键词').fill('目标119')
+  await click(right,'查询')
+  await expect(right.locator(body)).toHaveCount(1)
+  await click(right,'全选筛选结果')
+  await click(right,'批量移除')
+  await click(dialog,'确认应用')
+  await expect(dialog).toBeHidden()
+  assert.deepEqual(jobs[0].profiles[0].entities.map(e=>e.id),rows.slice(0,119).map(e=>e.id))
+  assert.deepEqual(errors,[])
+  console.log('ACOS template, 5975 candidates, paging and filtered selection passed')
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})

@@ -158,7 +158,7 @@ const {rows:loadedRows,sentinel,hasMore,capture:captureRows,restore:restoreRows}
  active:computed(()=>props.active&&(!!campaign.value||mode.value==='campaigns')&&!modal.value&&!refreshBusy.value),
  root:computed(()=>props.scrollContainer),key:r=>r.key||[r.profile_id,r.kind,r.id].join('|')
 })
-const currentCards=useCampaignCurrent({api:mobileApi,profileId,campaign,loadedRows,active:computed(()=>props.active&&(!!campaign.value||mode.value==='campaigns'))})
+const currentCards=useCampaignCurrent({api:mobileApi,profileId,campaign,loadedRows,root:computed(()=>props.scrollContainer),timezone:computed(()=>profile.value?.timezone),active:computed(()=>props.active&&(!!campaign.value||mode.value==='campaigns'))})
 const rows=currentCards.rows
 const failedAdImages=reactive(new Set())
 const adjustments=createAdAdjustments(reactive(new Map()))

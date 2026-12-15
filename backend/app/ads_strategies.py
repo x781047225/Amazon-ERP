@@ -1,5 +1,5 @@
 """Reusable advertising rules. Saving templates never changes Amazon advertisements."""
-import uuid,copy,re
+import uuid,copy,re,math
 from datetime import date,datetime,timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal
@@ -66,6 +66,11 @@ class Configuration(Strict):
     rollback:Literal['original','fixed','multiple','none']='original'
     rollback_value:float|None=Field(default=None,gt=0,le=10000)
     rollback_state:Literal['ENABLED','PAUSED']='PAUSED'
+    min_stock_days:Literal[7,14,30]|None=None
+    acos_limit:float=Field(default=20,gt=0,le=10000)
+    budget_step_mode:Literal['fixed','percent']='fixed'
+    budget_percent:float|None=Field(default=None,gt=0,le=10000,multiple_of=0.01)
+    budget_step:float=Field(default=1,gt=0,le=10000,multiple_of=0.01)
     inventory_fields:list[Literal['available','receiving','inbound']]=Field(default_factory=lambda:['available','receiving','inbound'],min_length=1,max_length=3)
     threshold:int=Field(default=10,ge=0,le=1000000)
     restore_threshold:int=Field(default=10,ge=0,le=1000000)
@@ -86,7 +91,7 @@ class Configuration(Strict):
 class Template(Strict):
     name:str=Field(min_length=1,max_length=120)
     country:str=Field(min_length=2,max_length=8)
-    kind:Literal['state','state_budget','budget','bid','inventory']
+    kind:Literal['state','state_budget','budget','acos_budget','bid','inventory']
     enabled:bool=True
     config:Configuration
     @model_validator(mode='after')
@@ -97,6 +102,11 @@ class Template(Strict):
         if self.kind!='inventory' and not self.config.windows:raise ValueError('请添加时间段')
         if self.kind in ('bid','budget') and self.config.rollback in ('fixed','multiple') and self.config.rollback_value is None:raise ValueError('请填写回调值')
         if self.kind=='budget' and self.config.baseline=='fixed' and self.config.fixed<1:raise ValueError('预算至少为1')
+        if self.kind=='acos_budget':
+            if self.config.budget_step_mode=='percent' and self.config.budget_percent is None:
+                raise ValueError('请填写原预算百分比')
+            if self.config.execution!='auto' or self.config.baseline!='original' or self.config.rollback!='original':
+                raise ValueError('ACOS 预算按最新日预算自动调整和还原')
         if self.kind=='state_budget' and any(w.budget_operator is None or w.budget_amount is None for w in self.config.windows):raise ValueError('请为每个时间段填写预算比较条件和金额')
         # Reject overlapping intervals (including windows spilling into the following day).
         occupied=set()
@@ -268,7 +278,7 @@ def delete_template(identifier:str,actor=Depends(require_admin)):
         t=template_checked(db,identifier);t.deleted=True;t.enabled=False;t.revision+=1
         for b in db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.active==True)):
             b.active=False;b.next_at=now();b.runtime={**b.runtime,'rolled_back':False}
-            if b.runtime.get('status') in ('failed','conflict'):
+            if b.runtime.get('status') in ('failed','conflict') and not b.runtime.get('acos_added'):
                 b.runtime={**b.runtime,'rolled_back':True,'message':'已取消，保留外部当前值'}
     return {'ok':True}
 
@@ -277,7 +287,7 @@ def strategy_options(profile_id:str,template_id:str,campaign_id:str='',adgroup_i
     with Session() as db:
         p=profile_checked(db,profile_id);t=template_checked(db,template_id)
         if canonical(p.country) not in template_sites(t):raise HTTPException(422,'站点与模板不一致')
-        kinds=['campaign'] if t.kind in ('state','state_budget','budget') else ['keyword','target'] if t.kind=='bid' else ['ad']
+        kinds=['campaign'] if t.kind in ('state','state_budget','budget','acos_budget') else ['keyword','target'] if t.kind=='bid' else ['ad']
         q=select(AdsEntity).where(AdsEntity.profile_id==profile_id,AdsEntity.kind.in_(kinds),AdsEntity.state!='ARCHIVED')
         if campaign_id:q=q.where((AdsEntity.entity_id==campaign_id) if kinds==['campaign'] else AdsEntity.campaign_id==campaign_id)
         if adgroup_id and kinds!=['campaign']:q=q.where(AdsEntity.adgroup_id==adgroup_id)
@@ -298,6 +308,9 @@ def strategy_options(profile_id:str,template_id:str,campaign_id:str='',adgroup_i
                          **bid_info(e.kind,e.data.get('bid'),defaults.get(e.adgroup_id)),
                          'daily_budget':daily_budget(campaign.data.get('budget')) if campaign else None,
                          'adgroup_id':e.adgroup_id,'asin':e.data.get('asin'),'sku':e.data.get('sku')})
+        if t.kind=='acos_budget':
+            from .ads_campaign_cover import campaign_cover
+            return {'rows':rows,'stock_cover':campaign_cover(db,p,now())}
         return {'rows':rows}
 
 APPLY_LIMIT=3000
@@ -327,7 +340,7 @@ def removal_checked(db,ids,template_id,profile_id):
 def deactivate_binding(b):
     if not b.active:return
     b.active=False;b.next_at=now();b.runtime={**b.runtime,'rolled_back':False}
-    if b.runtime.get('status') in ('failed','conflict'):
+    if b.runtime.get('status') in ('failed','conflict') and not b.runtime.get('acos_added'):
         b.runtime={**b.runtime,'rolled_back':True,'message':'已取消，保留外部当前值'}
 
 class BatchApply(Strict):
@@ -356,13 +369,56 @@ def read_targets(client, entities, batch):
         key=IDS[kind]
         for i in range(0,len(group),50):
             chunk=group[i:i+50]
-            rows=client.list(kind,{key+'Filter':{'include':[e.entity_id for e in chunk]}})
+            try:rows=client.list(kind,{key+'Filter':{'include':[e.entity_id for e in chunk]}})
+            except AdsError:
+                yield [(e,None) for e in chunk]
+                continue
             by_id={str(row[key]):row for row in rows}
             yield [(e,by_id.get(e.entity_id)) for e in chunk]
 
 
+def bid_locations(profile, entities):
+    if not entities:return []
+    keys={(kind,key) for e in entities for kind,key in [('campaign',e.campaign_id),('adgroup',e.adgroup_id)] if key}
+    with Session() as db:
+        names={(kind,key):name for kind,key,name in db.execute(select(
+            AdsEntity.kind,AdsEntity.entity_id,AdsEntity.name).where(
+                AdsEntity.profile_id==profile.id,tuple_(AdsEntity.kind,AdsEntity.entity_id).in_(keys)))}
+    result=[]
+    for e in entities:
+        campaign=names.get(('campaign',e.campaign_id)) or e.campaign_id or '未知活动'
+        group=names.get(('adgroup',e.adgroup_id)) or e.adgroup_id or '未知广告组'
+        label=strategy_name(e.kind,e.entity_id,e.name,e.data)
+        location=f'{profile.account} · {canonical(profile.country)} · 账户尾号 {profile.id[-6:]} ｜ 活动 {campaign} ｜ 广告组 {group} ｜ {label} （{e.kind} ID {e.entity_id}）'
+        result.append(' '.join(location.split()))
+    return result
+
+
+def valid_bid(value):
+    return type(value) in (float,int) and math.isfinite(value) and 0<value<=10000
+
+
+def group_defaults(client,chunk,cache,batch):
+    ids=list(dict.fromkeys(e.adgroup_id for e,r in chunk if r and r.get('bid') is None
+                           and e.adgroup_id and e.adgroup_id not in cache))
+    if not ids:return
+    cache.update(dict.fromkeys(ids))
+    try:
+        rows=client.list('adgroup',{'adGroupIdFilter':{'include':ids}}) if batch else [remote_one(client,'adgroup',ids[0])]
+    except AdsError:return
+    for row in rows:
+        if row and row.get('state')!='ARCHIVED':
+            gid=str(row.get('adGroupId') or (ids[0] if not batch else ''))
+            if gid in ids:cache[gid]=row
+
+
 def apply_profiles(identifier,changes,job=None):
-    # Validate every account before remote reads; save the entire draft in one transaction.
+    # Per-object exceptions are isolated for queued jobs. Authorization and revision
+    # checks still gate the entire transaction, including removals.
+    issues=[]
+    def reject(p,e,reason):
+        if job is None:raise HTTPException(409,reason+'：'+e.name)
+        issues.append((p,e,reason))
     accounts={};targets=[]
     with Session() as db:
         t=template_checked(db,identifier);revision=t.revision
@@ -373,29 +429,61 @@ def apply_profiles(identifier,changes,job=None):
             removal_checked(db,body.remove_binding_ids,identifier,p.id)
             if len({(r.kind,r.id) for r in body.entities})!=len(body.entities):raise HTTPException(422,'应用对象重复')
             applied={(b.kind,b.entity_id) for b in db.scalars(select(AdsStrategyBinding).where(AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.profile_id==p.id,AdsStrategyBinding.active==True))}
-            if any((r.kind,r.id) in applied for r in body.entities):raise HTTPException(409,'所选对象已应用此策略，请勿重复应用')
             allowed={(r['kind'],r['id']) for r in strategy_options(p.id,identifier)['rows']}
-            if any((r.kind,r.id) not in allowed for r in body.entities):raise HTTPException(422,'所选对象不适用于此模板')
             keys=[(r.kind,r.id) for r in body.entities]
             items={(e.kind,e.entity_id):e for e in db.scalars(select(AdsEntity).where(
                 AdsEntity.profile_id==p.id,tuple_(AdsEntity.kind,AdsEntity.entity_id).in_(keys)))}
-            if len(items)!=len(keys):raise HTTPException(409,'广告对象已变更，请刷新后重试')
-            targets.append((p,[items[key] for key in keys]))
-    field={'state':'state','state_budget':'state','budget':'dailyBudget','bid':'bid','inventory':'state'}[t.kind]
+            valid=[]
+            for key in keys:
+                e=items.get(key)
+                if not e:
+                    if job is None:raise HTTPException(422,'所选对象不适用于此模板')
+                    e=AdsEntity(kind=key[0],entity_id=key[1],data={},name=key[1])
+                    reject(p,e,'本地未找到投放，请同步广告')
+                elif key in applied:reject(p,e,'所选对象已应用此策略，请勿重复应用')
+                elif key not in allowed:
+                    if job is None:raise HTTPException(422,'所选对象不适用于此模板')
+                    reject(p,e,'已归档或不适用于此模板')
+                else:valid.append(e)
+            targets.append((p,valid))
+    field={'state':'state','state_budget':'state','budget':'dailyBudget','acos_budget':'dailyBudget','bid':'bid','inventory':'state'}[t.kind]
     prepared=[]
     for p,entities in targets:
-        c=Client(p.id) if entities else None
+        defaults={}
+        c=None
         try:
+            if not entities:continue
+            try:c=Client(p.id)
+            except AdsError:
+                for e in entities:reject(p,e,'账户暂时无法读取，请核对授权后重试')
+                continue
             for chunk in read_targets(c,entities,job is not None):
+                if field=='bid':group_defaults(c,chunk,defaults,job is not None)
                 for e,remote in chunk:
-                    if not remote or remote.get('state')=='ARCHIVED':raise HTTPException(409,'广告对象已归档或不存在')
+                    if not remote or remote.get('state')=='ARCHIVED':
+                        reject(p,e,'广告对象已归档或不存在，或暂时无法读取')
+                        continue
                     value=(campaign_values(remote) if e.kind=='campaign' else remote).get(field)
-                    if value is None:raise HTTPException(409,'未取得原始值，请先同步广告')
-                    prepared.append((p,e,value))
+                    inherited=field=='bid' and value is None
+                    if inherited:
+                        parent=defaults.get(e.adgroup_id) or {}
+                        if str(remote.get('adGroupId') or e.adgroup_id)!=e.adgroup_id or str(parent.get('campaignId') or e.campaign_id)!=e.campaign_id:
+                            reject(p,e,'广告组归属已变化，请先同步广告')
+                            continue
+                        value=parent.get('defaultBid')
+                    if field=='bid' and not valid_bid(value):
+                        reject(p,e,'无独立竞价，且无法取得有效广告组默认竞价' if inherited else '独立竞价无效')
+                        continue
+                    if value is None:
+                        reject(p,e,'未取得原始值，请先同步广告')
+                        continue
+                    original={'value':value}
+                    if inherited:original['bid_inherited']=True
+                    prepared.append((p,e,original))
                 if job:
                     with Session.begin() as db:
                         progress=running_job(db,job.id)
-                        progress.checked=len(prepared)
+                        progress.checked=len(prepared)+len(issues)
                         progress.updated_at=now()
         except AdsError as ex:raise HTTPException(502,str(ex)) from None
         finally:
@@ -418,20 +506,36 @@ def apply_profiles(identifier,changes,job=None):
         conflicts={(b.profile_id,b.kind,b.entity_id) for b in db.scalars(select(binding).where(
             binding.field==field,tuple_(binding.profile_id,binding.kind,binding.entity_id).in_(keys)))
             if b.active or not b.runtime.get('rolled_back')}
-        for p,e,value in prepared:
+        saved=0
+        for p,e,original in prepared:
             label=strategy_name(e.kind,e.entity_id,e.name,e.data)
-            if (p.id,e.kind,e.entity_id) in conflicts:raise HTTPException(409,'对象已有同类策略或回调尚未完成：'+label)
+            if (p.id,e.kind,e.entity_id) in conflicts:
+                reject(p,e,'对象已有同类策略或回调尚未完成')
+                continue
+            saved+=1
             next_at=now()
             if t.kind=='inventory' and t.config.get('inventory_frequency')=='daily':
                 from .ads_strategy_worker import next_check
                 next_at=next_check(t,p,next_at)
-            db.add(AdsStrategyBinding(id=str(uuid.uuid4()),template_id=t.id,profile_id=p.id,kind=e.kind,entity_id=e.entity_id,campaign_id=e.entity_id if e.kind=='campaign' else e.campaign_id,adgroup_id=e.adgroup_id,name=label,field=field,original={'value':value},runtime={'last_value':value,'status':'waiting'},next_at=next_at))
+            db.add(AdsStrategyBinding(id=str(uuid.uuid4()),template_id=t.id,profile_id=p.id,kind=e.kind,entity_id=e.entity_id,campaign_id=e.entity_id if e.kind=='campaign' else e.campaign_id,adgroup_id=e.adgroup_id,name=label,field=field,original=original,runtime={'last_value':original['value'],'status':'waiting'},next_at=next_at))
         for b in removals:deactivate_binding(b)
         if job:
             progress.status='succeeded'
+            if issues:
+                details=[]
+                for profile in accounts.values():
+                    failed=[(e,reason) for p,e,reason in issues if p.id==profile.id]
+                    labels=bid_locations(profile,[e for e,_ in failed])
+                    for (e,reason),location in zip(failed,labels):
+                        details.append(dict(profile_id=profile.id,kind=e.kind,id=e.entity_id,
+                                            message=reason+' ｜ '+location))
+                progress.payload={**progress.payload,'issues':details}
+                success=saved+len(removals)
+                progress.status='partial' if success else 'failed'
+                progress.error=f'已保存 {success} 个，异常 {len(details)} 个'
             progress.checked=progress.total
             progress.updated_at=now()
-    return {'applied':len(prepared),'removed':len(removals)}
+    return {'applied':saved,'removed':len(removals)}
 
 @router.delete('/strategy-bindings/{identifier}')
 def remove_binding(identifier:str,actor=Depends(require_admin)):
@@ -457,7 +561,15 @@ LIVE=('queued','running')
 
 
 def job_data(job):
-    return {k:getattr(job,k) for k in ('id','template_id','name','status','checked','total','error','created_at')}
+    result={k:getattr(job,k) for k in ('id','template_id','name','status','checked','total','error','created_at')}
+    if job.payload.get('issues'):
+        result.update(bid_details=True,failed_count=len(job.payload['issues']))
+    elif job.error and '个投放没有独立竞价' in job.error:
+        result.update(error=job.error.split('\n',1)[0],bid_details=True)
+    elif job.error=='未取得原始值，请先同步广告' and any(
+        e['kind'] in ('keyword','target') for p in job.payload['profiles'] for e in p.get('entities',[])):
+        result.update(bid_details=True,bid_snapshot=True)
+    return result
 
 
 def enqueue_apply(db,identifier,body,actor,revision=None):
@@ -498,13 +610,41 @@ def apply_jobs():
             job_data(j) for j in db.scalars(q.where(Job.status.not_in(LIVE)).limit(10))]}
 
 
+@router.get('/strategy-apply-jobs/{job_id}/missing-bids')
+def missing_bid_details(job_id:str):
+    from .permissions import require
+    require('advertising','operate')
+    with Session() as db:
+        job=db.get(Job,job_id)
+        if not job or job.user_id!=principal.get()['id'] or not job_data(job).get('bid_details'):
+            raise HTTPException(404,'未找到投放明细')
+        historical=job_data(job).get('bid_snapshot')
+        rows=[]
+        for change in job.payload['profiles']:
+            profile=profile_checked(db,change['profile_id'])
+            if historical:
+                keys=[(e['kind'],e['id']) for e in change.get('entities',[]) if e['kind'] in ('target','keyword')]
+                missing=list(db.scalars(select(AdsEntity).where(
+                    AdsEntity.profile_id==profile.id, tuple_(AdsEntity.kind,AdsEntity.entity_id).in_(keys),
+                    AdsEntity.data['bid'].astext.is_(None))))
+                rows.extend(bid_locations(profile,missing))
+        if job.payload.get('issues'):return {'rows':[x['message'] for x in job.payload['issues']]}
+        return {'rows':rows if historical else job.error.splitlines()[1:]}
+
+
 @router.post('/strategy-apply-jobs/{job_id}/retry',status_code=202)
 def retry_apply(job_id:str,actor=Depends(require_admin)):
     with Session.begin() as db:
         j=db.get(Job,job_id)
-        if not j or j.user_id!=actor['id'] or j.status!='failed':
+        if not j or j.user_id!=actor['id'] or j.status not in ('failed','partial'):
             raise HTTPException(409,'仅可重试自己的失败任务')
-        return enqueue_apply(db,j.template_id,BatchApply.model_validate(j.payload),actor,j.revision)
+        payload=j.payload
+        if payload.get('issues'):
+            retry={}
+            for item in payload['issues']:
+                retry.setdefault(item['profile_id'],[]).append({'id':item['id'],'kind':item['kind']})
+            payload={'profiles':[{'profile_id':pid,'entities':entities} for pid,entities in retry.items()]}
+        return enqueue_apply(db,j.template_id,BatchApply.model_validate(payload),actor,j.revision)
 
 
 def job_actor(job):
@@ -563,5 +703,5 @@ def clear_apply_jobs(body:ClearJobs,actor=Depends(require_admin)):
     from sqlalchemy import delete
     with Session.begin() as db:
         db.execute(delete(Job).where(Job.user_id==actor['id'],Job.id.in_(body.ids),
-                                     Job.status.in_(['failed','succeeded'])))
+                                     Job.status.in_(['failed','succeeded','partial'])))
     return {'ok':True}

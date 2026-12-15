@@ -111,7 +111,8 @@ async def authenticate(request:Request,call_next):
             for store in body.get('stores',[]):auth.require_store(store)
             if body.get('store'):auth.require_store(body['store'])
         response=await call_next(request);status=response.status_code
-        response.headers['Cache-Control']='no-store'
+        if path!='/api/mobile/image' or status!=200:
+            response.headers['Cache-Control']='no-store'
         return response
     except HTTPException as e:
         status=e.status_code;return JSONResponse({'detail':e.detail},status_code=e.status_code)

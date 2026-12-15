@@ -92,8 +92,7 @@ def inventory(db,listings,fx):
     def sum_known(v):return sum(v) if v and all(x is not None for x in v) else None
     def money_sum(v):return str(sum(Decimal(x) for x in v)) if v and all(x is not None for x in v) else None
     rows=[{'name':name,'key':key,'count':sum_known(quantities[key]),'value':money_sum(values[key])} for name,key in definitions]
-    stock=[r for r in rows if r['key']!='shipped']
-    return {'rows':rows,'stock':sum_known([q for key,qs in quantities.items() if key!='shipped' for q in qs if q is not None]),'stock_value':money_sum([v for key,vs in values.items() if key!='shipped' for v in vs if v is not None]),'stock_partial':any(r['count'] is None or r['value'] is None for r in stock),'local_reasons':local_reasons,'arrivals':{d:sum_known(v) for d,v in arrivals.items()}}
+    return {'rows':rows,'stock':sum_known([q for qs in quantities.values() for q in qs if q is not None]),'stock_value':money_sum([v for vs in values.values() for v in vs if v is not None]),'stock_partial':any(r['count'] is None or r['value'] is None for r in rows),'local_reasons':local_reasons,'arrivals':{d:sum_known(v) for d,v in arrivals.items()}}
 
 
 def enrich_ranking(db,rows,shops,countries):

@@ -229,6 +229,14 @@ def test_mobile_image_proxy_allowlist_and_upstream(monkeypatch):
     response=client.get('/api/mobile/image',params={'url':'https://m.media-amazon.com/images/I/a.jpg'})
     assert response.status_code==200 and response.content==b'jpeg-image'
     assert calls[0][1]['follow_redirects'] is False
+    assert 'private' in response.headers['cache-control']
+    from io import BytesIO
+    from PIL import Image
+    source=BytesIO()
+    Image.new('RGB',(900,450)).save(source,'JPEG')
+    ImageResponse.iter_bytes=lambda self:iter([source.getvalue()])
+    thumb=client.get('/api/mobile/image',params={'url':'https://m.media-amazon.com/images/I/a.jpg','thumbnail':True})
+    assert thumb.status_code==200 and Image.open(BytesIO(thumb.content)).size==(180,90)
     ImageResponse.status_code=302
     assert client.get('/api/mobile/image',params={'url':'https://m.media-amazon.com/images/I/a.jpg'}).status_code==502
 
@@ -280,12 +288,12 @@ def test_asin_inventory_reserved_cost_and_partial_total():
     from test_listing_business import priced
     pk=listing_seed(priced())
     with Session.begin() as db:
-        db.add(ListingInventory(listing_pk=pk,data={'asin':'B0TEST0003','fnSku':'X-TEST','inventoryDetails':{'fulfillableQuantity':64,'inboundShippedQuantity':0,'inboundReceivingQuantity':0,'reservedQuantity':{'pendingCustomerOrderQuantity':18,'fcProcessingQuantity':1,'pendingTransshipmentQuantity':3,'totalReservedQuantity':22}}},synced_at=datetime.now(timezone.utc),error='Temporary sync failure'))
+        db.add(ListingInventory(listing_pk=pk,data={'asin':'B0TEST0003','fnSku':'X-TEST','inventoryDetails':{'fulfillableQuantity':64,'inboundShippedQuantity':9,'inboundReceivingQuantity':0,'reservedQuantity':{'pendingCustomerOrderQuantity':18,'fcProcessingQuantity':1,'pendingTransshipmentQuantity':3,'totalReservedQuantity':22}}},synced_at=datetime.now(timezone.utc),error='Temporary sync failure'))
     params={**PARAMS,'currency':'CNY','asin':'B0TEST0003','market':'DE','stores':'DemoStoreA'}
     data=client.get('/api/mobile/statistics-detail',params=params).json()['inventory']
     rows={r['key']:r for r in data['rows']}
     assert rows['reserved']['count']==19 and rows['transfer']['count']==3
-    assert data['stock']==86 and Decimal(data['stock_value'])==0 and data['stock_partial']
+    assert data['stock']==95 and Decimal(data['stock_value'])==0 and data['stock_partial']
     assert data['local_reasons']==['unlinked_product']
     with Session.begin() as db:
         p=LocalProduct(code='asin-cost',name='Test',cost_cny=2);db.add(p);db.flush()
@@ -293,7 +301,7 @@ def test_asin_inventory_reserved_cost_and_partial_total():
         w=Warehouse(name='Bound warehouse',manager='test',store='DemoStoreA');db.add(w);db.flush()
         db.add(StockLot(warehouse_id=w.id,product_id=p.id,quantity=7,locked=2,unit_cost=2))
     data=client.get('/api/mobile/statistics-detail',params=params).json()['inventory']
-    assert data['stock']==91 and Decimal(data['stock_value'])==182 and not data['stock_partial']
+    assert data['stock']==100 and Decimal(data['stock_value'])==200 and not data['stock_partial']
     assert data['local_reasons']==[]
     with Session.begin() as db:
         inv=db.get(ListingInventory,pk);inv.data={**inv.data,'asin':'B0CHANGED1'}

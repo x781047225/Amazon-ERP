@@ -8,6 +8,8 @@ import './live.css'
 const user = ref(null), ready = ref(false), busy = ref(false), error = ref('')
 watch(user,v=>document.body.classList.toggle('business-active',!!v))
 const startupError=ref('')
+const showChecking=ref(false)
+let checkingTimer
 const updateReady=ref(false)
 function updateAvailable(){updateReady.value=true}
 function updateApp(){if(document.querySelector('[role=dialog]'))return;window.dispatchEvent(new Event('mobile:apply-update'))}
@@ -35,10 +37,12 @@ async function expired(){
  }
 }
 async function restore() {
+  showChecking.value=false
+  checkingTimer=setTimeout(()=>showChecking.value=true,600)
   ready.value = false; error.value = ''; startupError.value=''
   try { user.value = await mobileApi('/auth/me'); generation++ }
   catch (e) { if(e.status===401)clearSession();else startupError.value=e.message }
-  finally { ready.value = true }
+  finally { clearTimeout(checkingTimer);ready.value = true }
 }
 async function login() {
   if (busy.value) return
@@ -59,13 +63,13 @@ async function logout() {
   finally { busy.value = false }
 }
 onMounted(() => { window.addEventListener('mobile:update-ready',updateAvailable); window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity); window.addEventListener('mobile:unauthorized', expired); restore() })
-onBeforeUnmount(() => {document.body.classList.remove('business-active');window.removeEventListener('mobile:update-ready',updateAvailable); window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity); generation++; window.removeEventListener('mobile:unauthorized', expired) })
+onBeforeUnmount(() => {clearTimeout(checkingTimer);document.body.classList.remove('business-active');window.removeEventListener('mobile:update-ready',updateAvailable); window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity); generation++; window.removeEventListener('mobile:unauthorized', expired) })
 </script>
 <template>
 <div v-if="updateReady" class="pwa-update-banner" role="status">新版本已就绪<button @click="updateApp">更新页面</button></div>
 <div v-if="!online" class="offline-banner" role="status">当前离线，联网后请刷新业务数据</div>
 <BusinessApp v-if="ready&&user" :user="user" :auth-error="error" :auth-busy="busy" @logout="logout"/>
-<div v-else class="mobile-auth-shell">
+<div v-else-if="ready||showChecking" class="mobile-auth-shell">
   <aside class="mobile-auth-intro"><div class="mobile-brand"><span>RICH</span> RICH ERP</div><h1>随时掌握经营，<br>从这里开始。</h1><p>掌上工作台 · 移动端</p><div class="mobile-auth-intro-bottom">账号权限与 ERP 同步<br>操作留痕，来源可查</div></aside>
   <main class="mobile-auth-panel">
     <div v-if="!ready" class="mobile-session-loading" role="status"><span class="mobile-brand-mark">RICH</span><p>正在检查登录状态…</p></div>

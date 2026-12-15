@@ -42,3 +42,7 @@ export function normalizeImages(value){
   else if(v&&typeof v==='object')normalizeImages(v)
  }}return value
 }
+
+export function listThumbnail(url){
+ return url?.startsWith('/api/mobile/image?')?url+'&thumbnail=true':url
+}

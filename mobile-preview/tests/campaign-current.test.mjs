@@ -27,3 +27,17 @@ test('a delayed status snapshot cannot erase spend already supplied with the lis
  assert.equal(mergeCampaignCurrent(row,current).today_spend,4)
  assert.equal(mergeCampaignCurrent({...row,spend_date:'2026-12-10'}, {...current,today_spend:10,spend_updated_at:'2026-12-09T12:00:00Z'}).today_spend,4)
 })
+
+test('a new account day without a report clears the prior day spend',()=>{
+ const row={kind:'campaign',today_spend:9,spend_date:'2026-10-01',spend_updated_at:'2026-10-01T22:30:00Z'}
+ const current={today_spend:null,spend_date:'2026-10-02',spend_updated_at:null}
+ assert.equal(mergeCampaignCurrent(row,current).today_spend,null)
+})
+test('campaign refresh follows the visible group on long lists',async()=>{
+ const {campaignWindow}=await import('../src/campaignCurrent.js')
+ const ids=Array.from({length:130},(_,i)=>i)
+ for(const index of [0,39,40,79,93,129,2]){
+  const batch=campaignWindow(ids,index)
+  assert.ok(batch.length<=50&&batch.includes(index)&&batch.includes(Math.min(129,index+5)))
+ }
+})

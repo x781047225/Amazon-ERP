@@ -1,9 +1,24 @@
 <script setup lang="ts">
 import {computed,ref,onMounted,onUnmounted,watch} from 'vue'
-import {can,session} from './session'
+import {api,can,session} from './session'
 import {searchJobs,restoreSearchJobs,checkSearchJobs,dismissSearchJob,searchJobSummary,recentSearchJobs,clearSearchJobHistory,unresolvedSearchJob} from './adsSearchJobs'
 import {financeTasks,financeTaskError,checkFinanceTasks,clearFinanceTasks,clearFinanceTask,retryFinanceTask,resetFinanceTasks} from './financeTasks'
 import {strategyJobs,strategyError,activeJob,applyingJob,checkStrategyJobs,clearStrategyJobs,resetStrategyJobs,retryStrategyJob} from './strategyJobs'
+const bidDetails=ref(''),bidRows=ref<string[]>([]),bidError=ref('')
+async function showMissing(id:string){
+  const owner=session.value?.id
+  bidDetails.value=bidDetails.value===id?'':id
+  bidRows.value=[];bidError.value=''
+  if(!bidDetails.value)return
+  try{
+    const result=await api('/advertising/strategy-apply-jobs/'+id+'/missing-bids')
+    if(owner===session.value?.id&&bidDetails.value===id){
+      bidRows.value=result.rows
+      if(!result.rows.length)bidError.value='当前同步数据中未找到缺少独立竞价的投放'
+    }
+  }catch(e){if(bidDetails.value===id)bidError.value=(e as Error).message}
+}
+watch(()=>session.value?.id,()=>{bidDetails.value='';bidRows.value=[]})
 const refreshTasks=()=>Promise.all([checkStrategyJobs(),checkSearchJobs(),checkFinanceTasks()])
 async function clearTasks(){await clearStrategyJobs();await clearFinanceTasks();clearSearchJobHistory()}
 const showAll=ref(false)
@@ -30,12 +45,18 @@ onUnmounted(()=>clearInterval(timer))
 <article v-for="job in strategyJobs" :key="'strategy-'+job.id">
   <div class="keyword-task-head">
     <strong>应用广告策略 · {{job.name}}</strong>
-    <el-tag :type="job.status==='failed'?'danger':job.status==='succeeded'?'success':'info'">{{({queued:'排队中',running:job.checked===job.total?'保存中':'核对中',succeeded:'已保存',failed:'未保存'})[job.status]}}</el-tag>
+    <el-tag :type="job.status==='failed'?'danger':job.status==='partial'?'warning':job.status==='succeeded'?'success':'info'">{{({queued:'排队中',running:job.checked===job.total?'保存中':'核对中',succeeded:'已保存',partial:'部分成功',failed:'未保存'})[job.status]}}</el-tag>
   </div>
   <p class="keyword-task-time">{{operationTime(job.created_at)}} · {{job.status==='succeeded'?'已保存':'已核对'}} {{job.checked}} / {{job.total}} 个对象</p>
-  <el-progress :percentage="job.status==='succeeded'?100:Math.min(99,Math.floor(100*job.checked/job.total))" :status="job.status==='failed'?'exception':job.status==='succeeded'?'success':undefined"/>
+  <el-progress :percentage="activeJob(job)?Math.min(99,Math.floor(100*job.checked/job.total)):Math.floor(100*job.checked/job.total)" :status="job.status==='failed'?'exception':job.status==='partial'?'warning':job.status==='succeeded'?'success':undefined"/>
   <p v-if="job.error">{{job.error}}</p>
-  <el-button v-if="job.status==='failed'" link type="primary" :disabled="!!applyingJob(job.template_id)" @click="retryStrategyJob(job.id)">重新核对并应用</el-button>
+  <el-button v-if="job.bid_details" link type="primary" @click="showMissing(job.id)">{{bidDetails===job.id?'收起明细':job.failed_count?'查看异常对象（'+job.failed_count+'）':'查看无独立竞价的投放'}}</el-button>
+  <div v-if="bidDetails===job.id" style="max-height:260px;overflow:auto;white-space:normal;overflow-wrap:anywhere">
+    <p v-if="job.bid_snapshot">历史任务仅能按当前同步数据排查，结果可能与提交时不同。</p>
+    <p v-if="!bidRows.length">{{bidError||'正在读取投放明细…'}}</p>
+    <div v-for="(line,i) in bidRows" :key="i" style="padding:8px 0;border-bottom:1px solid #ddd;user-select:text">{{i+1}}. {{line}}</div>
+  </div>
+  <el-button v-if="job.status==='failed'||job.status==='partial'" link type="primary" :disabled="!!applyingJob(job.template_id)" @click="retryStrategyJob(job.id)">{{job.failed_count?'仅重试异常对象':'重新核对并应用'}}</el-button>
 </article><article v-for="job in financeTasks" :key="'finance-'+job.id" class="finance-task"><div class="keyword-task-head"><strong>财务报表 · {{job.store}}</strong><el-tag>{{({queued:'排队中',running:'生成中',succeeded:'可下载',failed:'失败'} as Record<string,string>)[job.status]}}</el-tag></div><p>{{job.marketplace||'全部国家'}} · {{job.currency}} · {{job.start_date}} 至 {{job.end_date}}</p><p class="keyword-task-time">{{operationTime(job.created_at)}}</p><p v-if="job.error">{{job.error}}</p><a v-if="job.status==='succeeded'" :href="'/api/finance/summary/jobs/'+job.id+'/download'" class="task-download">下载财务报表</a><el-button v-if="job.status==='failed'&&can('finance.summary','operate')" link @click="retryFinanceTask(job.id)">重试</el-button><el-button v-if="['succeeded','failed'].includes(job.status)&&can('finance.summary','operate')" link @click="clearFinanceTask(job.id)">清空任务</el-button></article>
 <article v-for="job in visibleJobs" :key="job.id"><div class="keyword-task-head"><strong>{{job.label}}</strong><el-tag :type="job.status==='succeeded'?'success':['queued','sending'].includes(job.status)?'info':'warning'">{{names[job.status]||job.status}}</el-tag></div><p class="keyword-task-time">操作时间：{{operationTime(job.created_at)}}</p><p>{{searchJobSummary(job)}}</p><p v-if="job.message">{{job.message}}</p><details><summary>查看逐项结果（{{job.items.length}}）</summary><div v-for="(item,i) in job.items" :key="i" class="keyword-task-item"><span>{{item.text}}<template v-if="job.type==='bulk'"> · {{item.currency}} {{item.before_value??'—'}} → {{item.after_value??'—'}}</template><template v-else-if="job.type!=='products'"> · {{matches[item.match]||item.match}}<template v-if="job.type!=='negative'"> · {{item.payload?.bid??'—'}}</template></template></span><span>{{names[item.status]||item.status}} {{item.message||''}}</span></div></details><el-button v-if="!['queued','sending','unconfirmed'].includes(job.status)" link @click="dismissSearchJob(job.id)">移除此提示</el-button></article></div>
 <el-button v-if="orderedJobs.length>10" link @click="showAll=!showAll">{{showAll?'收起，仅显示最近 10 条':`查看全部（${orderedJobs.length}）`}}</el-button>

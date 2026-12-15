@@ -21,7 +21,7 @@ function app(req,res){
  if(url.pathname.startsWith('/api/')){
   if(req.headers.origin&&req.headers.origin!==origin)return send(res,403,'Origin not allowed')
   const headers={...req.headers,host:'127.0.0.1:8788','x-forwarded-proto':'https','x-forwarded-host':`${host}:${httpsPort}`};delete headers['x-forwarded-for']
-  const upstream=http.request({hostname:'127.0.0.1',port:8788,path:req.url,method:req.method,headers,timeout:130000},reply=>{res.writeHead(reply.statusCode,{...reply.headers,'Cache-Control':'no-store'});reply.pipe(res)})
+  const upstream=http.request({hostname:'127.0.0.1',port:8788,path:req.url,method:req.method,headers,timeout:130000},reply=>{res.writeHead(reply.statusCode,url.pathname==='/api/mobile/image'&&reply.statusCode===200?reply.headers:{...reply.headers,'cache-control':'no-store'});reply.pipe(res)})
   upstream.on('timeout',()=>upstream.destroy());upstream.on('error',()=>{if(!res.headersSent)send(res,502,'{"detail":"移动端服务暂时不可用"}','application/json');else res.end()});req.on('aborted',()=>upstream.destroy());req.pipe(upstream);return
  }
  if(!['GET','HEAD'].includes(req.method))return send(res,405,'Method not allowed')

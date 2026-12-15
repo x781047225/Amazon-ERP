@@ -1,12 +1,37 @@
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
-import {mergeCampaignCurrent} from './campaignCurrent.js'
-export function useCampaignCurrent({api,profileId,campaign,loadedRows,active}){
+import {mergeCampaignCurrent,campaignWindow} from './campaignCurrent.js'
+export function useCampaignCurrent({api,profileId,campaign,loadedRows,active,root,timezone}){
  const snapshots=ref(new Map()),busy=ref(false),error=ref(''),checkedAt=ref(null)
- const ids=computed(()=>campaign.value?[campaign.value.id]:[...new Set(loadedRows.value.filter(r=>r.kind==='campaign').map(r=>r.id))].slice(-50))
+ const firstVisible=ref(0)
+ const campaigns=computed(()=>[...new Set(loadedRows.value.filter(r=>r.kind==='campaign').map(r=>r.id))])
+ const ids=computed(()=>campaign.value?[campaign.value.id]:campaignWindow(campaigns.value,firstVisible.value))
+ watch([root,active,campaigns,campaign],([el,enabled,items,detail],_,cleanup)=>{
+  if(!enabled||!el||detail||items.length<=50){firstVisible.value=0;return}
+  const cards=el.querySelectorAll('.live-ad-card')
+  const visible=new Set()
+  const observer=new IntersectionObserver(entries=>{
+   for(const entry of entries){
+    if(entry.isIntersecting)visible.add(entry.target)
+    else visible.delete(entry.target)
+   }
+   const index=Array.from(cards).findIndex(card=>visible.has(card))
+   if(index>=0)firstVisible.value=index
+  },{root:el})
+  cards.forEach(card=>observer.observe(card))
+  cleanup(()=>observer.disconnect())
+ },{flush:'post'})
+ const clock=ref(Date.now())
+ const today=computed(()=>new Intl.DateTimeFormat('sv-SE',{timeZone:timezone.value||'Europe/London'}).format(clock.value))
  const scope=computed(()=>JSON.stringify([profileId.value,ids.value,active.value]))
  let revision=0,timer,controller,disposed=false
- const rows=computed(()=>loadedRows.value.map(r=>mergeCampaignCurrent(r,snapshots.value.get((r.profile_id||profileId.value)+'|'+(r.kind==='campaign'?r.id:r.campaign_id)))))
+ const rows=computed(()=>loadedRows.value.map(r=>{
+  const merged=mergeCampaignCurrent(r,snapshots.value.get((r.profile_id||profileId.value)+'|'+(r.kind==='campaign'?r.id:r.campaign_id)))
+  if(r.kind!=='campaign')return merged
+  if(merged.spend_date&&merged.spend_date!==today.value)return {...merged,today_spend:null,spend_updated_at:null,spend_status:'missing'}
+  return merged
+ }))
  async function refresh(force=false){
+  clock.value=Date.now()
   const rev=++revision;clearTimeout(timer);controller?.abort();controller=new AbortController()
   if(!active.value||!profileId.value||!ids.value.length){busy.value=false;return false}
   if(document.hidden){busy.value=false;return false}

@@ -378,3 +378,9 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%;text-size-adjus
 .live-ad-head>img{flex-shrink:0}
 .live-ad-product-meta{overflow-wrap:anywhere}
 .live-ad-stock{white-space:nowrap}
+
+/* Keep layout measurable, but never paint intermediate pages during resume. */
+.business-studio .list-restoring{visibility:hidden;pointer-events:none}
+@media(max-width:600px){
+ html:has(#app),body:has(#app),#app{background-color:#f5f7f5}
+}

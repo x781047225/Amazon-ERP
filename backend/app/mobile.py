@@ -139,7 +139,7 @@ router.routes.extend(home_router.routes)
 
 
 @router.get('/image')
-def mobile_image(url:str):
+def mobile_image(url:str,thumbnail:bool=False):
     # Only known public Amazon image hosts, no redirects or user-supplied headers.
     from urllib.parse import urlsplit
     from fastapi.responses import Response
@@ -160,7 +160,21 @@ def mobile_image(url:str):
                 size+=len(chunk)
                 if size>10*1024*1024:raise HTTPException(413,'图片过大')
                 chunks.append(chunk)
-        return Response(b''.join(chunks),media_type=mime,headers={'Cache-Control':'private, max-age=86400','X-Content-Type-Options':'nosniff'})
+        content=b''.join(chunks)
+        if thumbnail:
+            from io import BytesIO
+            from PIL import Image,ImageOps
+            try:
+                with Image.open(BytesIO(content),formats=['JPEG','PNG','WEBP','GIF']) as image:
+                    if image.width*image.height>16000000:raise HTTPException(413,'图片过大')
+                    image.thumbnail((180,180))
+                    buffer=BytesIO()
+                    ImageOps.exif_transpose(image).convert('RGBA').save(buffer,'WEBP',quality=82)
+                    content=buffer.getvalue()
+                    mime='image/webp'
+            except (OSError,ValueError,Image.DecompressionBombError):
+                raise HTTPException(502,'图片暂时无法加载')
+        return Response(content,media_type=mime,headers={'Cache-Control':'private, max-age=86400','X-Content-Type-Options':'nosniff'})
     except httpx.HTTPError:raise HTTPException(502,'图片暂时无法加载')
 
 
