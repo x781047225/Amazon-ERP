@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {orderedCountries} from './countryOrder'
+
 import {ref,computed,onMounted,onUnmounted,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {api,session} from './session'
@@ -75,7 +77,7 @@ watch(()=>props.store,v=>{store.value=v;void load()});onUnmounted(()=>{seq++;act
 <template><section class="panel profit-analysis" v-loading="busy">
 <form class="profit-filters" @submit.prevent="load">
 <el-select v-model="store" aria-label="利润分析店铺"><el-option v-for="s in stores" :key="s" :value="s" :label="s"/></el-select>
-<el-select v-model="market" aria-label="利润分析国家" placeholder="全部国家" clearable :value-on-clear="''"><el-option v-for="m in markets" :key="m" :value="m" :label="`${names[m]||m} · ${m}`"/></el-select>
+<el-select v-model="market" aria-label="利润分析国家" placeholder="全部国家" clearable :value-on-clear="''"><el-option v-for="m in orderedCountries(markets)" :key="m" :value="m" :label="`${names[m]||m} · ${m}`"/></el-select>
 <el-select v-model="currency" aria-label="利润分析币种"><el-option v-for="c in ['CNY','EUR','GBP']" :key="c" :value="c" :label="c"/></el-select>
 <el-select v-model="days" aria-label="利润分析时间"><el-option v-for="d in [1,7,14,30,90,180,365]" :key="d" :value="d" :label="`最近${d}天`"/><el-option value="custom" label="自定义时间"/></el-select>
 <el-date-picker v-if="days==='custom'" v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至"/>

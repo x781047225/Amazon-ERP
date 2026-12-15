@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {orderedCountries} from './countryOrder'
+
 import {refreshUserNames} from './userNames'
 import CountryMultiSelect from './CountryMultiSelect.vue'
 import {asyncPage} from './asyncPage'
@@ -263,7 +265,7 @@ async function logout(){try{await ElMessageBox.confirm('退出会清除本次会
      <form class="filters order-filters" @submit.prevent="search">
       <el-input v-model="filters.q" placeholder="搜索订单号 / SKU / ASIN / 商品名" :prefix-icon="Search" clearable class="keyword" @clear="search"/>
       <el-select v-model="filters.store" :value-on-clear="''" placeholder="全部店铺" clearable><el-option v-for="s in options.stores" :key="s" :label="s" :value="s"/></el-select>
-      <CountryMultiSelect aria-label="国家筛选" v-model="filters.marketplace" placeholder="全部站点" clearable><el-option v-for="m in options.markets" :key="m" :label="(names[m]||m)+' · '+m" :value="m"/></CountryMultiSelect>
+      <CountryMultiSelect aria-label="国家筛选" v-model="filters.marketplace" placeholder="全部站点" clearable><el-option v-for="m in orderedCountries(options.markets)" :key="m" :label="(names[m]||m)+' · '+m" :value="m"/></CountryMultiSelect>
       <el-select v-model="filters.status" :value-on-clear="''" placeholder="全部状态" clearable><el-option v-for="(v,k) in statuses" :key="k" :label="v" :value="k"/></el-select>
 
       <el-select v-model="orderDays" aria-label="订单日期范围" @change="search"><el-option v-for="d in [1,3,7,14,30,90,180,365]" :key="d" :value="d" :label="`最近${d}天`"/></el-select><el-select v-model="orderSort" aria-label="订单排序" style="flex-basis:180px;width:180px" @change="search"><el-option value="date" label="按订单日期降序"/><el-option value="quantity" label="按销量降序"/></el-select>

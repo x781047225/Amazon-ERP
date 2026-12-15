@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {orderedCountries} from './countryOrder'
+
 import {useTableWidths} from './tableWidths'
 const tableWidths=useTableWidths('FinanceSummaryPanel')
 
@@ -39,7 +41,7 @@ watch(store,()=>{opened.value=false;load()})
   <h3>按日期范围获取财务汇总</h3>
   <form class="summary-filters" @submit.prevent="generate">
     <el-select v-model="store" aria-label="财务汇总店铺" placeholder="选择店铺"><el-option v-for="s in stores" :key="s" :label="s" :value="s"/></el-select>
-    <el-select v-model="market" aria-label="财务汇总站点" placeholder="全部站点" clearable><el-option label="全部站点" value=""/><el-option v-for="m in markets" :key="m" :label="`${names[m]||m} · ${m}`" :value="m"/></el-select>
+    <el-select v-model="market" aria-label="财务汇总站点" placeholder="全部站点" clearable><el-option label="全部站点" value=""/><el-option v-for="m in orderedCountries(markets)" :key="m" :label="`${names[m]||m} · ${m}`" :value="m"/></el-select>
     <el-select v-model="days" aria-label="财务汇总日期范围"><el-option v-for="d in [1,3,7,14,30,90,180,365]" :key="d" :value="d" :label="`最近${d}天`"/><el-option value="custom" label="自定义时间"/></el-select>
     <el-date-picker v-if="days==='custom'" v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" :disabled-date="disabledDate"/>
     <el-select v-model="currency" aria-label="财务汇总币种"><el-option label="人民币 CNY" value="CNY"/><el-option label="欧元 EUR" value="EUR"/><el-option label="英镑 GBP" value="GBP"/></el-select>

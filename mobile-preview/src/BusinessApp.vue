@@ -1,4 +1,6 @@
 <script setup>
+import {orderedCountries} from '../../frontend/src/countryOrder.ts'
+
 import {resumeView,saveView} from './mobileResume.js'
 import {operationFailure,dismissFailure} from './operationFeedback.js'
 const isDevelopment=import.meta.env.DEV
@@ -43,7 +45,7 @@ const selectedMarkets=computed(()=>markets.value.length?markets.value:options.va
 const marketTouched=computed({get:()=>currentScope.value.touched,set:v=>currentScope.value.touched=v})
 const scope=computed(()=>({stores:stores.value,markets:marketTouched.value?markets.value:selectedMarkets.value,currency:currency.value}))
 const storeOptions=computed(()=>props.user.stores.map(s=>({value:s,label:s})))
-const marketOptions=computed(()=>(options.value?.markets||[]).map(s=>({value:s,label:countries[s]||s})))
+const marketOptions=computed(()=>orderedCountries(options.value?.markets).map(s=>({value:s,label:countries[s]||s})))
 const visited=ref(new Set([tab.value])),scrollPositions={}
 const persistentScope=k=>computed(()=>({stores:scopes.value[k].stores,markets:scopes.value[k].touched?scopes.value[k].markets:options.value?.markets||[],currency:currency.value}))
 const statisticsScope=persistentScope('statistics'),productsScope=persistentScope('products')

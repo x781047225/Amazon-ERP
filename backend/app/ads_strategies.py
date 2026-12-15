@@ -6,6 +6,7 @@ from typing import Literal
 from fastapi import Depends,HTTPException,Query
 from pydantic import BaseModel,ConfigDict,Field,model_validator,field_validator
 from sqlalchemy import select,text,func
+from sqlalchemy.orm import aliased
 from .models import AdsEntity,AdsProfile,AdsChange,now
 from .ads_strategy_models import AdsStrategy,AdsStrategyBinding
 from .ads_profile_policy import disabled_ads_profile_ids
@@ -119,6 +120,11 @@ def template_checked(db,identifier,lock=False):
     return t
 
 def template_data(t):return {k:getattr(t,k) for k in ('id','name','country','kind','enabled','revision','config','owner','created_at','updated_at')}
+def bid_info(kind,bid,default):
+    if kind not in ('keyword','target'):return {}
+    return {'current_bid':bid if bid is not None else default,
+            'bid_inherited':bid is None and default is not None}
+
 def daily_budget(budget):
     if not isinstance(budget,dict) or budget.get('budgetType','DAILY')!='DAILY':return None
     amount=budget.get('budget')
@@ -141,14 +147,22 @@ def strategies(profile_id:str='',campaign_id:str='',adgroup_id:str=''):
         campaign=AdsEntity
         query=q.outerjoin(campaign,(campaign.profile_id==AdsStrategyBinding.profile_id)&
                           (campaign.kind=='campaign')&(campaign.entity_id==AdsStrategyBinding.campaign_id))
-        rows=db.execute(query.add_columns(campaign.data['budget'])).all()
-        bindings=[b for b,_ in rows]
+        item,group=aliased(AdsEntity),aliased(AdsEntity)
+        binding=AdsStrategyBinding
+        query=query.outerjoin(item,(binding.field=='bid')&(item.profile_id==binding.profile_id)&
+                              (item.kind==binding.kind)&(item.entity_id==binding.entity_id))
+        query=query.outerjoin(group,(group.profile_id==item.profile_id)&(group.kind=='adgroup')&
+                              (group.entity_id==item.adgroup_id))
+        rows=db.execute(query.add_columns(campaign.data['budget'],item.data['bid'],group.data['defaultBid'])).all()
+        bindings=[row[0] for row in rows]
         templates=list(db.scalars(select(AdsStrategy).where(AdsStrategy.deleted==False).order_by(AdsStrategy.name)))
         p=principal.get()
         if p and not p['is_admin']:templates=[t for t in templates if t.owner==p['username'] or t.id in {b.template_id for b in bindings}]
         if campaign_id or adgroup_id:templates=[t for t in templates if t.id in {b.template_id for b in bindings if b.active}]
         # Keep the capability field for clients loaded before this update.
-        return {'templates':[template_data(t) for t in templates],'bindings':[{**binding_data(b),'daily_budget':daily_budget(budget)} for b,budget in rows],'execution_enabled':True}
+        return {'templates':[template_data(t) for t in templates],'bindings':[
+            {**binding_data(b),'daily_budget':daily_budget(budget),**bid_info(b.kind,bid,default)}
+            for b,budget,bid,default in rows],'execution_enabled':True}
 
 @router.get('/strategies/{identifier}/logs')
 def strategy_logs(identifier:str,profile_id:str='',campaign_id:str='',adgroup_id:str='',status:Literal['','sending','succeeded','failed','unknown']='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
@@ -227,11 +241,16 @@ def strategy_options(profile_id:str,template_id:str,campaign_id:str='',adgroup_i
         entities=[e for e in entities if (e.kind,e.entity_id) not in applied]
         campaigns={e.entity_id:e for e in (entities if kinds==['campaign'] else db.scalars(
             select(AdsEntity).where(AdsEntity.profile_id==profile_id,AdsEntity.kind=='campaign')))}
+        defaults={}
+        if t.kind=='bid':
+            defaults=dict(db.execute(select(AdsEntity.entity_id,AdsEntity.data['defaultBid']).where(
+                AdsEntity.profile_id==profile_id,AdsEntity.kind=='adgroup')).all())
         rows=[]
         for e in entities:
             campaign=campaigns.get(e.entity_id if e.kind=='campaign' else e.campaign_id)
             rows.append({'kind':e.kind,'id':e.entity_id,'name':e.name,'campaign_id':e.campaign_id,
                          'campaign_name':campaign.name if campaign else None,
+                         **bid_info(e.kind,e.data.get('bid'),defaults.get(e.adgroup_id)),
                          'daily_budget':daily_budget(campaign.data.get('budget')) if campaign else None,
                          'adgroup_id':e.adgroup_id,'asin':e.data.get('asin'),'sku':e.data.get('sku')})
         return {'rows':rows}

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {orderedCountries} from './countryOrder'
+
 import {keywordError} from './adsKeywordValidation'
 import {adDisplayData,internalAdId} from './adDisplay'
 import {useTableWidths} from './tableWidths'
@@ -140,7 +142,7 @@ onUnmounted(()=>{alive=false;request++;suggestionSeq++;clearTimeout(suggestionTi
  <template v-else>
  <el-form label-position="top" :disabled="busy">
  <section class="create-card"><h3>设置</h3><div class="settings-grid">
-  <el-form-item label="店铺 / 国家" required><el-select v-model="profile" @change="changeProfile"><el-option v-for="p in profiles" :key="p.id" :value="p.id" :label="p.account+' · '+p.country"/></el-select></el-form-item>
+  <el-form-item label="店铺 / 国家" required><el-select v-model="profile" @change="changeProfile"><el-option v-for="p in orderedCountries(profiles, (p:any)=>p.country)" :key="p.id" :value="p.id" :label="p.account+' · '+p.country"/></el-select></el-form-item>
   <el-form-item v-if="!isCampaign" label="所属广告活动" required><el-select v-model="campaignId" filterable placeholder="请选择广告活动" @change="selectCampaign"><el-option v-for="c in options.campaigns" :key="c.id" :value="c.id" :label="c.name+' · '+(c.targeting==='AUTO'?'自动':'手动')"/></el-select></el-form-item>
   <template v-if="isCampaign">
    <el-form-item label="广告活动名称" required><el-input v-model="campaign.name" maxlength="128" show-word-limit placeholder="请输入广告活动名称"/></el-form-item>

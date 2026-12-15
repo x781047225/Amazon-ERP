@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {orderedCountryMap} from './countryOrder'
+
 import {ref,onMounted} from 'vue'
 import {api,session} from './session'
 import {freightPrice,type FreightAverage} from './freightPrice'
@@ -49,7 +51,7 @@ onMounted(load)
         <el-option v-for="name in session?.stores" :key="name" :label="name" :value="name"/>
       </el-select>
       <el-select v-model="country" aria-label="头程国家筛选" placeholder="全部国家" filterable clearable :value-on-clear="''" @change="search">
-        <el-option v-for="(name,code) in countries" :key="code" :label="name" :value="code"/>
+        <el-option v-for="(name,code) in orderedCountryMap(countries)" :key="code" :label="name" :value="code"/>
       </el-select>
       <el-button type="primary"  native-type="submit">查询</el-button>
       <el-button @click="load">刷新</el-button>

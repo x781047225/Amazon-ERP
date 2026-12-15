@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {orderedCountries} from './countryOrder'
+
 import {displayUser} from './userNames'
 import CountryMultiSelect from './CountryMultiSelect.vue'
 import AdsTermTranslation from './AdsTermTranslation.vue'
@@ -72,8 +74,7 @@ function searchTermUrl(row:any){
  const asin=/^(?:B[0-9][A-Z0-9]{8}|[0-9]{9}[0-9X])$/i.test(term)
  return `https://www.amazon.${domain}/${asin?'dp/'+term.toUpperCase():'s?k='+encodeURIComponent(term)}`
 }
-const countryPriority=(code:string)=>code==='UK'?0:code==='DE'?1:2
-const countries=computed(()=>[...new Set(profiles.value.filter(p=>p.account===store.value).map(p=>p.country==='GB'?'UK':p.country))].sort((a,b)=>countryPriority(a)-countryPriority(b)))
+const countries=computed(()=>orderedCountries([...new Set(profiles.value.filter(p=>p.account===store.value).map(p=>p.country==='GB'?'UK':p.country))]))
 const stores=computed(()=>[...new Set(profiles.value.map(p=>p.account))])
 const active=computed(()=>jobs.value.some(j=>['queued','running','waiting'].includes(j.status)))
 const syncNotice=ref(false)

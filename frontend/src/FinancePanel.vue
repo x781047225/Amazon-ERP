@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {orderedCountries} from './countryOrder'
+
 import {can} from './session'
 import {useTableWidths} from './tableWidths'
 const tableWidths=useTableWidths('FinancePanel')
@@ -36,7 +38,7 @@ watch(view,v=>{if(v==='records')void load()});onUnmounted(()=>{seq++});watch(()=
  <form class="filters finance-filters" @submit.prevent="search">
   <el-input v-model="q" placeholder="输入完整亚马逊订单号" clearable class="keyword"/>
   <el-select v-model="selectedStore" aria-label="结算店铺"><el-option v-for="s in stores" :key="s" :label="s" :value="s"/></el-select>
-  <el-select v-model="market" :value-on-clear="''" aria-label="站点" placeholder="全部站点" clearable style="width:135px"><el-option v-for="m in markets" :key="m" :value="m" :label="m"/></el-select>
+  <el-select v-model="market" :value-on-clear="''" aria-label="站点" placeholder="全部站点" clearable style="width:135px"><el-option v-for="m in orderedCountries(markets)" :key="m" :value="m" :label="m"/></el-select>
   <el-select v-model="category" :value-on-clear="''" @visible-change="categoryMenuOpen=$event" aria-label="交易类型" placeholder="全部交易类型" clearable style="width:180px"><el-option v-for="c in categories" :key="c.value" :value="c.value" :label="c.label"><el-tooltip :content="c.help" :disabled="!categoryMenuOpen" placement="right"><span style="display:block">{{c.label}}</span></el-tooltip></el-option></el-select>
   <el-select v-model="status" :value-on-clear="''" aria-label="回款状态" placeholder="全部回款状态" clearable style="width:180px"><el-option v-for="s in ['RELEASED','DEFERRED','DEFERRED_RELEASED']" :key="s" :label="statusName[s]" :value="s"/></el-select>
   <el-select v-model="dateBasis" aria-label="时间类型" style="width:135px"><el-option value="posted" label="入账时间"/><el-option value="order" label="订单时间"/></el-select>

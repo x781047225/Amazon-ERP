@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {orderedCountryMap} from './countryOrder'
+
 import {ref,reactive,watch,computed} from 'vue'
 import {ElMessage} from 'element-plus'
 import {api} from './session'
@@ -32,7 +34,7 @@ async function save(){if(busy.value||!preview.value?.can_import||!ready())return
  <el-alert v-if="error" :title="error" type="error" :closable="false"/>
  <el-form label-position="top" :disabled="busy"><div class="upload-fields">
  <el-form-item label="店铺" required><el-select v-model="form.store" aria-label="上传店铺"><el-option v-for="s in options.stores" :key="s" :value="s" :label="s"/></el-select></el-form-item>
- <el-form-item label="国家" required><el-select v-model="form.country" filterable placeholder="请选择国家" aria-label="上传国家"><el-option v-for="(v,k) in options.countries" :key="k" :value="k" :label="String(v)"/></el-select></el-form-item>
+ <el-form-item label="国家" required><el-select v-model="form.country" filterable placeholder="请选择国家" aria-label="上传国家"><el-option v-for="(v,k) in orderedCountryMap(options.countries)" :key="k" :value="k" :label="String(v)"/></el-select></el-form-item>
  <el-form-item label="渠道" required><el-select v-model="form.channel" placeholder="请选择渠道" aria-label="上传渠道"><el-option v-for="(v,k) in options.channels" :key="k" :value="k" :label="String(v)"/></el-select></el-form-item>
  <el-form-item label="发货仓库" required><el-select v-model="form.warehouse_id" filterable placeholder="请选择发货仓库" aria-label="上传发货仓库"><el-option v-for="w in warehouses" :key="w.id" :value="w.id" :label="w.name"/></el-select></el-form-item>
  <el-form-item label="计划发货日期" required><el-date-picker v-model="form.ship_date" type="date" value-format="YYYY-MM-DD" aria-label="上传计划发货日期"/></el-form-item>

@@ -87,3 +87,18 @@ def test_multi_country_sites_and_local_clock(monkeypatch):
         at=datetime(2026,month,12,hour,30,tzinfo=timezone.utc)
         assert desired(t,b,SimpleNamespace(timezone='Europe/London'),at)==(10,False)
         assert desired(t,b,SimpleNamespace(timezone='Europe/Paris'),at)==(8,False)
+
+
+def test_current_bid_tracks_synced_object_and_group(monkeypatch):
+    setup(monkeypatch)
+    monkeypatch.setattr(rules,'remote_one',lambda *a:{'state':'ENABLED','bid':.7})
+    for pid,amount in [(PID,.7),(OTHER,2)]:
+        save_entities(pid,'keyword',[{'campaignId':'1','adGroupId':'3','keywordId':'9','state':'ENABLED','keywordText':'demo','bid':amount}])
+    path='/api/advertising/strategies'
+    tid=client.post(path,json={'name':'显示竞价','country':'FR','kind':'bid','config':config()},headers=HEAD).json()['id']
+    result=client.post(path+'/'+tid+'/apply',json={'profile_id':PID,'entities':[{'kind':'keyword','id':'9'}]},headers=HEAD)
+    assert result.status_code==200
+    for fields,expected,inherited in [({'bid':.8},.8,False),({},.2,True)]:
+        save_entities(PID,'keyword',[{'campaignId':'1','adGroupId':'3','keywordId':'9','state':'ENABLED','keywordText':'demo',**fields}])
+        row=client.get(path).json()['bindings'][0]
+        assert row['current_bid']==expected and row['bid_inherited']==inherited

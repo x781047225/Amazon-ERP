@@ -9,7 +9,7 @@ const assert=require('node:assert/strict');
  const templates=[],applications=[],bindings=[],errors=[];
  const campaigns=[{id:'c1',name:'圣诞-塑料饼干袋（手动）'},{id:'c2',name:'圣诞-塑料饼干袋（自动）'},{id:'c3',name:'Red Ribbon - Manual'}];
  const entityKind={state:'campaign',state_budget:'campaign',budget:'campaign',bid:'keyword',inventory:'ad'};
- const candidates=t=>campaigns.map(c=>({kind:entityKind[t.kind],id:c.id+'-'+t.kind,name:['state','state_budget','budget'].includes(t.kind)?c.name:'投放对象-'+c.id,campaign_id:c.id,campaign_name:c.name,daily_budget:c.id==="c1"?3.5:c.id==="c2"?10:null}));
+ const candidates=t=>campaigns.map(c=>({kind:entityKind[t.kind],id:c.id+'-'+t.kind,name:['state','state_budget','budget'].includes(t.kind)?c.name:'投放对象-'+c.id,campaign_id:c.id,campaign_name:c.name,current_bid:0.72,daily_budget:c.id==="c1"?3.5:c.id==="c2"?10:null}));
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/**',async route=>{
   const req=route.request(),u=new URL(req.url()),p=u.pathname,b=req.postDataJSON();let d;
@@ -73,19 +73,29 @@ const assert=require('node:assert/strict');
   const search=dialog.getByRole('textbox',{name:'广告活动关键词',exact:true}),query=left.getByRole('button',{name:'查询',exact:true}),submit=dialog.getByRole('button',{name:'确认应用',exact:true});
   await expect(leftRows).toHaveCount(6);await expect(rightRows).toHaveCount(0);
   const country=dialog.getByLabel('搜索应用国家'),amount=dialog.getByRole('spinbutton',{name:'筛选预算金额'});
-  await country.fill('德国');await expect(leftRows).toHaveCount(3);
-  await expect(leftRows.first()).toContainText('3.50 EUR');
-  await country.fill('UK');await expect(leftRows.first()).toContainText('3.50 GBP');
-  await country.fill('法国');await expect(leftRows).toHaveCount(0);
-  await country.fill('英国');await expect(leftRows).toHaveCount(3);
-  await country.fill('gb');await expect(leftRows).toHaveCount(3);
+  const chooseCountry=async text=>{
+   await country.click();await country.fill(text);
+   await page.getByRole('option',{name:text==='德国'?'DE · 德国':'UK · 英国',exact:true}).click();
+  };
+  const coords=await left.locator('.apply-search').evaluate(el=>Array.from(el.children,c=>c.getBoundingClientRect().top));
+  assert.equal(new Set(coords).size,1);
+  if(kind==='bid'){
+   await expect(dialog.getByText('每日预算',{exact:true})).toHaveCount(0);
+   await expect(dialog.getByText('当前竞价',{exact:true})).toHaveCount(2);
+  }
+  await chooseCountry('德国');await expect(leftRows).toHaveCount(3);
+  await expect(leftRows.first()).toContainText(kind==='bid'?'0.72 EUR':'3.50 EUR');
+  await chooseCountry('UK');await expect(leftRows.first()).toContainText(kind==='bid'?'0.72 GBP':'3.50 GBP');
+  await expect(dialog.locator('.apply-filters')).toContainText('UK');
+  await chooseCountry('英国');await expect(leftRows).toHaveCount(3);
+  await chooseCountry('gb');await expect(leftRows).toHaveCount(3);
   await amount.fill('3.50');await amount.press('Enter');await expect(leftRows).toHaveCount(2);
   for(const [op,n] of [['>',1],['=',1],['<',0],['≤',1],['≥',2]]){
    await dialog.locator('.budget-filter .el-select').click();
    await page.getByRole('option',{name:op,exact:true}).click();
    await expect(leftRows).toHaveCount(n);
   }
-  await dialog.getByText('清空筛选').click();await expect(leftRows).toHaveCount(6);await country.fill('UK');
+  await dialog.getByText('清空筛选').click();await expect(leftRows).toHaveCount(6);await chooseCountry('UK');
   await search.fill('饼干');await expect(leftRows).toHaveCount(3);
   await query.click();await expect(leftRows).toHaveCount(2);
   await left.locator('.el-table__body label.el-checkbox').first().click();
@@ -116,11 +126,12 @@ const assert=require('node:assert/strict');
   await right.getByRole('button',{name:'批量移除',exact:true}).click();await expect(rightRows).toHaveCount(0);
   assert.equal(applications.length,before+1);await expect(submit).toBeEnabled();
   await dialog.getByRole('button',{name:'取消',exact:true}).click();await expect(dialog).toBeHidden();
-  await row.getByRole('button',{name:'应用',exact:true}).click();await country.fill('UK');await expect(rightRows).toHaveCount(2);await expect(leftRows).toHaveCount(1);await expect(submit).toBeDisabled();
-  await expect(rightRows.filter({hasText:'3.50 GBP'})).toHaveCount(1);
+  await row.getByRole('button',{name:'应用',exact:true}).click();await chooseCountry('UK');await expect(rightRows).toHaveCount(2);await expect(leftRows).toHaveCount(1);await expect(submit).toBeDisabled();
+  if(kind==='bid')await expect(rightRows.first()).toContainText('0.72 GBP');
+  else await expect(rightRows.filter({hasText:'3.50 GBP'})).toHaveCount(1);
   await amount.fill('9');await amount.press('Enter');await expect(rightRows).toHaveCount(1);
   await dialog.getByText('清空筛选').click();await expect(rightRows).toHaveCount(2);await expect(submit).toBeDisabled();
-  await country.fill('UK');
+  await chooseCountry('UK');
   // Persist one removal and one addition together, only on final confirmation.
   await rightRows.first().getByRole('button',{name:'移除',exact:true}).click();
   await search.fill('Red');await query.click();await expect(leftRows).toHaveCount(1);
