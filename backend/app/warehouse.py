@@ -3,7 +3,7 @@ Mutations retain the catalog's admin-only rule; no Amazon requests are made.
 """
 from decimal import Decimal
 from typing import Literal
-from uuid import UUID
+from uuid import UUID,uuid4
 from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field,ConfigDict
 from sqlalchemy import select,func,or_,text
@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from .db import Session
 from .models import LocalProduct as Product,User
 from .warehouse_models import Warehouse,StockLot as Lot,StockMovement as Movement
-from .auth import require_admin,require_store,principal
+from .auth import require_admin,require_store,require_warehouse,principal
 from .products import pattern,product_images,audit
 router=APIRouter(prefix='/api/warehouse')
 class WarehouseBody(BaseModel):
@@ -101,22 +101,94 @@ def apply_movement(db,body:MovementBody):
   db.add(lot);db.flush();cost=body.quantity*body.unit_cost
   allocations=[{'lot_id':lot.id,'quantity':body.quantity,'unit_cost':str(body.unit_cost),'before':0,'after':body.quantity}]
  else:
-  cond=[Lot.warehouse_id==body.warehouse_id,Lot.product_id==p.id]
-  if body.lot_id is not None:cond.append(Lot.id==body.lot_id)
-  lots=list(db.scalars(select(Lot).where(*cond).order_by(Lot.id).with_for_update()))
-  available=sum(l.quantity-l.locked for l in lots)
-  if body.quantity>available:raise HTTPException(409,f'可用库存不足，当前可出库 {available} 件')
-  remaining=body.quantity
-  for lot in lots:
-   n=min(remaining,lot.quantity-lot.locked)
-   if not n:continue
-   before=lot.quantity;lot.quantity-=n;remaining-=n;cost+=n*lot.unit_cost
-   allocations.append({'lot_id':lot.id,'quantity':n,'unit_cost':str(lot.unit_cost),'before':before,'after':lot.quantity})
-   if not remaining:break
+  allocations,cost=allocate_out(db,body)
  m=Movement(request_id=str(body.request_id),warehouse_id=body.warehouse_id,product_id=p.id,kind=body.kind,quantity=body.quantity,cost=cost,actor=actor,note=body.note,detail={'request':payload,'allocations':allocations,'product_code':p.code,'product_name':p.name})
  db.add(m);db.flush();pk=m.id
  if body.kind=='in':reserve_waiting(db,body.warehouse_id,p.id)
  return {'id':pk,'replayed':False}
+
+def allocate_out(db,body):
+ allocations=[];cost=Decimal(0)
+ cond=[Lot.warehouse_id==body.warehouse_id,Lot.product_id==body.product_id]
+ if body.lot_id is not None:cond.append(Lot.id==body.lot_id)
+ lots=list(db.scalars(select(Lot).where(*cond).order_by(Lot.id).with_for_update()))
+ available=sum(l.quantity-l.locked for l in lots)
+ if body.quantity>available:raise HTTPException(409,f'可用库存不足，当前可出库 {available} 件')
+ remaining=body.quantity
+ for lot in lots:
+  n=min(remaining,lot.quantity-lot.locked)
+  if not n:continue
+  before=lot.quantity;lot.quantity-=n;remaining-=n;cost+=n*lot.unit_cost
+  allocations.append({'lot_id':lot.id,'quantity':n,'unit_cost':str(lot.unit_cost),'before':before,'after':lot.quantity})
+  if not remaining:break
+ return allocations,cost
+
+class TransferBody(BaseModel):
+ model_config=ConfigDict(extra='forbid',str_strip_whitespace=True)
+ request_id:UUID
+ warehouse_id:int=Field(gt=0,strict=True)
+ destination_id:int=Field(gt=0,strict=True)
+ product_id:int=Field(gt=0,strict=True)
+ lot_id:int|None=Field(default=None,gt=0,strict=True)
+ quantity:int=Field(gt=0,le=10000000,strict=True)
+ note:str=Field(default='',max_length=1000)
+
+@router.post('/transfers')
+def transfer(body:TransferBody):
+ from .shipping import shipping_lock,reserve_waiting
+ actor=require_admin()['username']
+ source,target=body.warehouse_id,body.destination_id
+ require_warehouse(source)
+ require_warehouse(target)
+ if source==target:raise HTTPException(422,'移入仓库不能与移出仓库相同')
+ payload=body.model_dump(mode='json')
+ ticket=str(body.request_id)
+ with Session.begin() as db:
+  shipping_lock(db)
+  prior=db.scalar(select(Movement).where(Movement.request_id==ticket))
+  if prior:
+   if prior.actor!=actor or prior.detail.get('request')!=payload:
+    raise HTTPException(409,'该操作编号已使用，请核对移库日志')
+   return {'transfer_id':ticket,'replayed':True}
+  warehouses={}
+  for wid in sorted([source,target]):
+   db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':f'stock:{wid}:{body.product_id}'})
+   warehouses[wid]=db.get(Warehouse,wid)
+   if not warehouses[wid]:raise HTTPException(404,'仓库不存在')
+  product=db.get(Product,body.product_id,with_for_update=True)
+  if not product:raise HTTPException(404,'标品不存在')
+  if product.archived:raise HTTPException(409,'已归档标品不能移库')
+  outgoing,cost=allocate_out(db,body)
+  lots=[Lot(warehouse_id=target,product_id=product.id,source='transfer',reference=ticket,
+            quantity=a['quantity'],unit_cost=Decimal(a['unit_cost'])) for a in outgoing]
+  db.add_all(lots)
+  db.flush()
+  incoming=[]
+  for a,lot in zip(outgoing,lots):
+   a['destination_lot_id']=lot.id
+   incoming.append({'lot_id':lot.id,'source_lot_id':a['lot_id'],'quantity':lot.quantity,
+                    'unit_cost':a['unit_cost'],'before':0,'after':lot.quantity})
+  detail={'request':payload,'transfer_id':ticket,'source_name':warehouses[source].name,
+          'destination_name':warehouses[target].name,'product_code':product.code,'product_name':product.name}
+  for wid,kind,allocations in [(source,'out',outgoing),(target,'in',incoming)]:
+   db.add(Movement(request_id=ticket if kind=='out' else str(uuid4()),warehouse_id=wid,
+                   product_id=product.id,kind=kind,quantity=body.quantity,cost=cost,actor=actor,
+                   note=body.note,detail={**detail,'allocations':allocations}))
+  db.flush()
+  reserve_waiting(db,target,product.id)
+  return {'transfer_id':ticket,'replayed':False}
+
+def log_detail(m):
+ detail=m.detail
+ user=principal.get() or {}
+ if not detail.get('transfer_id') or user.get('is_admin'):return detail
+ other='destination_id' if m.kind=='out' else 'warehouse_id'
+ if detail['request'][other] in user.get('warehouse_ids',[]):return detail
+ # Keep the local audit trail visible without exposing another warehouse's batches.
+ hidden='destination_name' if m.kind=='out' else 'source_name'
+ return {**detail,hidden:'其他仓库','request':{k:v for k,v in detail['request'].items() if k not in (other,'lot_id')},
+         'allocations':[{k:v for k,v in a.items() if k not in ('destination_lot_id','source_lot_id')} for a in detail['allocations']]}
+
 @router.get('/logs')
 def logs(warehouse_id:int=Query(...,gt=0),product_id:int=Query(...,gt=0),lot_id:int|None=None,page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=100)):
  with Session() as db:
@@ -124,4 +196,4 @@ def logs(warehouse_id:int=Query(...,gt=0),product_id:int=Query(...,gt=0),lot_id:
   if lot_id is not None:cond.append(Movement.detail['allocations'].contains([{'lot_id':lot_id}]))
   total=db.scalar(select(func.count()).select_from(Movement).where(*cond))
   rows=list(db.scalars(select(Movement).where(*cond).order_by(Movement.id.desc()).offset((page-1)*page_size).limit(page_size)))
-  return {'total':total,'rows':[{k:getattr(m,k) for k in ['id','kind','quantity','cost','actor','note','detail','created_at']} for m in rows]}
+  return {'total':total,'rows':[{k:getattr(m,k) for k in ['id','kind','quantity','cost','actor','note','created_at']}|{'detail':log_detail(m)} for m in rows]}

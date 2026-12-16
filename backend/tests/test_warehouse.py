@@ -77,3 +77,60 @@ def test_permissions(monkeypatch):
  assert post('/movements',{'request_id':str(uuid4()),'warehouse_id':w,'product_id':p,'kind':'out','quantity':1}).status_code==403
  monkeypatch.setattr(auth,'resolve_session',lambda r:None)
  assert client.get('/api/warehouse/stock').status_code==401
+
+def transfer_case():
+ w,p=setup()
+ target=post('/warehouses',{'name':'英国仓','manager':'李四'}).json()['id']
+ receipt(w,p,10,'2');receipt(w,p,5,'5')
+ return {'warehouse_id':w,'destination_id':target,'product_id':p,'quantity':10,'request_id':str(uuid4()),'note':'调拨'}
+
+def test_transfer_fifo_cost_logs_and_replay():
+ body=transfer_case();w=body['warehouse_id'];target=body['destination_id']
+ with Session.begin() as db:
+  first=db.scalar(select(StockLot).where(StockLot.warehouse_id==w).order_by(StockLot.id))
+  first.locked=3;first.pending=8
+ with ThreadPoolExecutor(2) as pool:
+  results=list(pool.map(lambda _:post('/transfers',body).json(),range(2)))
+ assert sorted(r['replayed'] for r in results)==[False,True]
+ assert post('/transfers',{**body,'quantity':1}).status_code==409
+ src=stock(warehouse_id=w)['rows'][0]
+ assert (src['available'],src['locked'],src['pending'],float(src['value']))==(2,3,8,16)
+ dst=stock(warehouse_id=target,merge='false')['rows']
+ assert sorted((r['available'],float(r['unit_cost'])) for r in dst)==[(3,5),(7,2)]
+ for wid,kind in [(w,'out'),(target,'in')]:
+  row=client.get('/api/warehouse/logs',params={'warehouse_id':wid,'product_id':body['product_id']}).json()['rows'][0]
+  assert row['kind']==kind and row['note']=='调拨' and float(row['cost'])==29
+  assert row['detail']['transfer_id']==body['request_id'] and len(row['detail']['allocations'])==2
+
+def test_transfer_batch_permissions_and_validation(monkeypatch):
+ body=transfer_case();w=body['warehouse_id'];target=body['destination_id']
+ batch=next(r for r in stock(merge='false')['rows'] if r['available']==5)
+ body['lot_id']=batch['lot_id']
+ assert post('/transfers',body).status_code==409
+ assert post('/transfers',{**body,'destination_id':w}).status_code==422
+ assert stock(warehouse_id=target)['total']==0 and stock(warehouse_id=w)['summary']['available']==15
+ body['quantity']=4
+ user={'id':1,'username':'member','is_admin':False,'permissions':['warehouse.view','warehouse.operate'],'warehouse_ids':[w],'stores':['DemoStoreA'],'default_store':'DemoStoreA','current_store':'DemoStoreA'}
+ monkeypatch.setattr(auth,'resolve_session',lambda r:user)
+ assert post('/transfers',body).status_code==403
+ user['warehouse_ids'].append(target)
+ assert post('/transfers',body).status_code==200
+ assert float(stock(warehouse_id=target)['rows'][0]['value'])==20
+ user['warehouse_ids']=[w]
+ row=client.get('/api/warehouse/logs',params={'warehouse_id':w,'product_id':body['product_id'],'lot_id':batch['lot_id']}).json()['rows'][0]
+ assert row['detail']['destination_name']=='其他仓库' and 'destination_id' not in row['detail']['request']
+
+def test_transfer_rolls_back_both_warehouses_and_logs(monkeypatch):
+ from app import shipping
+ from fastapi import HTTPException
+ body=transfer_case()
+ def fail_reservation(db,wid,pid):
+  assert wid==body['destination_id']
+  assert db.scalar(select(func.count()).select_from(StockMovement))==4
+  raise HTTPException(409,'目标仓锁定失败')
+ monkeypatch.setattr(shipping,'reserve_waiting',fail_reservation)
+ assert post('/transfers',body).status_code==409
+ assert stock(warehouse_id=body['warehouse_id'])['summary']['available']==15
+ assert stock(warehouse_id=body['destination_id'])['total']==0
+ with Session() as db:
+  assert db.scalar(select(func.count()).select_from(StockMovement))==2
