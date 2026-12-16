@@ -11,7 +11,7 @@ import {ref,computed,onMounted,onUnmounted,watch,nextTick} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {Refresh,Search,Plus,Delete} from '@element-plus/icons-vue'
 import {api} from './session'
-const props=defineProps<{mode:string,profileId:string,profiles?:any[],campaign?:any,draftKey?:string}>()
+const props=defineProps<{mode:string,profileId:string,profiles?:any[],copyId?:string,copyGroupId?:string,extraGroupIds?:string[],campaign?:any,draftKey?:string}>()
 const emit=defineEmits(['close','created'])
 const initialDraft=ref('')
 const profiles=ref<any[]>(props.profiles||[])
@@ -19,7 +19,8 @@ const refreshingProfiles=ref(false),profileError=ref('')
 const profileOptions=computed(()=>{
  const unique=[...new Map(profiles.value.map(p=>[p.id,p])).values()]
  const site=(p:any)=>p.country==='GB'?'UK':p.country
- return orderedCountries(unique,site).map(p=>({id:p.id,label:adsProfileLabel(p)}))
+ const eligible=props.copyId&&targeting.value==='MANUAL'?unique.filter(p=>site(p)===originSite.value):unique
+ return orderedCountries(eligible,site).map(p=>({id:p.id,label:adsProfileLabel(p)}))
 })
 async function refreshProfiles(open:boolean){
  if(!open||refreshingProfiles.value||props.profiles?.length)return
@@ -35,7 +36,7 @@ async function refreshProfiles(open:boolean){
  }finally{refreshingProfiles.value=false}
 }
 const profile=ref(props.profileId),options=ref<any>({campaigns:[]}),advanced=ref<any>({portfolios:[],audiences:[],warnings:[]}),error=ref(''),busy=ref(false),optionsBusy=ref(false)
-const isCampaign=props.mode==='campaign',title=isCampaign?'创建广告活动':'创建广告组'
+const isCampaign=props.mode==='campaign',title=props.copyGroupId?'广告组复制为广告活动':props.copyId?'复制广告活动':isCampaign?'创建广告活动':'创建广告组'
 const campaignId=ref(props.campaign?.id||''),name=ref(''),defaultBid=ref<number|undefined>(),state=ref('ENABLED'),targeting=ref('AUTO')
 const campaign=ref<any>({name:'',dailyBudget:undefined,portfolioId:null,startDate:'',endDate:null,biddingStrategy:'LEGACY_FOR_SALES',site:'ALL',offAmazonStrategy:'MAXIMIZE_REACH',placementTop:0,placementRest:0,placementProduct:0,placementBusiness:0,audiences:[],note:''})
 const auto=ref<any[]>([{type:'QUERY_HIGH_REL_MATCHES',label:'紧密匹配',enabled:true,bid:undefined},{type:'QUERY_BROAD_REL_MATCHES',label:'宽泛匹配',enabled:true,bid:undefined},{type:'ASIN_SUBSTITUTE_RELATED',label:'同类商品',enabled:true,bid:undefined},{type:'ASIN_ACCESSORY_RELATED',label:'关联商品',enabled:true,bid:undefined}])
@@ -55,7 +56,8 @@ async function revealResult(){
  const heading=resultHeading.value
  if(!result.value||previewOpen.value||!heading?.getClientRects().length)return
  heading.focus({preventScroll:true})
- heading.scrollIntoView({block:'start',behavior:'instant'})
+ // Keep the workspace tabs and page header above the result visible.
+ heading.closest('main.main')?.scrollTo({top:0,left:0,behavior:'instant'})
 }
 watch(()=>!!result.value,shown=>{if(shown&&!previewOpen.value)void revealResult()},{flush:'post'})
 const activeProfile=computed(()=>profiles.value.find(p=>p.id===profile.value)),currency=computed(()=>activeProfile.value?.currency||options.value.currency||'EUR')
@@ -75,7 +77,9 @@ async function loadOptions(){optionsBusy.value=true;try{options.value=await api(
 async function loadAdvanced(){optionsBusy.value=true;try{advanced.value=await api('/advertising/create/advanced-options?profile_id='+profile.value)}catch(e){error.value=(e as Error).message}finally{optionsBusy.value=false}}
 function selectCampaign(){if(!isCampaign&&parent.value?.targeting){targeting.value=parent.value.targeting;clearSuggestions()}}
 function clearSuggestions(){suggestions.value={};keywordSuggestions.value={};cachedContext='';scheduleSuggestions()}
-async function changeProfile(){profileError.value='';selected.value=[];campaignId.value='';campaign.value.portfolioId=null;campaign.value.audiences=[];advanced.value={portfolios:[],audiences:[],warnings:[]};clearSuggestions();await loadOptions()}
+async function changeProfile(){
+ if(props.copyId){await switchCopyProfile();return}
+ profileError.value='';selected.value=[];campaignId.value='';campaign.value.portfolioId=null;campaign.value.audiences=[];advanced.value={portfolios:[],audiences:[],warnings:[]};clearSuggestions();await loadOptions()}
 function changeSite(){if(campaign.value.site==='AMAZON_BUSINESS'){campaign.value.audiences=[];campaign.value.placementBusiness=0}}
 function audienceChange(id:string){campaign.value.audiences=id?[{shopperCohortType:'AUDIENCE_SEGMENT',percentage:0,audienceSegments:[{audienceId:id}]}]:[]}
 function addProduct(row:any){if(selectedSkus.value.has(row.sku))return;if(selected.value.length>=100){ElMessage.warning('一次最多选择100个商品');return}selected.value.push({...row});clearSuggestions()}
@@ -136,8 +140,100 @@ async function refreshSuggestions(quiet=false){
 }
 function scheduleSuggestions(){clearTimeout(suggestionTimer);suggestionSeq++;suggestBusy.value=false;suggestionTimer=setTimeout(()=>refreshSuggestions(true),400)}
 watch(()=>[suggestionContext(),JSON.stringify(keywords.value.map(keywordKey))],scheduleSuggestions)
-function payload(){return {profile_id:profile.value,mode:props.mode,campaign_id:isCampaign?'':campaignId.value,campaign:isCampaign?{...campaign.value,portfolioId:campaign.value.portfolioId||null,endDate:campaign.value.endDate||null}:{},name:name.value,default_bid:defaultBid.value,state:state.value,targeting:targeting.value,products:selected.value.map(p=>({sku:p.sku,asin:p.asin||''})),auto_targets:targeting.value==='AUTO'?auto.value.map(({type,enabled,bid})=>({type,enabled,bid:bid??null})):[],keywords:targeting.value==='MANUAL'?keywords.value:[],targets:targeting.value==='MANUAL'?targets.value:[],negative_keywords:negativeKeywords.value,negative_asins:negativeAsins.value}}
-async function showPreview(){error.value='';const invalid=keywords.value.find(k=>keywordError(k.text));if(invalid){error.value=invalid.text+'：'+keywordError(invalid.text);return}if(!name.value.trim()||!defaultBid.value||!selected.value.length||(!isCampaign&&!campaignId.value)){error.value='请填写广告组名称、默认竞价，并选择商品及所属活动';return}if(isCampaign&&(!campaign.value.name.trim()||!campaign.value.dailyBudget)){error.value='请填写广告活动名称和每日预算';return}if([keywordText.value,targetText.value,negativeText.value,negativeAsinText.value,paste.value].some(s=>s.trim())){error.value='仍有未添加的输入内容，请点击对应“添加”按钮或清空后再预览';return}busy.value=true;try{preview.value=await api('/advertising/create/preview',payload());previewOpen.value=true}catch(e){error.value=(e as Error).message}finally{busy.value=false}}
+const originSite=ref(''),previousStore=ref(''),copyNotice=ref(''),copyReady=ref(!props.copyId)
+const groupIndex=ref(0),groups=ref<any[]>([]),groupPaused=ref(false)
+function currentGroup(){return {name:name.value,default_bid:defaultBid.value,paused:groupPaused.value,products:selected.value.map(p=>({sku:p.sku,asin:p.asin||''})),auto_targets:targeting.value==='AUTO'?auto.value.map(({type,enabled,bid})=>({type,enabled,bid:bid??null})):[],keywords:targeting.value==='MANUAL'?keywords.value:[],targets:targeting.value==='MANUAL'?targets.value:[],negative_keywords:negativeKeywords.value,negative_asins:negativeAsins.value}}
+function allGroups(){return groups.value.map((g,i)=>i===groupIndex.value?currentGroup():g)}
+function payload(){
+ const [first,...others]=props.copyId?allGroups():[currentGroup()]
+ return {profile_id:profile.value,mode:props.mode,campaign_id:isCampaign?'':campaignId.value,
+  campaign:isCampaign?{...campaign.value,portfolioId:campaign.value.portfolioId||null,endDate:campaign.value.endDate||null}:{},
+  ...first,state:state.value,targeting:targeting.value,
+  ...(props.copyId?{copy_source:copyRequest(),extra_groups:others}:{})}
+}
+function showGroup(index:number){
+ const g=groups.value[index]
+ groupIndex.value=index
+ name.value=g.name;defaultBid.value=g.default_bid;groupPaused.value=g.paused
+ selected.value=g.products;keywords.value=g.keywords;targets.value=g.targets
+ negativeKeywords.value=g.negative_keywords;negativeAsins.value=g.negative_asins
+ manualType.value=g.targets.length&&!g.keywords.length?'products':'keywords'
+ auto.value=auto.value.map(t=>({...t,...g.auto_targets.find((a:any)=>a.type===t.type)}))
+ chosenKeywords.value=[];unresolved.value=[];clearSuggestions()
+}
+function changeGroup(index:number){
+ if([keywordText,targetText,negativeText,negativeAsinText,paste].some(v=>v.value.trim())){
+  ElMessage.warning('请先添加或清空尚未添加的内容');return
+ }
+ groups.value=allGroups()
+ showGroup(index)
+}
+async function removeGroup(){
+ const index=groupIndex.value
+ if(groups.value.length<=1)return
+ try{await ElMessageBox.confirm('仅从副本中移除广告组“'+name.value+'”及其内容，原广告组不受影响。','移除广告组',{type:'warning'})}catch{return}
+ groups.value=allGroups().filter((_,i)=>i!==index)
+ for(const v of [keywordText,targetText,negativeText,negativeAsinText,paste])v.value=''
+ showGroup(Math.min(index,groups.value.length-1))
+}
+function copySource(){
+ return {profile_id:props.profileId,campaign_id:props.copyId!,...(props.copyGroupId?{adgroup_id:props.copyGroupId}:{})}
+}
+function copyRequest(){
+ return props.extraGroupIds?.length?{...copySource(),extra_adgroup_ids:props.extraGroupIds}:copySource()
+}
+async function loadCopy(){
+ const source=activeProfile.value
+ originSite.value=source.country==='GB'?'UK':source.country
+ previousStore.value=source.account
+ const d=props.extraGroupIds?.length?await api('/advertising/create/copy-groups',copyRequest()):await api('/advertising/create/copy?'+new URLSearchParams(copySource()))
+ targeting.value=d.targeting;state.value='PAUSED'
+ campaign.value=d.campaign;groups.value=d.groups
+ copyNotice.value=d.warnings.join('。')
+ showGroup(0)
+ if(d.campaign.portfolioId||d.campaign.audiences?.length)await loadAdvanced()
+ copyReady.value=true
+}
+async function switchCopyProfile(){
+ preview.value=null
+ const dest=activeProfile.value
+ const changed=previousStore.value!==dest.account
+ previousStore.value=dest.account
+ profileError.value='';error.value='';busy.value=true
+ const snapshots=allGroups()
+ groups.value=snapshots.map(g=>({...g,products:[],targets:changed?[]:g.targets,negative_asins:changed?[]:g.negative_asins}))
+ paste.value='';targetText.value='';negativeAsinText.value='';q.value='';page.value=1;rows.value=[]
+ campaign.value.portfolioId=null;campaign.value.audiences=[];advanced.value={portfolios:[],audiences:[],warnings:[]}
+ showGroup(groupIndex.value)
+ try{
+  await loadOptions()
+  if(campaign.value.endDate&&campaign.value.endDate<campaign.value.startDate)campaign.value.endDate=null
+  if(changed){ElMessage.warning('已切换店铺，所有组的推广商品、商品投放和否定 ASIN 已清空');return}
+  const skus=[...new Set(snapshots.flatMap(g=>g.products.map((p:any)=>p.sku)))]
+  const matches=new Map()
+  for(let i=0;i<skus.length;i+=100){
+   const r=await api('/advertising/create/products/resolve',{profile_id:dest.id,kind:'sku',values:skus.slice(i,i+100)})
+   for(const p of r.rows)if(!p.unverified&&p.asin)matches.set(p.sku,p)
+  }
+  let missing=0
+  groups.value.forEach((g,i)=>{
+   for(const p of snapshots[i].products){
+    const found=matches.get(p.sku)
+    if(found&&found.asin===p.asin)g.products.push({sku:p.sku,asin:p.asin})
+    else missing++
+   }
+  })
+  showGroup(groupIndex.value)
+  if(missing)ElMessage.warning(missing+' 个商品未匹配目标站点，请重新选择')
+ }catch(e){error.value=(e as Error).message}finally{busy.value=false}
+}
+async function showPreview(){
+ if(busy.value||!copyReady.value)return
+ if(props.copyId){
+  const bad=allGroups().findIndex(g=>!g.products.length||!g.name.trim()||!g.default_bid||(targeting.value==='MANUAL'?!g.keywords.length&&!g.targets.length:!g.auto_targets.some((t:any)=>t.enabled)))
+  if(bad>=0){error.value='请补全第 '+(bad+1)+' 个广告组的名称、商品、竞价和投放';return}
+ }
+ error.value='';const invalid=keywords.value.find(k=>keywordError(k.text));if(invalid){error.value=invalid.text+'：'+keywordError(invalid.text);return}if(!name.value.trim()||!defaultBid.value||!selected.value.length||(!isCampaign&&!campaignId.value)){error.value='请填写广告组名称、默认竞价，并选择商品及所属活动';return}if(isCampaign&&(!campaign.value.name.trim()||!campaign.value.dailyBudget)){error.value='请填写广告活动名称和每日预算';return}if([keywordText.value,targetText.value,negativeText.value,negativeAsinText.value,paste.value].some(s=>s.trim())){error.value='仍有未添加的输入内容，请点击对应“添加”按钮或清空后再预览';return}busy.value=true;try{preview.value=await api('/advertising/create/preview',payload());previewOpen.value=true}catch(e){error.value=(e as Error).message}finally{busy.value=false}}
 async function pollResult(){const id=result.value?.id;if(!id)return;try{const r=await api('/advertising/create/status/'+id);if(!alive)return;result.value=r;if(r.status==='preview'){if(poll)clearInterval(poll);localStorage.removeItem(taskKey());result.value=null;error.value='该预览尚未提交或已过期，请重新预览后确认';return}if(r.status!=='sending'){if(poll)clearInterval(poll);localStorage.removeItem(taskKey());if(r.status==='succeeded'){ElMessage.success('创建完成');emit('created')}}}catch(e){error.value='创建结果暂时无法读取，后台仍可能在处理。'+(e as Error).message}}
 function watchResult(){if(poll)clearInterval(poll);poll=setInterval(pollResult,2500);pollResult()}
 async function confirm(){if(!preview.value||busy.value)return;busy.value=true;error.value='';const id=preview.value.id;localStorage.setItem(taskKey(),id);try{result.value=await api('/advertising/create/confirm',{id});previewOpen.value=false;watchResult()}catch(e){previewOpen.value=false;result.value={id,status:'sending'};error.value='正在核对提交结果：'+(e as Error).message;watchResult()}finally{busy.value=false}}
@@ -146,7 +242,11 @@ async function canLeave(){if(busy.value){ElMessage.warning('正在处理，请�
 async function close(){if(await canLeave())emit('close')}
 defineExpose({canLeave})
 function accountChanged(){void refreshProfiles(true)}
-onMounted(async()=>{window.addEventListener('erp:ads-accounts-changed',accountChanged);await refreshProfiles(true);if(!alive||!activeProfile.value)return;await loadOptions();initialDraft.value=draftSnapshot();const id=localStorage.getItem(taskKey());if(id){result.value={id,status:'sending'};watchResult()}})
+onMounted(async()=>{window.addEventListener('erp:ads-accounts-changed',accountChanged);await refreshProfiles(true);if(!alive||!activeProfile.value)return;await loadOptions()
+ if(props.copyId){
+  try{await loadCopy()}catch(e){error.value=(e as Error).message;return}
+ }
+ initialDraft.value=draftSnapshot();const id=localStorage.getItem(taskKey());if(id){result.value={id,status:'sending'};watchResult()}})
 onUnmounted(()=>{window.removeEventListener('erp:ads-accounts-changed',accountChanged);alive=false;request++;suggestionSeq++;clearTimeout(suggestionTimer);if(poll)clearInterval(poll)})
 </script>
 <template>
@@ -161,10 +261,15 @@ onUnmounted(()=>{window.removeEventListener('erp:ads-accounts-changed',accountCh
   <ul><li v-for="(step,i) in result.steps" :key="i">✓ {{step.label}}</li></ul>
   <el-button :icon="Refresh" @click="pollResult">刷新结果</el-button><el-button type="primary" @click="emit('close')">返回广告列表</el-button>
  </section>
- <template v-else>
+ <template v-else-if="copyReady">
  <el-form label-position="top" :disabled="busy">
+ <template v-if="copyId">
+  <el-alert v-if="copyGroupId" type="info" :closable="false" title="将所选广告组复制到同一个新活动。新活动限原店铺、原站点及原广告账户，默认暂停，不继承策略和报表。"/>
+  <el-alert v-else type="info" :closable="false" :title="(targeting==='MANUAL'?'手动广告限同站点':'自动广告可跨站点')+'，切换店铺会清空所有组的推广商品、商品投放及否定 ASIN。预算与竞价不换汇，请核对目标币种。使用已同步数据，副本不继承策略和报表。'"/>
+  <el-alert v-if="copyNotice" type="warning" :closable="false" :title="copyNotice"/>
+ </template>
  <section class="create-card"><h3>设置</h3><div class="settings-grid">
-  <el-form-item label="店铺 / 国家" required><el-select v-model="profile" aria-label="店铺 / 国家" placeholder="请选择店铺 / 国家" :loading="refreshingProfiles" @visible-change="refreshProfiles" @change="changeProfile"><el-option v-for="p in profileOptions" :key="p.id" :value="p.id" :label="p.label"/></el-select></el-form-item>
+  <el-form-item label="店铺 / 国家" required><el-select v-model="profile" :disabled="!!copyGroupId||(!!copyId&&productsBusy)" aria-label="店铺 / 国家" placeholder="请选择店铺 / 国家" :loading="refreshingProfiles" @visible-change="refreshProfiles" @change="changeProfile"><el-option v-for="p in profileOptions" :key="p.id" :value="p.id" :label="p.label"/></el-select></el-form-item>
   <el-form-item v-if="!isCampaign" label="所属广告活动" required><el-select v-model="campaignId" filterable placeholder="请选择广告活动" @change="selectCampaign"><el-option v-for="c in options.campaigns" :key="c.id" :value="c.id" :label="c.name+' · '+(c.targeting==='AUTO'?'自动':'手动')"/></el-select></el-form-item>
   <template v-if="isCampaign">
    <el-form-item label="广告活动名称" required><el-input v-model="campaign.name" maxlength="128" show-word-limit placeholder="请输入广告活动名称"/></el-form-item>
@@ -174,21 +279,28 @@ onUnmounted(()=>{window.removeEventListener('erp:ads-accounts-changed',accountCh
    <el-form-item label="结束日期"><el-date-picker v-model="campaign.endDate" type="date" value-format="YYYY-MM-DD" placeholder="无结束日期"/></el-form-item>
    <el-form-item class="wide-field" label="备注"><el-input v-model="campaign.note" type="textarea" :rows="2" maxlength="500" show-word-limit placeholder="备注仅保存在本地"/></el-form-item>
   </template>
-  <el-form-item label="创建完成后的状态"><el-radio-group v-model="state"><el-radio value="ENABLED">开启</el-radio><el-radio value="PAUSED">暂停</el-radio></el-radio-group></el-form-item>
+  <el-form-item :label="copyId?'创建完成后的活动状态':'创建完成后的状态'"><el-radio-group v-model="state"><el-radio value="ENABLED">开启</el-radio><el-radio value="PAUSED">暂停</el-radio></el-radio-group></el-form-item>
  </div><p v-if="!isCampaign&&parent?.state==='PAUSED'" class="hint">所属活动当前暂停，创建广告组不会自动开启该活动。</p>
  <p v-for="w in advanced.warnings" :key="w" class="warning">{{w}}</p></section>
  <template v-if="isCampaign">
  <section class="create-card"><h3>站点与投放方式</h3>
   <el-form-item label="展示站点"><el-radio-group v-model="campaign.site" @change="changeSite"><el-radio value="ALL">亚马逊及其他网站</el-radio><el-radio value="AMAZON_BUSINESS">亚马逊企业购</el-radio></el-radio-group></el-form-item>
   <el-form-item v-if="campaign.site==='ALL'" label="站外投放设置"><el-radio-group v-model="campaign.offAmazonStrategy"><el-radio value="MAXIMIZE_REACH">扩大受众触达</el-radio><el-radio value="MINIMIZE_SPEND">限制在亚马逊站外的花费</el-radio></el-radio-group></el-form-item>
-  <el-form-item label="定向策略" required><el-radio-group v-model="targeting"><el-radio-button value="AUTO">自动投放</el-radio-button><el-radio-button value="MANUAL">手动投放</el-radio-button></el-radio-group></el-form-item>
+  <el-form-item label="定向策略" required><el-radio-group v-model="targeting" :disabled="!!copyId"><el-radio-button value="AUTO">自动投放</el-radio-button><el-radio-button value="MANUAL">手动投放</el-radio-button></el-radio-group></el-form-item>
  </section>
  <section class="create-card"><h3>竞价策略</h3>
   <el-radio-group v-model="campaign.biddingStrategy" class="strategies" @change="clearSuggestions"><el-radio v-for="(label,key) in strategyLabels" :key="key" :value="key">{{label}}</el-radio></el-radio-group>
   <h4>根据广告位调整竞价</h4><div class="settings-grid"><el-form-item v-for="[key,label] in placements.filter(([k])=>campaign.site==='ALL'||k!=='placementBusiness')" :key="key" :label="label"><el-input-number v-model="campaign[key]" :min="0" :max="900" :precision="0" :step="10" controls-position="right"/> %</el-form-item></div>
   <el-form-item v-if="campaign.site==='ALL'" label="受众加价"><div class="inline-field"><el-select :model-value="campaign.audiences[0]?.audienceSegments[0]?.audienceId||''" clearable filterable placeholder="不对受众提价" @change="audienceChange"><el-option v-for="a in advanced.audiences" :key="a.audienceId" :value="a.audienceId" :label="a.audienceResolved||a.audienceId"/></el-select><el-button :icon="Refresh" :loading="optionsBusy" @click="loadAdvanced">获取受众</el-button><template v-if="campaign.audiences.length"><el-input-number v-model="campaign.audiences[0].percentage" :min="0" :max="900" :precision="0"/> %</template></div></el-form-item>
  </section></template>
- <section class="create-card"><h3>广告组设置</h3><div class="settings-grid"><el-form-item label="广告组名称" required><el-input v-model="name" maxlength="255" show-word-limit placeholder="请输入广告组名称"/></el-form-item></div></section>
+ <section class="create-card"><h3>广告组设置</h3>
+ <div v-if="copyId" class="inline-field">
+  <el-select v-if="groups.length>1" aria-label="切换广告组" :model-value="groupIndex" :disabled="productsBusy" @change="changeGroup">
+   <el-option v-for="(g,i) in groups" :key="i" :value="i" :label="(i+1)+' / '+groups.length+' · '+(i===groupIndex?name:g.name)"/>
+  </el-select>
+  <el-checkbox v-model="groupPaused">活动开启后仍暂停本组</el-checkbox>
+  <el-button v-if="groups.length>1" link type="danger" :disabled="productsBusy" @click="removeGroup">从副本移除此组</el-button>
+ </div><div class="settings-grid"><el-form-item label="广告组名称" required><el-input v-model="name" maxlength="255" show-word-limit placeholder="请输入广告组名称"/></el-form-item></div></section>
  <section class="create-card"><h3>添加需投放广告的商品 <span class="hint">已选择 {{selected.length}} / 100</span></h3>
   <p class="hint">从此店铺已同步的商品与广告资料选择，或批量输入 SKU。商品是否可投放以亚马逊创建结果为准。</p>
   <div class="product-columns"><div>
@@ -223,9 +335,11 @@ onUnmounted(()=>{window.removeEventListener('erp:ads-accounts-changed',accountCh
  <template v-if="preview"><el-alert title="确认后将提交亚马逊。配置期间保持暂停，完成后按所选状态开启；若提交中断，请核对已完成的步骤。" type="info" :closable="false"/>
  <el-descriptions :column="2" border class="preview-summary"><el-descriptions-item label="店铺 / 国家">{{adsProfileLabel(activeProfile)}}</el-descriptions-item><el-descriptions-item label="投放">{{preview.plan.targeting==='AUTO'?'自动':'手动'}}</el-descriptions-item><el-descriptions-item label="广告活动">{{preview.plan.campaign.name||preview.parent?.name}}</el-descriptions-item><el-descriptions-item label="广告组">{{preview.plan.name}}</el-descriptions-item><el-descriptions-item label="默认竞价">{{money(preview.plan.default_bid)}}</el-descriptions-item><el-descriptions-item label="完成后状态">{{preview.plan.state==='ENABLED'?'开启':'暂停'}}</el-descriptions-item></el-descriptions>
  <template v-if="isCampaign"><h4>活动设置</h4><dl class="preview-details"><template v-for="(value,key) in Object.fromEntries(Object.entries(preview.plan.campaign).filter(([k])=>!k.endsWith('Id')))" :key="key"><dt>{{({name:'活动名称',dailyBudget:'每日预算',portfolioId:'广告组合ID',startDate:'开始日期',endDate:'结束日期',biddingStrategy:'竞价策略',site:'展示站点',offAmazonStrategy:'站外设置',placementTop:'首页加价 %',placementRest:'其余位置加价 %',placementProduct:'商品页加价 %',placementBusiness:'企业购加价 %',audiences:'受众加价',note:'备注'} as any)[key]||key}}</dt><dd>{{strategyLabels[String(value)]||({ALL:'亚马逊及其他网站',AMAZON_BUSINESS:'亚马逊企业购',MAXIMIZE_REACH:'扩大受众触达',MINIMIZE_SPEND:'限制站外花费'} as any)[String(value)]||(value===null?'未设置':Array.isArray(value)?(value.length?JSON.stringify(adDisplayData(value)):'无'):value)}}</dd></template></dl></template>
- <h4>商品（{{preview.plan.products.length}}）</h4><div class="preview-items"><div v-for="p in preview.plan.products" :key="p.sku">{{p.sku}} · {{p.asin||'ASIN未核实'}}</div></div>
- <h4>投放</h4><div class="preview-items"><div v-for="t in preview.plan.auto_targets" :key="t.type">{{auto.find(a=>a.type===t.type)?.label}} · {{t.enabled?'开启':'暂停'}} · {{money(t.bid??preview.plan.default_bid)}}</div><div v-for="k in preview.plan.keywords" :key="k.text+k.match">{{k.text}} · {{matchLabels[k.match]}} · {{money(k.bid??preview.plan.default_bid)}}</div><div v-for="t in preview.plan.targets" :key="t.asin">{{t.asin}} · {{money(t.bid??preview.plan.default_bid)}}</div></div>
- <h4>否定关键词 {{preview.plan.negative_keywords.length}} · 否定商品 {{preview.plan.negative_asins.length}}</h4><div class="preview-items"><div v-for="k in preview.plan.negative_keywords" :key="k.text+k.match">{{k.text}} · {{matchLabels[k.match]}}</div><div v-for="a in preview.plan.negative_asins" :key="a">{{a}}</div></div></template>
+ <template v-for="(group,i) in [preview.plan,...(preview.plan.extra_groups||[])]" :key="i">
+ <h4 v-if="copyId">广告组 {{i+1}} · {{group.name}} · 默认竞价 {{money(group.default_bid)}} {{group.paused?'· 组暂停':'· 组开启'}}</h4>
+ <h4>商品（{{group.products.length}}）</h4><div class="preview-items"><div v-for="p in group.products" :key="p.sku">{{p.sku}} · {{p.asin||'ASIN未核实'}}</div></div>
+ <h4>投放</h4><div class="preview-items"><div v-for="t in group.auto_targets" :key="t.type">{{auto.find(a=>a.type===t.type)?.label}} · {{t.enabled?'开启':'暂停'}} · {{money(t.bid??group.default_bid)}}</div><div v-for="k in group.keywords" :key="k.text+k.match">{{k.text}} · {{matchLabels[k.match]}} · {{money(k.bid??group.default_bid)}}</div><div v-for="t in group.targets" :key="t.asin">{{t.asin}} · {{money(t.bid??group.default_bid)}}</div></div>
+ <h4>否定关键词 {{group.negative_keywords.length}} · 否定商品 {{group.negative_asins.length}}</h4><div class="preview-items"><div v-for="k in group.negative_keywords" :key="k.text+k.match">{{k.text}} · {{matchLabels[k.match]}}</div><div v-for="a in group.negative_asins" :key="a">{{a}}</div></div></template></template>
  <template #footer><el-button :disabled="busy" @click="previewOpen=false">返回修改</el-button><el-button type="primary" :loading="busy" @click="confirm">确认创建</el-button></template>
  </el-dialog>
 </div>

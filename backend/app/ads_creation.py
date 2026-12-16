@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from .advertising import router, profile_checked, IDS
 from .ads_client import Client, AdsError, AdsUnknown
+from .ads_campaign_copy import copy_draft, source_campaign, source_groups, check_destination
 from .ads_controls import PLACEMENTS, campaign_payload, validate_campaign, save_note
 from .ads_keyword_validation import validate_keyword
 from .ads_workspace import remote_one, enrich, bulk_permission
@@ -33,22 +34,49 @@ class Keyword(Strict):
 class ProductTarget(Strict):
     asin: str = Field(pattern=r'^[A-Z0-9]{10}$')
     bid: float | None = Field(default=None, gt=0, le=10000)
-class Creation(Strict):
+class CopySource(Strict):
     profile_id: str
-    mode: Literal['campaign','adgroup','ad']
-    adgroup_id: str = ''
-    campaign_id: str = ''
-    campaign: dict = Field(default_factory=dict)
+    campaign_id: str
+    adgroup_id: str | None = Field(default=None, min_length=1)
+    extra_adgroup_ids: list[str] = Field(default_factory=list)
+
+class GroupDraft(Strict):
     name: str = Field(default='广告商品',min_length=1, max_length=255)
     default_bid: float = Field(default=1,gt=0, le=10000)
-    state: Literal['ENABLED','PAUSED'] = 'ENABLED'
-    targeting: Literal['AUTO','MANUAL'] = 'AUTO'
+    paused: bool = False
     products: list[Product] = Field(min_length=1, max_length=100)
     auto_targets: list[AutoTarget] = Field(default_factory=list, max_length=4)
     keywords: list[Keyword] = Field(default_factory=list, max_length=1000)
     targets: list[ProductTarget] = Field(default_factory=list, max_length=1000)
     negative_keywords: list[Keyword] = Field(default_factory=list, max_length=1000)
     negative_asins: list[str] = Field(default_factory=list, max_length=1000)
+
+class Creation(GroupDraft):
+    state: Literal['ENABLED','PAUSED'] = 'ENABLED'
+    profile_id: str
+    mode: Literal['campaign','adgroup','ad']
+    adgroup_id: str = ''
+    campaign_id: str = ''
+    campaign: dict = Field(default_factory=dict)
+    targeting: Literal['AUTO','MANUAL'] = 'AUTO'
+    copy_source: CopySource | None = None
+    extra_groups: list[GroupDraft] = Field(default_factory=list)
+
+@router.get('/create/copy')
+def campaign_copy(profile_id:str,campaign_id:str,adgroup_id:str|None=None,actor=Depends(require_admin)):
+    bulk_permission(actor,'campaign','operate')
+    with Session() as db:
+        return copy_draft(db,profile_checked(db,profile_id),campaign_id,adgroup_id)
+
+@router.post('/create/copy-groups')
+def campaign_group_copy(body:CopySource,actor=Depends(require_admin)):
+    bulk_permission(actor,'campaign','operate')
+    if not body.adgroup_id:
+        raise HTTPException(422,'请选择广告组')
+    with Session() as db:
+        return copy_draft(db,profile_checked(db,body.profile_id),body.campaign_id,
+                          body.adgroup_id,body.extra_adgroup_ids)
+
 
 def option_created_at(entity, local_dates):
     value=(entity.data.get('extendedData') or {}).get('creationDateTime')
@@ -158,6 +186,10 @@ def resolve_products(body:ResolveProducts):
 
 def normalized(body,p,c):
     plan=body.model_dump();plan['name']=body.name.strip()
+    # Keep the existing preview fingerprint for non-copy creation requests.
+    if not body.copy_source:
+        for key in ('copy_source','extra_groups','paused'):
+            plan.pop(key)
     if not plan['name']:raise HTTPException(422,'请填写广告组名称')
     for row in plan['products']:
         row['sku']=row['sku'].strip();row['asin']=row['asin'].strip().upper()
@@ -202,7 +234,11 @@ def normalized(body,p,c):
         if not parent or parent.get('state')=='ARCHIVED':raise HTTPException(409,'活动已归档或不存在')
         if parent.get('targetingType')!=body.targeting:raise HTTPException(409,'投放类型须与所属广告活动一致，请重新选择活动')
         if parent.get('endDate') and parent['endDate']<today:raise HTTPException(409,'所属活动已结束，请先调整结束日期')
-    if body.targeting=='AUTO':
+    validate_targets(body,plan,body.targeting)
+    return plan,parent
+
+def validate_targets(body,plan,targeting):
+    if targeting=='AUTO':
         if {x.type for x in body.auto_targets}!=set(AUTO) or len(body.auto_targets)!=4 or not any(x.enabled for x in body.auto_targets):raise HTTPException(422,'自动投放需设置四类定向并至少开启一类')
         if body.keywords or body.targets:raise HTTPException(422,'自动活动不能添加手动投放')
     elif not body.keywords and not body.targets:raise HTTPException(422,'请添加关键词或商品投放')
@@ -217,16 +253,51 @@ def normalized(body,p,c):
             seen.add(key)
     if len({t['asin'] for t in plan['targets']})!=len(plan['targets']):raise HTTPException(422,'商品投放重复')
     if any(not re.fullmatch('[A-Z0-9]{10}',a) for a in body.negative_asins) or len(set(body.negative_asins))!=len(body.negative_asins):raise HTTPException(422,'否定ASIN无效或重复')
-    return plan,parent
+
 
 @router.post('/create/preview')
 def preview_creation(body:Creation,actor=Depends(require_admin)):
-    for item in body.keywords:validate_keyword(item.text)
-    with Session() as db:p=profile_checked(db,body.profile_id)
+    if (body.extra_groups or body.paused) and not body.copy_source:
+        raise HTTPException(422,'仅复制广告活动时允许附加广告组')
+    with Session() as db:
+        p=profile_checked(db,body.profile_id)
+        if body.copy_source:
+            origin=profile_checked(db,body.copy_source.profile_id)
+            source=source_campaign(db,origin,body.copy_source.campaign_id)
+            if body.copy_source.extra_adgroup_ids and not body.copy_source.adgroup_id:
+                raise HTTPException(422,'缺少首个广告组')
+            if body.copy_source.adgroup_id:
+                if origin.id != p.id:
+                    raise HTTPException(422,'广告组只能复制到原店铺、原站点的同一广告账户')
+                if len(body.extra_groups)>len(body.copy_source.extra_adgroup_ids):
+                    raise HTTPException(422,'复制的广告组数量超过所选数量')
+                source_groups(db,origin,source,[body.copy_source.adgroup_id,*body.copy_source.extra_adgroup_ids])
+            check_destination(source,origin,p)
+            if body.mode!='campaign' or body.targeting!=source.data['targetingType']:
+                raise HTTPException(422,'复制活动不能更改投放方式')
+            valid={r['sku']:r.get('asin') for r in product_rows(db,p)}
+            names=set()
+            for g in [body,*body.extra_groups]:
+                if not g.name.strip() or g.name.strip().casefold() in names:
+                    raise HTTPException(422,'请核对广告组名称，不能重复或留空')
+                names.add(g.name.strip().casefold())
+                for product in g.products:
+                    product.sku=product.sku.strip()
+                    product.asin=product.asin.strip().upper()
+                    if not product.sku or product.sku not in valid or (product.asin and (
+                            not re.fullmatch('[A-Z0-9]{10}',product.asin) or valid[product.sku]!=product.asin)):
+                        raise HTTPException(422,f'{g.name} 的商品 {product.sku} 与目标账户不符，请重新选择')
+    for g in [body,*body.extra_groups]:
+        for item in g.keywords:validate_keyword(item.text)
     c=Client(body.profile_id)
     try:plan,parent=normalized(body,p,c)
     except AdsError as e:raise HTTPException(502,str(e)) from None
     finally:c.close()
+    for group,entry in zip(body.extra_groups,plan.get('extra_groups',[])):
+        entry['name']=group.name.strip()
+        if len({r.sku for r in group.products})!=len(group.products):
+            raise HTTPException(422,'同一广告组中不能重复添加商品')
+        validate_targets(group,entry,body.targeting)
     digest=hashlib.sha256(json.dumps(plan,sort_keys=True).encode()).hexdigest()
     with Session.begin() as db:
         db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:k))'),{'k':'ads-create:'+body.profile_id+actor['username']})
@@ -235,7 +306,7 @@ def preview_creation(body:Creation,actor=Depends(require_admin)):
             if old.before.get('digest')==digest:
                 if old.status=='preview':return {'id':old.id,'plan':plan,'parent':parent,'currency':p.currency}
                 raise HTTPException(409,'相同创建请求已提交，请先查看创建结果或同步核对')
-        a=AdsChange(id=str(uuid.uuid4()),profile_id=p.id,kind='create_'+body.mode,entity_id='',campaign_id=body.campaign_id or None,actor=actor['username'],status='preview',before={'_name':body.campaign.get('name') or body.name,'plan':plan,'parent':parent,'digest':digest,'steps':[]},changes={'创建类型':{'campaign':'广告活动及首个广告组','adgroup':'广告组','ad':'广告商品'}[body.mode],'广告组':body.name,'商品数量':len(body.products),'投放类型':body.targeting,'完成后状态':body.state});db.add(a)
+        a=AdsChange(id=str(uuid.uuid4()),profile_id=p.id,kind='create_'+body.mode,entity_id='',campaign_id=body.campaign_id or None,actor=actor['username'],status='preview',before={'_name':body.campaign.get('name') or body.name,'plan':plan,'parent':parent,'digest':digest,'steps':[]},changes={'创建类型':{'campaign':'复制广告活动' if body.copy_source else '广告活动及首个广告组','adgroup':'广告组','ad':'广告商品'}[body.mode],'广告组':body.name,'商品数量':len(body.products)+sum(len(g.products) for g in body.extra_groups),'投放类型':body.targeting,'完成后状态':body.state});db.add(a)
     return {'id':a.id,'plan':plan,'parent':parent,'currency':p.currency}
 
 class AddProducts(Strict):
@@ -248,7 +319,7 @@ class AddProducts(Strict):
 @router.post('/create/ad-submit')
 def submit_products(body:AddProducts,tasks:BackgroundTasks,actor=Depends(require_admin)):
     bulk_permission(actor,'ad','operate')
-    plan=Creation(profile_id=body.profile_id,mode='ad',campaign_id=body.campaign_id,adgroup_id=body.adgroup_id,products=body.products).model_dump()
+    plan=Creation(profile_id=body.profile_id,mode='ad',campaign_id=body.campaign_id,adgroup_id=body.adgroup_id,products=body.products).model_dump(exclude={'copy_source','extra_groups','paused'})
     for product in plan['products']:
         product['sku']=product['sku'].strip();product['asin']=product['asin'].strip().upper()
         if not product['sku'] or (product['asin'] and not re.fullmatch('[A-Z0-9]{10}',product['asin'])):raise HTTPException(422,'商品SKU或ASIN无效')
@@ -361,24 +432,30 @@ def run_creation(identifier):
             if d.get('site')=='AMAZON_BUSINESS':payload['siteRestrictions']=['AMAZON_BUSINESS']
             cid=checkpoint('创建广告活动（配置期间暂停）','campaign',payload)
             with Session.begin() as db:save_note(db,pid,cid,d.get('note',''))
-        gid=checkpoint('创建广告组（配置期间暂停）','adgroup',{'campaignId':cid,'name':plan['name'],'defaultBid':plan['default_bid'],'state':'PAUSED'})
-        base={'campaignId':cid,'adGroupId':gid,'state':'ENABLED'}
-        if plan['targeting']=='AUTO':
-            targets=c.list('target',{'adGroupIdFilter':{'include':[gid]}})
-            for t in plan['auto_targets']:
-                matches=[r for r in targets if str(r.get('adGroupId'))==gid and r.get('expression')==[{'type':t['type']}]]
-                if len(matches)!=1:raise AdsError('亚马逊尚未返回完整自动定向；已创建对象保留暂停，请同步后补全，勿重复创建')
-                r=matches[0]
-                with Session.begin() as db:db.merge(AdsEntity(profile_id=pid,kind='target',entity_id=str(r['targetId']),campaign_id=cid,adgroup_id=gid,name=t['type'],state=r['state'],data=r,synced_at=now()))
-                checkpoint('设置自动定向 '+t['type'],'target',{'targetId':str(r['targetId']),'state':'ENABLED' if t['enabled'] else 'PAUSED','bid':t['bid'] or plan['default_bid']},False)
-        for k in plan['keywords']:checkpoint('创建关键词 '+k['text'],'keyword',{**base,'keywordText':k['text'],'matchType':k['match'],'bid':k['bid'] or plan['default_bid']})
-        for t in plan['targets']:checkpoint('创建商品投放 '+t['asin'],'target',{**base,'expressionType':'MANUAL','expression':[{'type':'ASIN_SAME_AS','value':t['asin']}],'bid':t['bid'] or plan['default_bid']})
-        for k in plan['negative_keywords']:checkpoint('创建否定关键词 '+k['text'],'negative_keyword',{**base,'keywordText':k['text'],'matchType':k['match']})
-        for asin in plan['negative_asins']:checkpoint('创建否定商品 '+asin,'negative_target',{**base,'expression':[{'type':'ASIN_SAME_AS','value':asin}]})
-        for p in plan['products']:checkpoint('添加商品 '+p['sku'],'ad',{**base,'sku':p['sku'],**({'asin':p['asin']} if p.get('asin') else {})})
-        if plan['state']=='ENABLED':
-            checkpoint('开启广告组','adgroup',{'adGroupId':gid,'state':'ENABLED'},False)
-            if plan['mode']=='campaign':checkpoint('开启广告活动','campaign',{'campaignId':cid,'state':'ENABLED'},False)
+        campaign_plan=plan
+        for group in [campaign_plan,*campaign_plan.get('extra_groups',[])]:
+            plan={**group,'targeting':campaign_plan['targeting']}
+            gid=None
+            gid=checkpoint('创建广告组（配置期间暂停）','adgroup',{'campaignId':cid,'name':plan['name'],'defaultBid':plan['default_bid'],'state':'PAUSED'})
+            base={'campaignId':cid,'adGroupId':gid,'state':'ENABLED'}
+            if plan['targeting']=='AUTO':
+                targets=c.list('target',{'adGroupIdFilter':{'include':[gid]}})
+                for t in plan['auto_targets']:
+                    matches=[r for r in targets if str(r.get('adGroupId'))==gid and r.get('expression')==[{'type':t['type']}]]
+                    if len(matches)!=1:raise AdsError('亚马逊尚未返回完整自动定向；已创建对象保留暂停，请同步后补全，勿重复创建')
+                    r=matches[0]
+                    with Session.begin() as db:db.merge(AdsEntity(profile_id=pid,kind='target',entity_id=str(r['targetId']),campaign_id=cid,adgroup_id=gid,name=t['type'],state=r['state'],data=r,synced_at=now()))
+                    checkpoint('设置自动定向 '+t['type'],'target',{'targetId':str(r['targetId']),'state':'ENABLED' if t['enabled'] else 'PAUSED','bid':t['bid'] or plan['default_bid']},False)
+            for k in plan['keywords']:checkpoint('创建关键词 '+k['text'],'keyword',{**base,'keywordText':k['text'],'matchType':k['match'],'bid':k['bid'] or plan['default_bid']})
+            for t in plan['targets']:checkpoint('创建商品投放 '+t['asin'],'target',{**base,'expressionType':'MANUAL','expression':[{'type':'ASIN_SAME_AS','value':t['asin']}],'bid':t['bid'] or plan['default_bid']})
+            for k in plan['negative_keywords']:checkpoint('创建否定关键词 '+k['text'],'negative_keyword',{**base,'keywordText':k['text'],'matchType':k['match']})
+            for asin in plan['negative_asins']:checkpoint('创建否定商品 '+asin,'negative_target',{**base,'expression':[{'type':'ASIN_SAME_AS','value':asin}]})
+            for p in plan['products']:checkpoint('添加商品 '+p['sku'],'ad',{**base,'sku':p['sku'],**({'asin':p['asin']} if p.get('asin') else {})})
+            if (campaign_plan['state']=='ENABLED' or campaign_plan.get('copy_source')) and not plan.get('paused'):
+                checkpoint('开启广告组','adgroup',{'adGroupId':gid,'state':'ENABLED'},False)
+        gid=None
+        if campaign_plan['state']=='ENABLED' and campaign_plan['mode']=='campaign':
+            checkpoint('开启广告活动','campaign',{'campaignId':cid,'state':'ENABLED'},False)
         status='succeeded'
     except AdsUnknown as e:error=str(e)
     except (AdsError,HTTPException) as e:status='failed';error=str(e.detail if isinstance(e,HTTPException) else e)

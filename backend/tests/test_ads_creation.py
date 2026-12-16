@@ -26,6 +26,9 @@ def fake(monkeypatch,fail=None,unknown=False,parent_changed=False,missing_auto=F
    calls.append((kind,deepcopy(payload),create))
    if kind==fail:raise (AdsUnknown if unknown else AdsError)('模拟失败')
    eid={'campaign':'10','adgroup':'11','ad':'12','keyword':'13','negative_keyword':'14','negative_target':'15','target':'16'}[kind]
+   if create and kind!='campaign':
+    offset=sum(1 for k,_,created in calls if created and k==kind)-1
+    eid=str(int(eid)+100*offset)
    return {creation.IDS[kind]:payload.get(creation.IDS[kind],eid)}
  monkeypatch.setattr(creation,'Client',Fake)
  return calls
@@ -202,3 +205,113 @@ def test_options_use_checkpoint_creation_date_not_sync_date():
  assert result['campaigns'][0]['id']=='local'
  assert result['campaigns'][0]['created_at'].startswith('2026-11-27')
  assert next(r for r in result['campaigns'] if r['id']=='unknown')['created_at'] is None
+
+def test_copy_campaign_manual_groups_and_site_guard(monkeypatch):
+ from app.advertising import save_entities,save_profile
+ seed();calls=fake(monkeypatch)
+ save_entities(PID,'campaign',[{'campaignId':'1','name':'橙色袋','state':'ENABLED','targetingType':'MANUAL','budget':{'budget':5},'dynamicBidding':{'strategy':'MANUAL'}}])
+ save_entities(PID,'keyword',[dict(campaignId='1',adGroupId='3',keywordId='7',state='ENABLED',keywordText='bag',matchType='EXACT',bid=.4)])
+ save_entities(PID,'negative_target',[dict(campaignId='1',adGroupId='3',targetId='8',state='ENABLED',expression=[{'type':'ASIN_SAME_AS','value':'B0TEST0004'}])])
+ source=dict(profile_id=PID,campaign_id='1')
+ draft=client.get('/api/advertising/create/copy',params=source).json()
+ assert draft['campaign']['name']=='橙色袋（副本）' and draft['campaign']['dailyBudget']==5
+ g=draft['groups'][0]
+ assert g['keywords']==[dict(text='bag',match='EXACT',bid=.4)] and g['negative_asins']==['B0TEST0004']
+ data=dict(**g,profile_id=PID,mode='campaign',copy_source=source,campaign=draft['campaign'],targeting='MANUAL',state='PAUSED',extra_groups=[{**g,'name':'第二组','paused':True}])
+ save_profile(dict(profileId='222',countryCode='DE',currencyCode='EUR',timezone='Europe/Berlin'),'DemoStoreD')
+ assert preview({**data,'profile_id':'222'}).status_code==422
+ assert preview({**data,'products':[dict(sku='unknown')]}).status_code==422
+ r=preview(data);assert r.status_code==200,r.text
+ assert not calls
+ confirm(r.json()['id'])
+ assert status(r.json()['id'])['status']=='succeeded'
+ assert [d['name'] for k,d,c in calls if k=='adgroup' and c]==['橙色广告组','第二组']
+ assert len([1 for k,d,c in calls if k=='campaign'])==1 and calls[0][1]['state']=='PAUSED'
+ assert [k for k,d,c in calls if not c]==['adgroup']
+
+def test_copy_auto_other_site(monkeypatch):
+ from app.advertising import save_entities,save_profile
+ seed();calls=fake(monkeypatch)
+ save_entities(PID,'campaign',[dict(campaignId='1',name='自动',state='ENABLED',targetingType='AUTO',budget={'budget':2})])
+ save_entities(PID,'target',[dict(campaignId='1',adGroupId='3',targetId='7',state='ENABLED',expression=[{'type':next(iter(creation.AUTO))}],bid=.35)])
+ save_profile(dict(profileId='222',countryCode='DE',currencyCode='EUR',timezone='Europe/Berlin'),'DemoStoreD')
+ save_entities('222','ad',[dict(adId='33',campaignId='20',adGroupId='30',sku='FX-Test',asin='B0TEST0003',state='ENABLED')])
+ source=dict(profile_id=PID,campaign_id='1')
+ draft=client.get('/api/advertising/create/copy',params=source).json()
+ g=draft['groups'][0]
+ assert g['auto_targets'][0]['bid']==.35 and not g['auto_targets'][1]['enabled']
+ r=preview(dict(**g,profile_id='222',mode='campaign',copy_source=source,campaign=draft['campaign'],targeting='AUTO',state='PAUSED'))
+ assert r.status_code==200,r.text
+ assert not calls
+
+@pytest.mark.parametrize('targeting',['AUTO','MANUAL'])
+def test_group_to_campaign_isolated_and_locked(monkeypatch,targeting):
+ from app.advertising import save_entities,save_profile
+ seed();calls=fake(monkeypatch)
+ save_entities(PID,'campaign',[dict(campaignId='1',name='原活动',state='ENABLED',targetingType=targeting,budget={'budget':5},dynamicBidding={'strategy':'MANUAL'})])
+ for kind,fields in [('adgroup',{}),('ad',{}),('keyword' if targeting=='MANUAL' else 'target',
+      dict(keywordText='bag',matchType='EXACT') if targeting=='MANUAL' else dict(expression=[{'type':next(iter(creation.AUTO))}]))]:
+  rows=[]
+  for gid in ('3','4'):
+   r=dict(campaignId='1',adGroupId=gid,state='ENABLED',**fields)
+   r[creation.IDS[kind]]=gid
+   if kind=='adgroup':r.update(name='广告组'+gid,defaultBid=.3)
+   elif kind=='ad':r.update(sku='FX-Test' if gid=='3' else 'Other',asin='B0TEST0003')
+   else:r.update(bid=.35 if gid=='3' else .55)
+   rows.append(r)
+  save_entities(PID,kind,rows)
+ source=dict(profile_id=PID,campaign_id='1',adgroup_id='3')
+ url='/api/advertising/create/copy'
+ assert client.get(url,params={**source,'adgroup_id':'missing'}).status_code==404
+ draft=client.get(url,params=source).json()
+ assert draft['campaign']['name']=='广告组3（副本）' and draft['campaign']['dailyBudget']==5
+ g,=draft['groups']
+ assert g['name']=='广告组3' and [r['sku'] for r in g['products']]==['FX-Test']
+ assert [r['bid'] for r in g['keywords']+g['auto_targets'] if r['bid']]==[.35]
+ data=dict(**g,profile_id=PID,mode='campaign',copy_source=source,campaign=draft['campaign'],targeting=targeting,state='PAUSED')
+ for pid,country in [('222','FR'),('333','DE')]:
+  save_profile(dict(profileId=pid,countryCode=country,currencyCode='EUR',timezone='Europe/Paris'),'DemoStoreD')
+  denied=preview({**data,'profile_id':pid})
+  assert denied.status_code==422 and '原店铺' in denied.text
+ assert preview({**data,'extra_groups':[{**g,'name':'别的组'}]}).status_code==422
+ r=preview(data);assert r.status_code==200,r.text
+ assert not calls
+ confirm(r.json()['id'])
+ assert status(r.json()['id'])['status']=='succeeded'
+ assert [(k,d['name']) for k,d,c in calls if c and k in ('campaign','adgroup')]==[('campaign','广告组3（副本）'),('adgroup','广告组3')]
+ assert all(d.get('campaignId')!='1' and d.get('adGroupId')!='3' for k,d,c in calls)
+
+def test_batch_copy_groups_one_campaign(monkeypatch):
+ from app.advertising import save_entities
+ seed();calls=fake(monkeypatch)
+ campaigns=[dict(campaignId=i,name='活动'+i,targetingType='MANUAL',state='ENABLED',budget={'budget':int(i)+2},dynamicBidding={'strategy':'MANUAL'}) for i in ('1','2')]
+ save_entities(PID,'campaign',campaigns)
+ parents=[dict(campaignId='2',adGroupId='g'+i,state='ENABLED') for i in ('1','2')]
+ groups=[dict(**r,name='广告组',defaultBid=.3) for r in parents]
+ save_entities(PID,'adgroup',groups)
+ save_entities(PID,'ad',[dict(**r,adId='a'+r['adGroupId'],sku='FX-Test',asin='B0TEST0003') for r in parents])
+ save_entities(PID,'keyword',[dict(**r,keywordId='k'+r['adGroupId'],keywordText='word'+r['adGroupId'][-1],matchType='EXACT',bid=.2) for r in parents])
+ source=dict(profile_id=PID,campaign_id='2',adgroup_id='g2',extra_adgroup_ids=['g1'])
+ def copy_groups(**changes):
+  return client.post('/api/advertising/create/copy-groups',headers=HEAD,json={**source,**changes})
+ assert copy_groups(extra_adgroup_ids=['g2']).status_code==422
+ assert copy_groups(extra_adgroup_ids=['unknown']).status_code==404
+ draft=copy_groups().json()
+ assert draft['campaign']['dailyBudget']==4
+ first,second=draft['groups']
+ assert [g['name'] for g in draft['groups']]==['广告组','广告组（2）']
+ assert [g['keywords'][0]['text'] for g in draft['groups']]==['word2','word1']
+ data=dict(**first,profile_id=PID,mode='campaign',copy_source=source,campaign=draft['campaign'],targeting='MANUAL',state='PAUSED',extra_groups=[second])
+ # Even two manual campaigns in the same profile cannot be combined.
+ save_entities(PID,'adgroup',[{**groups[0],'campaignId':'1'},groups[1]])
+ for response in (copy_groups(),preview(data)):
+  assert response.status_code==422 and '同一个广告活动' in response.text
+ save_entities(PID,'adgroup',groups)
+ r=preview(data);assert r.status_code==200,r.text
+ assert not calls
+ confirm(r.json()['id'])
+ assert status(r.json()['id'])['status']=='succeeded'
+ assert sum(k=='campaign' and c for k,d,c in calls)==1
+ assert [d['campaignId'] for k,d,c in calls if k=='adgroup' and c]==['10','10']
+ assert [(d['adGroupId'],d['keywordText']) for k,d,c in calls if k=='keyword']==[('11','word2'),('111','word1')]
+ assert [d['adGroupId'] for k,d,c in calls if k=='ad']==['11','111']

@@ -7,12 +7,12 @@ const vue={defineComponent:o=>o,ref:value=>({value}),computed:f=>({get value(){r
 const mod={exports:{}};
 vm.runInNewContext(code,{module:mod,exports:mod.exports,URLSearchParams,setTimeout,clearTimeout,setInterval,clearInterval,require:n=>n==='vue'?vue:n==='./tableWidths'?{useTableWidths:()=>({})}:n==='element-plus'?{ElMessage:{},ElMessageBox:{}}:{}});
 const ctx=mod.exports.default.setup({mode:'campaign',profileId:'demo'},{expose:()=>{},emit:()=>{}});
-ctx.resultHeading.value={getClientRects:()=>[{}],focus:options=>calls.push(['focus',options.preventScroll]),scrollIntoView:options=>calls.push(['scroll',options.block,options.behavior])};
+ctx.resultHeading.value={getClientRects:()=>[{}],focus:options=>calls.push(['focus',options.preventScroll]),closest:selector=>{assert.equal(selector,'main.main');return {scrollTo:options=>calls.push(['scroll',options.top,options.left,options.behavior])}}};
 (async()=>{
  await ctx.revealResult();assert.equal(calls.length,0,'closing preview without submission must retain editing position');
  ctx.result.value={status:'sending'};ctx.previewOpen.value=true;
  await ctx.revealResult();assert.equal(calls.length,0,'do not move focus while confirmation is open');
- ctx.previewOpen.value=false;await ctx.revealResult();assert.deepEqual(calls,[['focus',true],['scroll','start','instant']]);
+ ctx.previewOpen.value=false;await ctx.revealResult();assert.deepEqual(calls,[['focus',true],['scroll',0,0,'instant']]);
  const resultWatch=watches.find(w=>typeof w.get()==='boolean');assert.ok(resultWatch);
  assert.equal(resultWatch.get(),true);ctx.result.value={status:'succeeded'};assert.equal(resultWatch.get(),true,'polling must not retrigger result entry');
  ctx.resultHeading.value.getClientRects=()=>[];calls.length=0;
