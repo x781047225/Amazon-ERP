@@ -260,8 +260,21 @@ def edit_template(identifier:str,body:Template,actor=Depends(require_admin)):
                             .where(AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.active==True))
             if any(canonical(code) not in sites for code in used):
                 raise HTTPException(409,'请先移除该站点已应用的对象，再取消勾选站点')
+        # Only execution changes invalidate queued work or reschedule bindings.
+        # Older templates omit defaults and store their single site on the template.
+        t.name=body.name.strip()
+        t.updated_at=now()
+        config=body.config.model_dump(mode='json')
+        try:
+            previous=Configuration.model_validate(t.config).model_dump(mode='json')
+        except ValueError:
+            previous=t.config
+        if t.enabled==body.enabled and {**previous,'countries':template_sites(t)}=={**config,'countries':sites}:
+            return template_data(t)
         t.country=sites[0]
-        t.name=body.name.strip();t.enabled=body.enabled;t.config=body.config.model_dump(mode='json');t.revision+=1;t.updated_at=now()
+        t.enabled=body.enabled
+        t.config=config
+        t.revision+=1
         bindings=select(AdsStrategyBinding,AdsProfile).join(AdsProfile,AdsStrategyBinding.profile_id==AdsProfile.id).where(
             AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.active==True)
         for b,profile in db.execute(bindings):

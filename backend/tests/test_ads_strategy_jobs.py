@@ -179,3 +179,45 @@ def test_inherited_bid_worker_and_retry(monkeypatch):
     assert writes==[.16,.2] and group['defaultBid']==.2
     retry=client.post(URL+'/'+job['id']+'/retry',headers=HEAD,json={}).json()
     assert retry['total']==1
+
+@pytest.mark.parametrize('during_check',[False,True])
+def test_rename_preserves_apply_job(monkeypatch,during_check):
+    tid,url=create(monkeypatch)
+    with Session.begin() as db:
+        t=db.get(rules.AdsStrategy,tid)
+        t.config={k:v for k,v in t.config.items() if k not in ('countries','budget_step_mode')}
+        body={'name':'新标题','country':t.country,'enabled':t.enabled,'kind':t.kind,
+              'config':{**t.config,'countries':[t.country],'budget_step_mode':'fixed'}}
+        revision=t.revision
+    def rename():
+        result=client.put(url.removesuffix('/apply-job'),headers=HEAD,json=body)
+        assert result.status_code==200,result.text
+        assert result.json()['revision']==revision and result.json()['name']=='新标题'
+    class Fake:
+        def list(self,*args):
+            if during_check:rename()
+            return [{'campaignId':'1','state':'ENABLED'}]
+        def close(self):pass
+    monkeypatch.setattr(rules,'Client',lambda pid:Fake())
+    assert client.post(url,json={'profiles':[change(PID)]},headers=HEAD).status_code==202
+    if not during_check:rename()
+    rules.run_next_apply()
+    assert client.get(URL).json()['rows'][0]['status']=='succeeded'
+    binding=records(tid)[0]
+    body['name']='再改名'
+    assert client.put(url.removesuffix('/apply-job'),headers=HEAD,json=body).json()['revision']==revision
+    assert records(tid)[0].next_at==binding.next_at
+
+def test_rule_change_still_invalidates_job(monkeypatch):
+    tid,url=create(monkeypatch)
+    job=client.post(url,json={'profiles':[change(PID)]},headers=HEAD).json()
+    with Session() as db:
+        t=db.get(rules.AdsStrategy,tid)
+        body={'name':'同时改名','country':t.country,'kind':t.kind,'config':t.config}
+        revision=t.revision
+    body['config']['windows'][0]['end']='22:00'
+    assert client.put(url.removesuffix('/apply-job'),headers=HEAD,json=body).json()['revision']==revision+1
+    rules.run_next_apply()
+    assert client.get(URL).json()['rows'][0]['status']=='failed'
+    assert client.post(URL+'/'+job['id']+'/retry',headers=HEAD,json={}).status_code==409
+    assert not records(tid)
