@@ -64,3 +64,38 @@ def test_current_ads_reads_have_dedicated_queue():
  assert td.managed('erp.ads_current')
  assert td.queue_for('erp.ads_current')=='ads-current'
  assert td.queue_for('erp.ads')=='celery'
+
+@pytest.mark.parametrize('name,queue,ttl',[('erp.strategy_apply','strategy-apply',60),('erp.ads_strategies','strategy-execute',180)])
+def test_strategy_ticks_coalesce_until_started(broker,monkeypatch,name,queue,ttl):
+ from app.tasks import celery
+ task=celery.tasks[name]
+ publish=Mock(return_value='sent')
+ monkeypatch.setattr(Task,'apply_async',publish)
+ monkeypatch.setattr(task,'AsyncResult',Mock())
+ monkeypatch.setattr(broker,'set',Mock(wraps=broker.set))
+ task.apply_async(task_id='first')
+ task.apply_async(task_id='duplicate')
+ assert publish.call_count==1 and publish.call_args.kwargs['queue']==queue
+ assert publish.call_args.kwargs['expires']==ttl==broker.set.call_args.kwargs['ex']
+ headers=publish.call_args.kwargs['headers']
+ task.push_request(headers=headers)
+ try:
+  task.before_start('first',[],{})
+  task.apply_async(task_id='second')
+  task.after_return('SUCCESS',None,'first',[],{},None)
+  assert publish.call_count==2 and broker.get(headers['erp_delivery_key'])=='second'
+ finally:task.pop_request()
+
+def test_strategy_restart_routes_pending_ticks_without_merging_writes(broker):
+ broker.queues={'celery':[message('erp.strategy_apply',str(i),[]) for i in range(16)]+[message('erp.ads_strategies','tick',[]),message('erp.price_write','write',[])]}
+ assert td.normalize_queues()=={'moved':2,'duplicates_removed':15}
+ assert len(broker.queues['strategy-apply'])==len(broker.queues['strategy-execute'])==1
+ assert [json.loads(r)['headers']['id'] for r in broker.queues['celery']]==['write']
+
+def test_expired_strategy_tick_cannot_suppress_live_tick(broker):
+ stale=json.loads(message('erp.strategy_apply','old',[]))
+ stale['headers']['expires']='2025-01-01T00:00:00+00:00'
+ broker.queues={'celery':[message('erp.strategy_apply','live',[])]+[json.dumps(stale)]*15}
+ td.normalize_queues()
+ assert not broker.queues['celery']
+ assert [json.loads(m)['headers']['id'] for m in broker.queues['strategy-apply']]==['live']

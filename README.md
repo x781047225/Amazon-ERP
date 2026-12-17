@@ -268,10 +268,14 @@ cd backend
 ```sh
 .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8787
 .venv/bin/celery -A app.tasks:celery worker --pool=threads --concurrency=4 --loglevel=WARNING --without-gossip --without-mingle
+.venv/bin/celery -A app.tasks:celery worker -Q strategy-apply --hostname strategy-apply@%h --pool=threads --concurrency=2 --loglevel=WARNING --without-gossip --without-mingle
+.venv/bin/celery -A app.tasks:celery worker -Q strategy-execute --hostname strategy-execute@%h --pool=threads --concurrency=1 --loglevel=WARNING --without-gossip --without-mingle
 .venv/bin/celery -A app.tasks:celery beat --loglevel=WARNING --schedule ../data/celerybeat-schedule
 .venv/bin/celery -A app.fba_tasks:celery worker -Q fba --hostname fba@%h --pool=threads --concurrency=4 --loglevel=WARNING --without-gossip --without-mingle
 .venv/bin/celery -A app.fba_tasks:celery beat --loglevel=WARNING --schedule ../data/fba-celerybeat-schedule
 ```
+
+广告策略升级时先配置并启动上述两个专用进程，再重启通用进程和调度器。用 `.venv/bin/celery -A app.tasks:celery inspect active_queues` 确认 strategy-apply 和 strategy-execute 均有独立消费者。策略应用每 10 秒检查一次，定时执行每分钟检查一次。数据库中排队超过 30 分钟的应用请求仍按超时处理。
 
 每个调度器只运行一个实例。用 systemd、容器或其他进程管理器管理这些进程；`scripts/supervisor.py` 专用于自带本机数据库的运行方式，不用于启动外部数据库。更新时先停调度、等待执行中的任务结束，再迁移和重启，避免中断外部写入。
 

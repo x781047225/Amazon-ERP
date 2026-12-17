@@ -49,7 +49,27 @@ def test_upload_preview_archive_and_validation():
  w,p=setup();l=listing(p);pk=post('',body(w,p,l)).json()['id'];raw=filled(pk,6)
  r=upload(pk,raw);assert r.status_code==200,r.text;d=r.json()['preview'];assert d['packed']==6 and d['remaining']==4 and d['boxes'][0]['weight_kg']==2;assert not get(pk)['packing_id']
  assert upload(pk,raw,True).status_code==200;t=get(pk);assert t['status']=='packing';assert client.get(f"/api/shipping/{pk}/packing/{t['packing_id']}").content==raw
- assert client.get(f'/api/shipping/{pk}/packing-template').content==raw
+ url=f'/api/shipping/{pk}/packing-template'
+ for count in (1,11):
+  from urllib.parse import unquote
+  downloaded=client.get(url,params={'boxes':count})
+  assert unquote(downloaded.headers['content-disposition']).endswith(t['number']+'-装箱单-DemoStoreA-英国-海运-2026-11-03.xlsx')
+  sheet=load_workbook(BytesIO(downloaded.content)).active
+  assert sheet.max_column==5+count and sheet.cell(2,5+count).value==f'第{count}箱'
+  assert all(c.font.name=='SimHei' for row in sheet for c in row if c.value is not None)
+  assert sheet['A1'].font.bold and sheet['A1'].font.sz==16
+  assert [sheet[f'D{r}'].value for r in range(5,10)]==['Weight(kg)','Length(cm)','Width(cm)','Height(cm)','Volume(kg)']
+  for col in ('F','P') if count==11 else ('F',):
+   volume=sheet[f'{col}9']
+   assert volume.value==f'=IF(COUNT({col}6:{col}8)=3,({col}6+3)*({col}7+3)*({col}8+3)/6000,"")'
+   assert volume.number_format=='0.00' and volume.alignment.horizontal=='center'
+  assert sheet['F3'].value==6 and sheet['F5'].value==2 and sheet['F8'].value==10
+  assert sheet['E3'].value==('=SUM(F3:F3)' if count==1 else '=SUM(F3:P3)')
+  for cell in sheet[3]:
+   assert all(getattr(cell.border,edge).style=='thin' for edge in ('left','top','right','bottom'))
+  for address in ('D3','E3','F3','F4','F5','F8'):assert sheet[address].alignment.horizontal=='center'
+ assert client.get(url,params={'boxes':0}).status_code==422
+ assert client.get(url).content==raw
  assert post(f'/{pk}/change',body(w,p,l,revision=t['revision'])).status_code==409;assert upload(pk,raw).status_code==409
  assert post(f'/{pk}/delete',{'revision':t['revision']}).status_code==409
  assert post(f'/{pk}/repack',{'revision':t['revision']}).status_code==200

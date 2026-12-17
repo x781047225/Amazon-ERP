@@ -9,10 +9,13 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from .settings import ROOT
 from .shipping_limits import MAX_PACKING_BOXES
 
+BOX_METRICS={'Weight(kg)':'weight_kg','Length(cm)':'length_cm','Width(cm)':'width_cm','Height(cm)':'height_cm'}
+SHORT_METRICS={label.lower():key for label,key in BOX_METRICS.items()}
+
 def literal(cell,value):
  cell.value=value
  if isinstance(value,str):cell.data_type='s'
-def packing_template(t,title,boxes):
+def packing_template(t,title,boxes,packed=()):
  w=Workbook();s=w.active;s.title='装箱清单';end=5+boxes
  s.merge_cells(start_row=1,start_column=1,end_row=1,end_column=end);literal(s.cell(1,1),title)
  headers=['SKU','FNSKU','品名','发货数量','已装箱数']+[f'第{i}箱' for i in range(1,boxes+1)]
@@ -22,17 +25,49 @@ def packing_template(t,title,boxes):
   s.cell(r,5,f'=SUM(F{r}:{get_column_letter(end)}{r})')
  total=3+len(t.items);s.cell(total,3,'合计')
  for c in range(4,end+1):s.cell(total,c,f'=SUM({get_column_letter(c)}3:{get_column_letter(c)}{total-1})')
- for r,label in enumerate(['Weight of box (kg)','Length of box (cm)','Width of box (cm)','Height of box (cm)'],total+1):s.merge_cells(start_row=r,start_column=4,end_row=r,end_column=5);s.cell(r,4,label)
+ for r,label in enumerate([*BOX_METRICS,'Volume(kg)'],total+1):
+  s.merge_cells(start_row=r,start_column=4,end_row=r,end_column=5)
+  s.cell(r,4,label)
+ for c in range(6,end+1):
+  col=get_column_letter(c)
+  length,width,height=[f'{col}{total+i}' for i in (2,3,4)]
+  volume=s.cell(total+5,c,f'=IF(COUNT({length}:{height})=3,({length}+3)*({width}+3)*({height}+3)/6000,"")')
+  volume.number_format='0.00'
  s.cell(total+6,1,'填写各箱数量及重量、尺寸后上传。可增加“第N箱”列；超出计划的装箱数量会在出库时补齐计划。')
  s.cell(total+7,1,'任务编号');s.cell(total+7,2,((getattr(t,'source_refs',None) or {}).get('document_number') or f'PL{t.created_at:%y%m%d}{t.id:06d}'))
  s.freeze_panes='F3';s.print_title_rows='1:2';s.sheet_properties.pageSetUpPr.fitToPage=True;s.page_setup.orientation='landscape';s.page_setup.paperSize=s.PAPERSIZE_A4;s.page_setup.fitToWidth=1;s.page_setup.fitToHeight=0
  for c,width in enumerate([43,18,44,14,14]+[12]*boxes,1):s.column_dimensions[get_column_letter(c)].width=width
- for row in s.iter_rows(min_row=1,max_row=total+4,max_col=end):
+ if packed:
+  # Keep original box numbers even when the uploaded sheet skipped empty boxes.
+  by_number={int(b['number']):b for b in packed}
+  if len(by_number)!=len(packed) or len(packed)>boxes:raise ValueError('箱号重复或导出箱数不足')
+  numbers=set(by_number)
+  for n in range(1,boxes+1):
+   if len(numbers)==boxes:break
+   numbers.add(n)
+  for col,n in enumerate(sorted(numbers),6):
+   s.cell(2,col).value=f'第{n}箱'
+   if n in by_number:write_box(s,t,col,by_number[n])
+ edge=Side(style='thin',color='263B34')
+ grid=Border(left=edge,right=edge,top=edge,bottom=edge)
+ body=Font(name='SimHei',size=11,color='243E34')
+ heading_font=Font(name='SimHei',size=11,bold=True,color='243E34')
+ title_font=Font(name='SimHei',size=16,bold=True,color='243E34')
+ entry=Font(name='SimHei',size=11,color='1565C0')
+ highlight=PatternFill('solid',fgColor='E9F2ED')
+ left=Alignment(horizontal='left',vertical='center',wrap_text=True)
+ centered=Alignment(horizontal='center',vertical='center',wrap_text=True)
+ for row in s.iter_rows(min_row=1,max_row=total+5,max_col=end):
   for cell in row:
-   cell.font=Font(name='Arial',size=11,color='243E34');cell.alignment=Alignment(vertical='center',wrap_text=True);cell.border=Border(bottom=Side(style='hair',color='DCE7E2'))
-   if cell.row in [1,2,total]:cell.fill=PatternFill('solid',fgColor='E9F2ED');cell.font=Font(name='Arial',size=11,bold=True,color='243E34')
-   elif cell.column>=6:cell.font=Font(name='Arial',size=11,color='1565C0')
+   center=cell.column>=6 or (cell.column>=4 and cell.row<=total)
+   cell.alignment=centered if center else left
+   if 2<=cell.row<=total or (cell.row>total and cell.column>=4):cell.border=grid
+   if cell.row in (1,2,total):
+    cell.fill=highlight
+    cell.font=title_font if cell.row==1 else heading_font
+   else:cell.font=entry if cell.column>=6 and cell.row!=total+5 else body
   s.row_dimensions[row[0].row].height=32
+ for cell in (s.cell(total+6,1),s.cell(total+7,1),s.cell(total+7,2)):cell.font=body
  for dtype,op,f1,f2,ran in [('whole','between',0,100000,f'F3:{get_column_letter(end)}{total-1}'),('decimal','between',0.001,10000,f'F{total+1}:{get_column_letter(end)}{total+4}')]:
   v=DataValidation(type=dtype,operator=op,formula1=f1,formula2=f2,allow_blank=True);v.errorTitle='请检查输入';v.error='数量为非负整数；重量和尺寸须大于0';v.showErrorMessage=True;s.add_data_validation(v);v.add(ran)
  b=BytesIO();w.save(b);return b.getvalue()
@@ -72,6 +107,8 @@ def parse_packing(raw,items,task_number,resolve_new=None):
   if idx<=hr:continue
   labels=' '.join(str(v).lower() for v in vals if v is not None and not isinstance(v,(int,float)))
   metric=next((key for term,key in [('weight of box','weight_kg'),('length of box','length_cm'),('width of box','width_cm'),('height of box','height_cm')] if term in labels),None)
+  if not metric and not cell(sku_col):
+   metric=SHORT_METRICS.get(labels.strip().replace(' ',''))
   if metric:
    for c,n in box_cols.items():
     if cell(c) is not None:metadata[n][metric]=numeric(cell(c),f'第{n}箱{metric}')
@@ -189,13 +226,16 @@ def labels_pdf(items,profile,country,title,task_number,separators=True):
  c.save();return b.getvalue()
 
 
+def write_box(s,t,col,b):
+  quantities={i['sku']:i['quantity'] for i in b['items']}
+  if len(quantities)!=len(b['items']) or set(quantities)-{i['sku'] for i in t.items}:raise ValueError('装箱商品重复或不属于当前计划')
+  for row,i in enumerate(t.items,3):s.cell(row,col,quantities.get(i['sku']))
+  for row,key in enumerate(BOX_METRICS.values(),4+len(t.items)):s.cell(row,col,b[key])
+
 def packing_from_boxes(t,title,boxes):
  """Round-trip edited data through the same Excel validator used by uploads."""
  w=load_workbook(BytesIO(packing_template(t,title,len(boxes))));s=w.active
  for col,b in enumerate(boxes,6):
-  quantities={i['sku']:i['quantity'] for i in b['items']}
-  if len(quantities)!=len(b['items']) or set(quantities)-{i['sku'] for i in t.items}:raise ValueError('装箱商品重复或不属于当前计划')
-  for row,i in enumerate(t.items,3):s.cell(row,col,quantities.get(i['sku'],0))
-  for row,key in enumerate(['weight_kg','length_cm','width_cm','height_cm'],4+len(t.items)):s.cell(row,col,b[key])
+  write_box(s,t,col,b)
  raw=BytesIO();w.save(raw);content=raw.getvalue()
  return content,parse_packing(content,t.items,((getattr(t,'source_refs',None) or {}).get('document_number') or f'PL{t.created_at:%y%m%d}{t.id:06d}'))

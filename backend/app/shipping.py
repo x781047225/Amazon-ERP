@@ -10,7 +10,7 @@ from pathlib import Path
 import base64,re
 from fastapi import APIRouter,HTTPException,Query
 from fastapi.responses import Response
-from pydantic import BaseModel,Field,ConfigDict
+from pydantic import BaseModel,Field,ConfigDict,StrictInt
 from sqlalchemy import select,func,text,or_,Text,case,cast
 from sqlalchemy.dialects.postgresql import JSONPATH
 from .db import Session
@@ -363,19 +363,33 @@ class ItemChange(Version):
  index:int=Field(ge=0,strict=True)
  quantity:int=Field(ge=0,le=100000,strict=True)
 
+class ItemDeleteBatch(Version):
+ indices:list[StrictInt]=Field(min_length=1,max_length=MAX_PLAN_ITEMS)
+
+@router.post('/{pk}/items-delete')
+def delete_items(pk:int,b:ItemDeleteBatch):
+ if len(set(b.indices))!=len(b.indices) or min(b.indices)<0:raise HTTPException(422,'请勿重复选择或提交无效明细')
+ return update_items(pk,b.revision,set(b.indices),0)
+
 @router.post('/{pk}/item-change')
 def change_item(pk:int,b:ItemChange):
+ return update_items(pk,b.revision,{b.index},b.quantity)
+
+def update_items(pk,revision,indices,quantity):
  require_admin()
  with Session.begin() as db:
   shipping_lock(db);t=get_task(db,pk,True)
-  if b.revision!=t.revision:raise HTTPException(409,'发货计划已变更，请刷新后重试')
-  if b.index>=len(t.items):raise HTTPException(409,'该明细不存在，请刷新后重试')
+  if revision!=t.revision:raise HTTPException(409,'发货计划已变更，请刷新后重试')
+  if max(indices)>=len(t.items):raise HTTPException(409,'该明细不存在，请刷新后重试')
   if t.lock_inventory or t.reservations:raise HTTPException(409,'请先释放库存再修改明细')
-  old=t.items[b.index];p=db.get(Packing,t.packing_id) if t.packing_id else None
-  packed=next((i['packed'] for i in p.detail['items'] if i['sku']==old['sku']),0) if p else 0
-  if b.quantity<packed:raise HTTPException(409,'计划数量不能小于已装箱量；删除前请先在装箱单中移除该商品')
+  p=db.get(Packing,t.packing_id) if t.packing_id else None
+  if t.packing_id and (not p or p.task_id!=pk):raise HTTPException(409,'当前装箱单记录异常，请联系管理员核对')
+  packed={i['sku']:i['packed'] for i in p.detail['items']} if p else {}
+  selected=[t.items[n] for n in sorted(indices)]
+  for old in selected:
+   if quantity<packed.get(old['sku'],0):raise HTTPException(409,f"{old['sku']} 的计划数量不能小于已装箱量；删除前请先在装箱单中移除该商品")
   before=[dict(i) for i in t.items]
-  items=[dict(i,quantity=b.quantity) if n==b.index else dict(i) for n,i in enumerate(t.items) if n!=b.index or b.quantity]
+  items=[dict(i,quantity=quantity) if n in indices else dict(i) for n,i in enumerate(before) if n not in indices or quantity]
   if not items:
    delete_task(db,t)
   else:
@@ -389,7 +403,8 @@ def change_item(pk:int,b:ItemChange):
     t.status='packed' if not d['remaining'] else 'packing'
    else:t.status='pending'
    t.revision+=1;t.updated_at=now()
-  audit(db,'shipping_item_change',t.id,{'before':before,'after':items,'message':f"{'删除' if b.quantity==0 else '修改'}明细 {old['code']} / {old.get('sku','')}：{old['quantity']} → {b.quantity}"})
+  changes='、'.join(f"{i['code']} / {i.get('sku','')}：{i['quantity']} → {quantity}" for i in selected)
+  audit(db,'shipping_item_change',t.id,{'before':before,'after':items,'message':('删除' if quantity==0 else '修改')+'明细 '+changes})
  return {'ok':True,'deleted':not items}
 
 @router.post('/{pk}/delete')
@@ -608,19 +623,27 @@ def attachment(content,filename,mime):
  from urllib.parse import quote
  return Response(content,media_type=mime,headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(filename),'Cache-Control':'no-store'})
 @router.get('/{pk}/packing-template')
-def template(pk:int,boxes:int=Query(5,ge=1,le=MAX_PACKING_BOXES)):
+def template(pk:int,boxes:int|None=Query(None,ge=1,le=MAX_PACKING_BOXES)):
  from .shipping_files import packing_template
  with Session.begin() as db:
   t=get_task(db,pk)
+  filename=f'{number(t)}-装箱单-{heading(t)}.xlsx'
+  filename=''.join('-' if ch in '/\\:*?"<>|' or ord(ch)<32 else ch for ch in filename)
   if t.packing_id:
    p=db.get(Packing,t.packing_id)
    if not p or p.task_id!=pk:raise HTTPException(409,'当前装箱单记录异常，请联系管理员核对')
-   audit(db,'shipping_packing_download',pk,{'filename':p.filename,'packing_id':p.id})
-   return attachment(p.content,p.filename,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-  complete(t)
-  content=packing_template(t,heading(t),boxes)
-  audit(db,'shipping_packing_download',pk,{'filename':number(t)+'-装箱单.xlsx','template':True})
-  return attachment(content,number(t)+'-装箱单.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+   if boxes is None:
+    audit(db,'shipping_packing_download',pk,{'filename':filename,'packing_id':p.id})
+    return attachment(p.content,filename,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+   packed=p.detail['boxes']
+   if boxes<len(packed):raise HTTPException(422,f'已有 {len(packed)} 箱，请增加导出箱数')
+   try:content=packing_template(t,heading(t),boxes,packed)
+   except ValueError as ex:raise HTTPException(409,str(ex)) from ex
+  else:
+   complete(t)
+   content=packing_template(t,heading(t),boxes or 5)
+  audit(db,'shipping_packing_download',pk,{'filename':filename,'template':True,'packing_id':t.packing_id,'boxes':boxes or 5})
+  return attachment(content,filename,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 def resolve_packing_item(db,t,sku,uploaded_fn,quantity):
  if quantity>100000:raise HTTPException(422,f'{sku}新增数量不能超过100000')
  matches=list(db.execute(select(Listing,ProductLink.product_id).join(ProductLink,ProductLink.listing_pk==Listing.id).where(Listing.store==t.store,Listing.marketplace==t.country,Listing.sku==sku)))

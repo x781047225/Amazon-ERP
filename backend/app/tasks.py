@@ -225,7 +225,7 @@ celery.conf.beat_schedule['listing_sync_cleanup'] = {
 }
 
 
-@celery.task(name='erp.strategy_apply', expires=15)
+@celery.task(name='erp.strategy_apply')
 def strategy_apply_tick():
     from .ads_strategies import run_next_apply
     run_next_apply()

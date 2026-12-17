@@ -65,3 +65,35 @@ def test_locks_outbound_permissions_and_index(monkeypatch):
 def test_sta_blocks_changes():
  from test_sta import fixture_task
  pk,_=fixture_task();assert change(pk,0,5).status_code==409
+
+def test_batch_delete_details_atomic():
+ w,p=setup()
+ items=[{'product_id':p,'listing_id':listing(p,sku=sku),'quantity':2} for sku in ('AAA','BBB','CCC')]
+ pk=post('',body(w,p,lock_inventory=False,items=items)).json()['id']
+ rev=get(pk)['revision']
+ def remove(indices,revision=rev):
+  return post(f'/{pk}/items-delete',{'revision':revision,'indices':indices})
+ for invalid in ([],[0,0],[False],[-1]):
+  assert remove(invalid).status_code==422
+ assert remove([0,3]).status_code==409
+ assert get(pk)['revision']==rev
+ assert remove([2,0]).status_code==200
+ assert [i['sku'] for i in get(pk)['items']]==['BBB']
+ assert remove([0]).status_code==409
+ assert remove([0],rev+1).json()['deleted']
+
+def test_batch_delete_protects_packed_items():
+ w,p=setup()
+ items=[{'product_id':p,'listing_id':listing(p,sku=sku),'quantity':5} for sku in ('AAA','BBB','CCC')]
+ pk=post('',body(w,p,lock_inventory=False,items=items)).json()['id']
+ from io import BytesIO
+ from openpyxl import load_workbook
+ book=load_workbook(BytesIO(client.get(f'/api/shipping/{pk}/packing-template').content))
+ for row,value in [(3,3),(7,2),(8,30),(9,20),(10,10)]:book.active.cell(row,6,value)
+ raw=BytesIO();book.save(raw)
+ assert upload(pk,raw.getvalue(),True).status_code==200
+ rev=get(pk)['revision']
+ assert post(f'/{pk}/items-delete',{'revision':rev,'indices':[1,0]}).status_code==409
+ assert len(get(pk)['items'])==3
+ assert post(f'/{pk}/items-delete',{'revision':rev,'indices':[1,2]}).status_code==200
+ assert get(pk)['packed']==3 and len(get(pk)['packing_history'])==2

@@ -94,6 +94,32 @@ function itemBlocked(row:any){return !!(row.lock_inventory||row.locked||row.sta|
 function itemHint(row:any){return row.outbound_at?'已出库，不能修改':row.sta?'已关联 STA，请先取消 STA':row.lock_inventory||row.locked?'请先释放库存':''}
 function editItem(row:any,item:any,index:number){Object.assign(itemForm,{id:row.id,revision:row.revision,index,quantity:item.quantity,minimum:Math.max(1,item.packed||0),name:item.name,code:item.code});itemError.value='';itemEditor.value=true}
 async function saveItem(){if(busy.value)return;busy.value=true;itemError.value='';try{await api(`/shipping/${itemForm.id}/item-change`,{revision:itemForm.revision,index:itemForm.index,quantity:itemForm.quantity});itemEditor.value=false;ElMessage.success('计划数量已更新');await load()}catch(e){itemError.value=(e as Error).message}finally{busy.value=false}}
+function selectableDetails(row:any):number[]{
+ if(itemBlocked(row))return []
+ return (row.visible_items||row.items).flatMap((i:any,n:number)=>i.packed>0?[]:[i.original_index??n])
+}
+function toggleDetail(row:any,index:number,value:boolean){
+ const selected=new Set<number>(row.selectedDetails||[])
+ if(value)selected.add(index)
+ else selected.delete(index)
+ row.selectedDetails=[...selected]
+}
+async function deleteDetails(row:any){
+ const indices:number[]=[...(row.selectedDetails||[])]
+ if(busy.value||!indices.length||itemBlocked(row))return
+ const count=indices.reduce((sum,n)=>sum+row.items[n].quantity,0)
+ const all=indices.length===row.items.length
+ try{
+  await ElMessageBox.confirm(`从 ${row.number} 删除选中的 ${indices.length} 条明细（共 ${count} 件）？${all?'已选中全部明细，整个发货批次也将删除。':'其他明细保留。'}`,
+   '批量删除发货明细',{type:'warning',confirmButtonText:all?'删除整个批次':'确认删除明细',cancelButtonText:'取消'})
+  busy.value=true
+  await api(`/shipping/${row.id}/items-delete`,{revision:row.revision,indices})
+  row.selectedDetails=[]
+  ElMessage.success(`已删除 ${indices.length} 条发货明细`)
+  await load()
+ }catch(e){if(e!=='cancel'&&e!=='close')error.value=(e as Error).message}
+ finally{busy.value=false}
+}
 async function deleteItem(row:any,item:any,index:number){if(busy.value)return;try{await ElMessageBox.confirm(`从 ${row.number} 移除 ${item.code} · ${item.name} 的计划（${item.quantity} 件）？${row.items.length===1?'这是最后一条明细，批次也将删除。':'其他明细保留。'}`,'删除发货计划明细',{type:'warning',confirmButtonText:'删除',cancelButtonText:'取消'});busy.value=true;await api(`/shipping/${row.id}/item-change`,{revision:row.revision,index,quantity:0});ElMessage.success('计划明细已删除');await load()}catch(e){if(e!=='cancel'&&e!=='close')error.value=(e as Error).message}finally{busy.value=false}}
 async function editPacking(row:any){if(row.historical){ElMessage.warning('历史发货计划不能编辑装箱单');return}try{packingEdit.value=await api(`/shipping/${row.id}/detail`)}catch(e){error.value=(e as Error).message}}
 async function inventoryAction(row:any,action:string){if(busy.value)return;try{await ElMessageBox.confirm(`将未装箱的 ${row.remaining} 件创建为新的未锁定发货计划，并从当前计划扣减？`,'创建剩货计划',{type:'warning'});busy.value=true;const result=await api(`/shipping/${row.id}/${action}`,{revision:row.revision,request_id:uuid()});ElMessage.success(`已创建剩货计划 ${result.number}`);await load()}catch(e){if(e instanceof Error){error.value=e.message;ElMessage.error(e.message)}}finally{busy.value=false}}
@@ -126,7 +152,18 @@ async function rowInventoryAction(row:any,action:string){
 function hasOriginalPlan(row:any){return row.original_quantity!=null&&row.original_quantity!==row.quantity}
 async function remove(row:any){try{await ElMessageBox.confirm(`删除 ${row.number}？将释放该批次锁定库存，来源采购单的对应数量可再次生成计划。装箱历史保留。`,'删除发货计划',{type:'warning'});await api(`/shipping/${row.id}/delete`,{revision:row.revision});await load()}catch(e){if(e!=='cancel'&&e!=='close')error.value=(e as Error).message}}
 async function download(path:string,name:string,body?:any){const r=await fetch('/api'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-ERP-Client':'web'}:{},body:body?JSON.stringify(body):undefined});if(!r.ok){const d=await r.json();throw new Error(d.detail||'下载失败')}const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download=decodeURIComponent(r.headers.get('Content-Disposition')?.match(/filename\*=UTF-8''(.+)/i)?.[1]||'')||name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)}
-async function template(row:any){try{await download(`/shipping/${row.id}/packing-template`,row.number+'-装箱单.xlsx')}catch(e){error.value=(e as Error).message}}
+async function template(row:any){
+ const minimum=Math.max(1,row.boxes||0)
+ try{
+  const {value}=await ElMessageBox.prompt(
+   row.boxes ? `已装 ${row.boxes} 箱，导出时保留已有装箱数据。请输入需要的总箱数（${minimum}–400）。` : '需要几箱？请输入箱数（1–400）。',
+   '下载装箱单',{
+    inputValue:String(row.boxes||5),confirmButtonText:'下载',cancelButtonText:'取消',
+    inputValidator:v=>/^\d+$/.test(v.trim())&&Number(v)>=minimum&&Number(v)<=400||`请输入 ${minimum} 到 400 之间的整数`
+   })
+  await download(`/shipping/${row.id}/packing-template?boxes=${Number(value)}`,row.number+'-装箱单-'+row.title+'.xlsx')
+ }catch(e){if(e!=='cancel'&&e!=='close')error.value=(e as Error).message}
+}
 const uploadDialog=ref(false),uploadRow=ref<any>(null),uploadFile=ref<any>(null),uploadPreview=ref<any>(null),uploadError=ref('')
 function openUpload(row:any){uploadRow.value=row;uploadFile.value=null;uploadPreview.value=null;uploadError.value='';uploadDialog.value=true}
 async function pickFile(e:Event){uploadPreview.value=null;uploadError.value='';const f=(e.target as HTMLInputElement).files?.[0];if(!f)return;if(f.size>10000000){uploadError.value='文件不能超过10MB';return}busy.value=true;try{const data=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(f)});uploadFile.value={filename:f.name,content:data,revision:uploadRow.value.revision};uploadPreview.value=(await api(`/shipping/${uploadRow.value.id}/packing`,uploadFile.value)).preview}catch(e){uploadError.value=(e as Error).message}finally{busy.value=false}}
@@ -158,14 +195,29 @@ onMounted(async()=>{try{Object.assign(options,await api('/shipping/options'));aw
 <el-alert v-if="error" :title="error" type="error" :closable="false"/>
 <section class="shipping-list document-list-panel"><form class="shipping-filters" @submit.prevent="search"><el-input v-model="filters.q" placeholder="批次编号 / FBA货件号 / 采购单号 / SKU / 品名" clearable/><CountryMultiSelect v-model="filters.store" aria-label="发货店铺筛选" placeholder="全部店铺" clearable><el-option v-for="s in options.stores" :key="s" :value="s" :label="s"/></CountryMultiSelect><CountryMultiSelect class="shipping-multi" aria-label="国家筛选" filterable v-model="filters.country" placeholder="全部国家" clearable><el-option v-for="(v,k) in orderedCountryMap(options.countries)" :key="k" :value="k" :label="String(v)"/></CountryMultiSelect><CountryMultiSelect class="shipping-multi" v-model="filters.channel" aria-label="渠道筛选" placeholder="全部渠道"><el-option v-for="(v,k) in options.channels" :key="k" :value="k" :label="String(v)"/></CountryMultiSelect><CountryMultiSelect class="shipping-multi" v-model="filters.warehouse_id" aria-label="发货仓库筛选" filterable placeholder="发货仓库"><el-option v-for="w in filterWarehouses" :key="w.id" :value="String(w.id)" :label="w.name"/></CountryMultiSelect><el-checkbox v-model="filters.hide_history" @change="search">隐藏历史</el-checkbox><el-button type="primary" native-type="submit">查询</el-button><el-button v-if="admin" :disabled="selected.length<2||busy" @click="batchAction('merge')">合并批次</el-button><el-button v-if="admin" type="danger" plain :disabled="!selected.length||selected.some(t=>t.packing_id)||busy" @click="batchAction('delete')">批量删除</el-button><el-button @click="load">刷新列表</el-button><el-button v-if="admin" :disabled="busy" @click="planUploadOpen=true">上传发货计划</el-button><el-button v-if="admin" type="primary" @click="openEdit()">新增发货计划</el-button><DocumentColumnPicker v-model="shippingColumns.keys.value" :options="shippingColumns.options" title="发货计划"/><TableReset table-key="ShippingPanel/table-1"/></form>
 <template v-if="true"><el-table :key="'shippingColumns:'+shippingColumns.keys.value.join('|')" class="shipping-plan-table" show-summary :summary-method="shippingSummaries" border data-width-key="ShippingPanel/table-1" @header-dragend="(width: number, _old: number, column: any) => tableWidths.resize('table-1', width, column)" @header-contextmenu="(column: any, event: MouseEvent) => tableWidths.resetColumn('table-1', column, event)" :data="rows" v-loading="loading" row-key="id" @selection-change="(v:any[])=>selected=v" empty-text="暂无发货计划。请从采购单选择生成批次，或手动新增。"><el-table-column :column-key="'column-1'" v-if="admin" type="selection" :width="tableWidths.width('table-1', 'column-1', '45')"/>
-<el-table-column :column-key="'column-2'" :width="tableWidths.width('table-1', 'column-2', undefined)" type="expand"><template #default="{row}"><div class="shipping-detail-wrap nested-detail"><template v-if="true"><el-table border data-width-key="ShippingPanel/detail-items" :data="row.visible_items||row.items" class="shipping-detail-table" @header-dragend="(width:number,_old:number,column:any)=>tableWidths.resize('detail-items',width,column)" @header-contextmenu="(column:any,event:MouseEvent)=>tableWidths.resetColumn('detail-items',column,event)">
-<el-table-column column-key="image" label="图片" :width="tableWidths.width('detail-items','image',75)"><template #default="{row:i}"><img v-if="i.image_url" :src="i.image_url" class="shipping-detail-image"/><span v-else>—</span></template></el-table-column>
+<el-table-column :column-key="'column-2'" :width="tableWidths.width('table-1', 'column-2', undefined)" type="expand"><template #default="{row}"><div class="shipping-detail-wrap nested-detail" :class="{'with-selection':admin}"><template v-if="true"><el-table border data-width-key="ShippingPanel/detail-items" :data="row.visible_items||row.items" class="shipping-detail-table" @header-dragend="(width:number,_old:number,column:any)=>tableWidths.resize('detail-items',width,column)" @header-contextmenu="(column:any,event:MouseEvent)=>tableWidths.resetColumn('detail-items',column,event)">
+<el-table-column v-if="admin" column-key="detail-selection" width="45" align="center" :resizable="false">
+ <template #header>
+  <el-checkbox aria-label="全选可删除的发货明细" :disabled="busy||!selectableDetails(row).length"
+   :model-value="!!row.selectedDetails?.length&&row.selectedDetails.length===selectableDetails(row).length"
+   :indeterminate="!!row.selectedDetails?.length&&row.selectedDetails.length<selectableDetails(row).length"
+   @change="(v:unknown)=>row.selectedDetails=v?selectableDetails(row):[]"/>
+ </template>
+ <template #default="{row:i,$index}">
+  <span :title="itemHint(row)||(i.packed?'请先在装箱单中移除该商品':'')">
+   <el-checkbox :aria-label="'选择发货明细 '+(i.sku||i.code)" :disabled="busy||itemBlocked(row)||i.packed>0"
+    :model-value="!!row.selectedDetails?.includes(i.original_index??$index)" @change="(v:unknown)=>toggleDetail(row,i.original_index??$index,!!v)"/>
+  </span>
+ </template>
+</el-table-column>
+<el-table-column column-key="image" label="图片" :width="tableWidths.width('detail-items','image',85)"><template #default="{row:i}"><img v-if="i.image_url" :src="i.image_url" class="shipping-detail-image"/><span v-else>—</span></template></el-table-column>
 <el-table-column column-key="product" label="标品编码 / 品名" min-width="240" :width="tableWidths.width('detail-items','product',undefined)"><template #default="{row:i}"><b>{{i.code}}</b><div>{{i.name}}</div></template></el-table-column>
 <el-table-column column-key="sku" label="SKU / FNSKU" min-width="260" :width="tableWidths.width('detail-items','sku',undefined)"><template #default="{row:i}"><div>{{i.sku||'待选择店铺 SKU'}}</div><small>{{i.fnsku||'FNSKU待补齐'}}</small></template></el-table-column>
 <el-table-column column-key="quantity" prop="quantity" label="计划发货量" align="center" :width="tableWidths.width('detail-items','quantity',175)"><template #default="{row}"><span class="planned-quantity"><span>{{row.visible_quantity??row.quantity}}</span><small v-if="hasOriginalPlan(row)" class="original-plan">原计划: {{row.original_quantity}}</small></span></template></el-table-column>
 <el-table-column column-key="packed" prop="packed" label="已装箱量" align="center" :width="tableWidths.width('detail-items','packed',100)"/>
 <el-table-column column-key="difference" label="总计划差额" align="center" :width="tableWidths.width('detail-items','difference',130)"><template #default="{row:i}"><span class="plan-difference" :class="{'positive':i.total_plan_difference>0,'negative':i.total_plan_difference<0}" :title="row.historical?'历史发货计划不参与总计划差额计算':`仓库可用量 ${i.warehouse_available??'—'} − 未完成计划总量 ${i.total_planned_quantity??'—'}`">{{i.total_plan_difference??'—'}}</span></template></el-table-column>
-<el-table-column v-if="admin" column-key="actions" label="操作" fixed="right" :width="tableWidths.width('detail-items','actions',145)"><template #default="{row:i,$index}"><span :title="itemHint(row)"><el-button link type="primary" :disabled="busy||itemBlocked(row)" @click="editItem(row,i,i.original_index??$index)">编辑</el-button></span><span :title="itemHint(row)||(i.packed?'请先在装箱单中移除该商品':'')"><el-button link type="danger" :disabled="busy||itemBlocked(row)||i.packed>0" @click="deleteItem(row,i,i.original_index??$index)">删除</el-button></span></template></el-table-column>
+<el-table-column v-if="admin" column-key="actions" label="操作" fixed="right" :width="tableWidths.width('detail-items','actions',145)">
+<template #header><el-button link type="danger" :disabled="busy||itemBlocked(row)||!row.selectedDetails?.length" @click.stop="deleteDetails(row)">批量删除明细{{row.selectedDetails?.length?' ('+row.selectedDetails.length+')':''}}</el-button></template><template #default="{row:i,$index}"><span :title="itemHint(row)"><el-button link type="primary" :disabled="busy||itemBlocked(row)" @click="editItem(row,i,i.original_index??$index)">编辑</el-button></span><span :title="itemHint(row)||(i.packed?'请先在装箱单中移除该商品':'')"><el-button link type="danger" :disabled="busy||itemBlocked(row)||i.packed>0" @click="deleteItem(row,i,i.original_index??$index)">删除</el-button></span></template></el-table-column>
 </el-table></template></div></template></el-table-column>
 <template v-for="columnKey in shippingColumns.keys.value" :key="columnKey">
 <el-table-column v-if="columnKey==='column-3'" :column-key="'column-3'" label="批次编号" :width="tableWidths.width('table-1', 'column-3', '230')"><template #default="{row}"><div class="shipping-batch"><DocumentHistory kind="shipping_plan" :document-key="row.id" :refresh="row.revision"><template #identifier><el-button link type="primary" @click="showDetail(row)">{{row.number}}</el-button><CopyValue label="发货计划编号" :value="row.number"/></template></DocumentHistory><div class="shipping-source"><span class="source-number" :title="sourceNumbers(row)[0]">{{sourceNumbers(row)[0]||(row.historical?'历史导入':row.source==='receipt'?'历史到货生成':row.source==='purchase_plan'?'采购计划':row.source==='purchase'?'采购单':'手动新增')}}</span><el-popover v-if="sourceNumbers(row).length>1" trigger="click" placement="bottom-start" :width="220"><template #reference><button class="source-more" :aria-label="`展开 ${row.number} 的其他来源批次号`" @click.stop>▾</button></template><div class="source-list"><div v-for="code in sourceNumbers(row).slice(1)" :key="code">{{code}}</div></div></el-popover></div></div></template></el-table-column>
@@ -221,7 +273,7 @@ onMounted(async()=>{try{Object.assign(options,await api('/shipping/options'));aw
 .shipping-toolbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.shipping-toolbar p{font-size:13px}.shipping-filters{display:grid;grid-template-columns:minmax(250px,2fr) repeat(4,minmax(110px,1fr)) auto;gap:10px;padding:20px}.shipping-filters>.el-checkbox{flex-shrink:0;margin-right:0}.shipping-actions{display:flex;flex-wrap:wrap;gap:4px 10px}.shipping-actions .el-button{margin:0}.shipping-panel small{display:block;color:#8a9b92;font-size:12px;margin-top:5px}.shipping-thumb{display:flex;gap:8px;align-items:center}.shipping-thumb img{width:42px;height:42px;object-fit:contain;border:1px solid #e5ece7;border-radius:6px}.shipping-items{padding:10px 30px}.shipping-items>div{display:flex;align-items:center;gap:15px;padding:10px;border-bottom:1px solid #edf2ef}.shipping-items img{width:45px;height:45px;object-fit:contain}.shipping-items strong{margin-left:auto}.shipping-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.shipping-picker{display:flex;gap:10px;margin:15px 0}.shipping-picker .el-select{min-width:300px}.shipping-box{padding:15px;margin:10px 0;background:#f1f7f4;border-radius:8px;line-height:1.8}.el-pagination{padding:20px;justify-content:flex-end}@media(max-width:1200px){.shipping-filters{grid-template-columns:repeat(3,1fr)}.shipping-grid{grid-template-columns:repeat(2,1fr)}}
 .shipping-list{border:0;border-radius:0;background:#fff;box-shadow:none}.shipping-state-tabs{background:#fff;padding:0 18px}.shipping-state-tabs :deep(.el-tabs__header){margin-bottom:0}.shipping-state-tabs :deep(.el-tabs__content){display:none}.shipping-toolbar{padding:14px 12px 0;margin-bottom:12px;gap:14px;flex-wrap:wrap}
 
-.shipping-list{container-type:inline-size}.shipping-detail-wrap{box-sizing:border-box;width:100%;margin:0;padding:14px 40px 18px;background:#f2f6f4}.shipping-detail-table{width:min(1360px,calc(100cqw - 80px));min-width:980px}.shipping-detail-image{width:44px;height:44px;object-fit:contain}.plan-difference{font-weight:600;font-variant-numeric:tabular-nums}.plan-difference.positive{color:#21836b}.plan-difference.negative{color:#d94444}@media(max-width:1200px){.shipping-detail-wrap{padding:12px 24px}}
+.shipping-list{container-type:inline-size}.shipping-detail-wrap{box-sizing:border-box;width:100%;margin:0;padding:10px 18px 14px 89px;background:#f2f6f4}.shipping-detail-wrap.with-selection{padding-left:44px}.shipping-detail-table{width:min(1360px,calc(100cqw - 107px));min-width:980px}.with-selection .shipping-detail-table{width:min(1405px,calc(100cqw - 62px))}.shipping-detail-image{width:44px;height:44px;object-fit:contain}.plan-difference{font-weight:600;font-variant-numeric:tabular-nums}.plan-difference.positive{color:#21836b}.plan-difference.negative{color:#d94444}@media(max-width:1200px){.shipping-detail-wrap,.shipping-detail-wrap.with-selection{padding:12px 24px}.shipping-detail-table,.with-selection .shipping-detail-table{width:calc(100cqw - 48px)}}
 </style>
 
 <style scoped>
