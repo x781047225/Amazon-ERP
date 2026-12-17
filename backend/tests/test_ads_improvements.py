@@ -69,18 +69,18 @@ def test_worker_once_baseline_and_rollback(monkeypatch):
     assert [p['bid'] for p in Remote.calls]==[.8,1]
     with Session() as db:assert db.get(AdsStrategyBinding,'b').runtime['rolled_back']
 
-def test_worker_unknown_never_replays_and_manual_change_stops(monkeypatch):
+def test_worker_unknown_never_replays_and_manual_change_restores(monkeypatch):
     setup_worker(monkeypatch);Remote.unknown=True;worker.run_binding('b',AT);worker.run_binding('b',AT+timedelta(hours=2))
     assert len(Remote.calls)==1
     with Session() as db:assert db.get(AdsStrategyBinding,'b').runtime['status']=='unknown'
     Remote.value=.8;worker.run_binding('b',AT+timedelta(hours=4));assert len(Remote.calls)==1
     with Session() as db:assert db.get(AdsStrategyBinding,'b').runtime['status']=='succeeded'
-    # Next boundary would restore 1; an external edit must be preserved.
-    Remote.value=.5;worker.run_binding('b',AT.replace(hour=23));assert len(Remote.calls)==1
-    with Session() as db:assert db.get(AdsStrategyBinding,'b').runtime['status']=='conflict'
+    # Next boundary restores the saved baseline despite a temporary bid edit.
+    Remote.unknown=False;Remote.value=.5;worker.run_binding('b',AT.replace(hour=23));assert Remote.value==1 and len(Remote.calls)==2
+    with Session() as db:assert db.get(AdsStrategyBinding,'b').runtime['status']=='succeeded'
 
-@pytest.mark.parametrize('legacy_conflict',[False,True])
-def test_manual_budget_change_keeps_schedule_and_updates_its_baseline(monkeypatch,legacy_conflict):
+@pytest.mark.parametrize('legacy_conflict',[False,True,'rebased'])
+def test_manual_budget_change_preserves_baseline(monkeypatch,legacy_conflict):
     seed()
     remote={'campaignId':'1','state':'ENABLED','budget':{'budgetType':'DAILY','budget':10}}
     writes=[]
@@ -94,32 +94,38 @@ def test_manual_budget_change_keeps_schedule_and_updates_its_baseline(monkeypatc
     monkeypatch.setattr(worker,'Client',BudgetRemote)
     monkeypatch.setattr(worker,'remote_one',lambda *_:deepcopy(remote))
     with Session.begin() as db:
-        db.add(AdsStrategy(id='t',owner='test-admin',name='分时预算',country='FR',kind='budget',config=config()))
+        cfg=config()
+        cfg['windows'][0].update(start='07:30',end='18:30',percent=-50)
+        db.add(AdsStrategy(id='t',owner='test-admin',name='分时预算',country='FR',kind='budget',config=cfg))
         db.flush()
         db.add(AdsStrategyBinding(id='b',template_id='t',profile_id=PID,kind='campaign',entity_id='1',campaign_id='1',name='测试活动',field='dailyBudget',original={'value':10},runtime={'last_value':10},next_at=AT))
     worker.run_binding('b',AT)
-    assert writes==[8]
-    remote['budget']['budget']=11
+    assert writes==[5]
+    remote['budget']['budget']=7
     with Session.begin() as db:
         b=db.get(AdsStrategyBinding,'b')
-        if legacy_conflict:
+        if legacy_conflict=='rebased':
+            b.runtime={'last_value':3.5,'status':'succeeded','budget_baseline':7}
+            b.updated_at=AT
+            remote['budget']['budget']=3.5
+        elif legacy_conflict:
             b.runtime={**b.runtime,'status':'conflict'}
         else:
             e=db.get(AdsEntity,(PID,'campaign','1'))
             e.data=deepcopy(remote);e.synced_at=AT+timedelta(seconds=20)
     worker.run_binding('b',AT+timedelta(minutes=1))
     worker.run_binding('b',AT+timedelta(minutes=2))
-    assert writes==[8,8.8]
+    assert writes==[5] and remote['budget']['budget']==(3.5 if legacy_conflict=='rebased' else 7)
     worker.run_binding('b',AT.replace(hour=23))
-    assert writes==[8,8.8,11]
+    assert writes==[5,10]
     with Session() as db:
         b=db.get(AdsStrategyBinding,'b')
-        assert b.active and b.original=={'value':10} and b.runtime['budget_baseline']==11
+        assert b.active and b.original=={'value':10} and 'budget_baseline' not in b.runtime
         events=list(db.scalars(select(AdsChange).where(AdsChange.before['_binding'].astext=='b')))
-        assert sum('已更新策略基准' in (log.error or '') for log in events)==1
+        assert sum('已更新策略基准' in (log.error or '') for log in events)==0
     with Session.begin() as db:db.get(AdsStrategy,'t').enabled=False
     worker.run_binding('b',AT.replace(hour=23,minute=1))
-    assert writes==[8,8.8,11,10]
+    assert writes==[5,10]
 
 
 def test_strategy_apply_conflict_scoping_and_group_visibility(monkeypatch):
@@ -305,8 +311,14 @@ def test_budget_preview_by_local_time(monkeypatch):
         monkeypatch.setattr(rules,'now',lambda:AT.replace(hour=hour,minute=30))
         return client.get(path).json()['bindings'][0]
     row=preview(6)  # 07:30 Paris
-    assert row['base_budget']==4 and row['target_budget']==2 and row['runtime']['last_value']==4
-    assert preview(17)['target_budget']==4
+    assert row['base_budget']==6 and row['target_budget']==3 and row['runtime']['last_value']==4
+    assert preview(17)['target_budget']==6
+    url='/api/advertising/strategy-bindings/preview/baseline'
+    assert client.post(url,json={'expected':6,'value':0.5},headers=HEAD).status_code==422
+    assert client.post(url,json={'expected':6,'value':1},headers=HEAD).status_code==422
+    assert client.post(url,json={'expected':6,'value':8},headers=HEAD).status_code==200
+    assert client.post(url,json={'expected':6,'value':10},headers=HEAD).status_code==409
+    assert preview(6)['target_budget']==4 and preview(17)['target_budget']==8
     with Session.begin() as db:
         t=db.get(AdsStrategy,tid)
         t.config={**t.config,'start':'2026-11-22'}
@@ -324,3 +336,20 @@ def test_budget_preview_fixed_and_rollback():
     t.config['rollback']='none'
     assert rules.budget_preview(t,b,PROFILE,AT)['target_budget'] is None
     assert rules.budget_preview(template('state'),b,PROFILE,AT)=={}
+
+
+def test_explicit_bid_baseline_edit_and_temporary_bid(monkeypatch):
+    setup_worker(monkeypatch)
+    worker.run_binding('b',AT)
+    Remote.value=2
+    worker.run_binding('b',AT+timedelta(minutes=1))
+    assert Remote.value==2
+    monkeypatch.setattr(rules,'now',lambda:AT+timedelta(minutes=2))
+    url='/api/advertising/strategy-bindings/b/baseline'
+    assert client.post(url,json={'expected':1,'value':1.5},headers=HEAD).status_code==200
+    assert Remote.value==2
+    worker.run_binding('b',AT+timedelta(minutes=3))
+    assert Remote.value==1.2
+    Remote.value=.7
+    worker.run_binding('b',AT.replace(hour=23))
+    assert Remote.value==1.5

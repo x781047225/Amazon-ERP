@@ -165,14 +165,16 @@ def binding_data(b):return {k:getattr(b,k) for k in ('id','template_id','profile
 
 def budget_preview(template,binding,profile,at):
     """Read-only target at response time, independent of the last worker result."""
-    if not template or template.kind!='budget' or not profile:return {}
-    from .ads_strategy_worker import baseline,desired,NO_CHANGE
-    reference=binding.runtime.get('budget_baseline')
+    if not template or template.kind not in ('budget','bid') or not profile:return {}
+    from .ads_strategy_worker import binding_base,desired,NO_CHANGE
+    base=binding_base(template.config,binding)
     try:
-        base=baseline(template.config,binding.original['value'] if reference is None else reference)
-        target,rolling=desired(template,binding,profile,at,budget_baseline=reference)
+        target,rolling=desired(template,binding,profile,at)
     except (ValueError,KeyError,TypeError,ArithmeticError):
-        return {'target_budget':None,'budget_note':'无法计算'}
+        target,rolling=None,False
+    if template.kind=='bid':
+        return {'base_bid':base,'target_bid':None if target is NO_CHANGE else target}
+    if target is None:return {'base_budget':base,'target_budget':None,'budget_note':'无法计算'}
     if target is NO_CHANGE:
         note='不回调' if rolling else '未生效 · '+str(template.config['start'])
         return {'base_budget':base,'target_budget':None,'budget_note':note}
@@ -271,6 +273,7 @@ def edit_template(identifier:str,body:Template,actor=Depends(require_admin)):
             previous=t.config
         if t.enabled==body.enabled and {**previous,'countries':template_sites(t)}=={**config,'countries':sites}:
             return template_data(t)
+        prior_config=t.config
         t.country=sites[0]
         t.enabled=body.enabled
         t.config=config
@@ -278,6 +281,9 @@ def edit_template(identifier:str,body:Template,actor=Depends(require_admin)):
         bindings=select(AdsStrategyBinding,AdsProfile).join(AdsProfile,AdsStrategyBinding.profile_id==AdsProfile.id).where(
             AdsStrategyBinding.template_id==identifier,AdsStrategyBinding.active==True)
         for b,profile in db.execute(bindings):
+            if t.kind in ('budget','bid') and 'baseline' not in b.original:
+                from .ads_strategy_worker import binding_base
+                b.original={**b.original,'baseline':binding_base(prior_config,b)}
             b.next_at=now()
             if t.enabled and t.kind=='inventory' and t.config.get('inventory_frequency')=='daily':
                 from .ads_strategy_worker import next_check
@@ -526,6 +532,8 @@ def apply_profiles(identifier,changes,job=None):
                 reject(p,e,'对象已有同类策略或回调尚未完成')
                 continue
             saved+=1
+            if t.kind in ('budget','bid') and t.config.get('baseline')=='fixed':
+                original['baseline']=t.config['fixed']
             next_at=now()
             if t.kind=='inventory' and t.config.get('inventory_frequency')=='daily':
                 from .ads_strategy_worker import next_check
@@ -557,6 +565,38 @@ def remove_binding(identifier:str,actor=Depends(require_admin)):
         if not b:raise HTTPException(404,'应用记录不存在')
         profile_checked(db,b.profile_id);template_checked(db,b.template_id)
         deactivate_binding(b)
+    return {'ok':True}
+
+class BaselineEdit(Strict):
+    expected:float=Field(strict=True,gt=0)
+    value:float=Field(strict=True,gt=0,le=10000)
+
+@router.post('/strategy-bindings/{identifier}/baseline')
+def edit_baseline(identifier:str,body:BaselineEdit,actor=Depends(require_admin)):
+    from .ads_strategy_worker import binding_base,numeric,execution_event,price_target
+    with Session.begin() as db:
+        if not db.scalar(text('SELECT pg_try_advisory_xact_lock(hashtext(:k))'),{'k':'ads-rule:'+identifier}):
+            raise HTTPException(409,'策略执行中，请稍后再修改')
+        b=db.get(AdsStrategyBinding,identifier,with_for_update=True)
+        if not b or not b.active:raise HTTPException(404,'应用记录不存在或已取消')
+        p=profile_checked(db,b.profile_id)
+        t=template_checked(db,b.template_id)
+        if t.kind not in ('budget','bid'):raise HTTPException(422,'仅支持分时预算和分时竞价')
+        if b.runtime.get('status') in ('sending','unknown'):raise HTTPException(409,'请等待上次提交结果核对完成')
+        minimum=1 if t.kind=='budget' else 0.02
+        if body.value<minimum or numeric(body.value)!=body.value:raise HTTPException(422,f'基准至少为 {minimum}，最多两位小数')
+        old=binding_base(t.config,b)
+        if old!=body.expected:raise HTTPException(409,'基准已变更，请刷新后重试')
+        if old==body.value:return {'ok':True}
+        for w in t.config.get('windows',[]):
+            try:price_target(b.field,body.value,w)
+            except ValueError as ex:raise HTTPException(422,f"{w['start']}–{w['end']}：{ex}") from ex
+        label='基准预算' if t.kind=='budget' else '基准竞价'
+        message=f"{actor['username']} 修改{label}：{old} → {body.value} {p.currency}"
+        b.original={**b.original,'baseline':body.value}
+        b.runtime={**b.runtime,'status':'baseline_changed','approved':None,'pending_value':None,'message':message}
+        b.next_at=b.updated_at=now()
+        execution_event(db,b,t,'succeeded',message)
     return {'ok':True}
 
 @router.post('/strategy-bindings/{identifier}/approve')

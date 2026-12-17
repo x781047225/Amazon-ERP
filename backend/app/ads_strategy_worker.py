@@ -39,27 +39,38 @@ def window_at(config,local):
 def numeric(value):return float(Decimal(str(value)).quantize(Decimal('.01'),rounding=ROUND_HALF_UP))
 def baseline(config,original):return config['fixed'] if config.get('baseline')=='fixed' else original
 
-def rollback(template,binding,budget_baseline=None):
+def binding_base(config,binding):
+    # Never use the legacy runtime budget_baseline, which tracked external edits.
+    if 'baseline' in binding.original:return binding.original['baseline']
+    return baseline(config,binding.original['value'])
+
+def price_slot(config,profile,at):
+    local=at.astimezone(ZoneInfo(profile.timezone))
+    w=window_at(config,local)
+    if not w:return 'outside'
+    anchor=local.date()-timedelta(days=int(local.hour*60+local.minute<minute(w['start'])))
+    return f"{anchor}/{w['start']}/{w['end']}"
+
+def rollback(template,binding):
     c=template.config;mode=c.get('rollback','original')
     if mode=='none':return NO_CHANGE
     if mode=='original':return binding.original['value']
     if binding.field=='state':return c.get('rollback_state','PAUSED')
     if mode=='fixed':return c['rollback_value']
-    reference=binding.original['value'] if budget_baseline is None else budget_baseline
-    return numeric(baseline(c,reference)*c['rollback_value'])
+    return numeric(binding_base(c,binding)*c['rollback_value'])
 
 def budget_window(template,binding,profile,at):
     if template.kind!='state_budget' or not binding.active or not template.enabled or template.deleted:return None
     local=at.astimezone(ZoneInfo(profile.timezone));day=str(local.date());c=template.config
     return window_at(c,local)
 
-def desired(template,binding,profile,at,stock=None,budget=None,budget_baseline=None):
+def desired(template,binding,profile,at,stock=None,budget=None):
     if template.kind=='acos_budget':return NO_CHANGE,False
     c=template.config;local=at.astimezone(ZoneInfo(profile.timezone));day=str(local.date())
     w=window_at(c,local) if template.kind!='inventory' else None
     ended=bool(c.get('end') and day>c['end'] and w is None)
     disabled=not binding.active or not template.enabled or template.deleted or ended
-    if disabled:return rollback(template,binding,budget_baseline),True
+    if disabled:return rollback(template,binding),True
     if c.get('start') and day<c['start']:return NO_CHANGE,False
     if template.kind=='inventory':
         if not stock or not stock.get('inventory_synced_at'):raise ValueError('库存未同步，本轮不调整')
@@ -79,16 +90,17 @@ def desired(template,binding,profile,at,stock=None,budget=None,budget_baseline=N
         compare,_=BUDGET_OPERATORS[w['budget_operator']]
         matched=compare(actual,amount)
         return w['state'] if matched else NO_CHANGE,False
-    reference=binding.original['value'] if budget_baseline is None else budget_baseline
-    value=baseline(c,reference)
+    return price_target(binding.field,binding_base(c,binding),w),False
+
+def price_target(field,value,w):
     if w:
         value=Decimal(str(value))*(Decimal(1)+Decimal(str(w['percent']))/100)
         if w.get('minimum') is not None:value=max(value,Decimal(str(w['minimum'])))
         if w.get('maximum') is not None:value=min(value,Decimal(str(w['maximum'])))
     value=numeric(value)
-    if binding.field=='dailyBudget' and value<1:raise ValueError('计算预算小于1，请调整模板下限')
+    if field=='dailyBudget' and value<1:raise ValueError('计算预算小于1，请调整模板下限')
     if not 0<value<=10000:raise ValueError('计算竞价或预算超出允许范围')
-    return value,False
+    return value
 
 def next_check(t,p,at):
     if t.kind=='acos_budget':
@@ -129,9 +141,9 @@ def _run(identifier,at,report_cache=None):
         if not t or not p:return
         rt=copy.deepcopy(b.runtime)
         hourly=t.kind=='acos_budget'
-        budget_strategy=t.kind=='budget' and b.field=='dailyBudget'
-        budget_active=budget_strategy and b.active and t.enabled and not t.deleted
-        if not hourly and (rt.get('status')=='failed' or (rt.get('status')=='conflict' and not budget_active)):return
+        scheduled_price=t.kind in ('budget','bid')
+        price_active=scheduled_price and b.active and t.enabled and not t.deleted
+        if not hourly and (rt.get('status')=='failed' or (rt.get('status')=='conflict' and not price_active)):return
         if not b.active and rt.get('rolled_back'):return
         e=db.get(AdsEntity,(b.profile_id,b.kind,b.entity_id))
     try:
@@ -188,7 +200,7 @@ def _run(identifier,at,report_cache=None):
             rt.update(changes)
             condition_note=f'{note}，日预算 {actual} → {target} {p.currency}'
         else:
-            target,rolling=desired(t,b,p,at,stock,budget,budget_baseline=rt.get('budget_baseline'))
+            target,rolling=desired(t,b,p,at,stock,budget)
         if condition:rt['budget_condition_met']=target is not NO_CHANGE
         if rolling and (rt.get('rolled_back') or rt.get('status')=='conflict'):return
         if target is NO_CHANGE:
@@ -196,39 +208,28 @@ def _run(identifier,at,report_cache=None):
                 live=db.get(AdsStrategyBinding,identifier);live.next_at=next_check(t,p,at);live.updated_at=at
                 live.runtime={**rt,'status':'idle','message':('预算条件未满足，保持现状；'+condition_note) if condition_note else ('不在设置时段内，保持现状' if t.kind=='state_budget' and not rolling else '保持现状'),'rolled_back':rolling}
             return
-        last_value=rt.get('last_value',b.original['value'])
-        follows_current_budget=budget_active and not rolling and t.config.get('baseline')!='fixed'
-        snapshot_at=e.synced_at.isoformat() if e and e.synced_at else None
-        cached_budget_changed=(follows_current_budget and snapshot_at!=rt.get('budget_snapshot_at')
-                               and not equal_value(b.field,campaign_values(e.data).get(b.field),last_value))
-        # A changed budget snapshot or an old budget conflict needs a live check within the same window.
-        if not hourly and rt.get('status') not in ('sending','unknown','pending','conflict') and not cached_budget_changed and equal_value(b.field,rt.get('last_value'),target) and (not condition or equal_value(b.field,remote.get(b.field),target)):
+        same_slot=True
+        previous_target=rt.get('last_value')
+        if scheduled_price:
+            slot='rollback' if rolling else price_slot(t.config,p,at)
+            same_slot=rt.get('price_slot',slot)==slot
+            rt['price_slot']=slot
+            if price_active and not rolling and rt.get('status')=='conflict':
+                rt['status']='idle'
+            # Legacy auto-rebased rows already ran this interval. Do not apply a second
+            # discount on upgrade. Track the planned target separately from the last write.
+            if 'budget_baseline' in rt and not rolling and rt.get('status') in ('idle','succeeded') and price_slot(t.config,p,b.updated_at)==slot:
+                rt['price_target']=target
+            previous_target=rt.get('price_target',previous_target)
+            rt['price_target']=target
+            rt.pop('budget_baseline',None)
+            rt.pop('budget_snapshot_at',None)
+        # One adjustment per interval. Manual edits during that interval remain temporary.
+        if not hourly and same_slot and rt.get('status') not in ('sending','unknown','pending','conflict','baseline_changed') and equal_value(b.field,previous_target,target) and (not condition or equal_value(b.field,remote.get(b.field),target)):
             with Session.begin() as db:
                 live=db.get(AdsStrategyBinding,identifier);live.next_at=next_check(t,p,at);live.updated_at=at
-                live.runtime={**rt,'status':'idle','message':'当前值符合策略','rolled_back':rolling}
+                live.runtime={**rt,'status':'idle','message':'当前时段已检查，等待下一时段' if scheduled_price else '当前值符合策略','rolled_back':rolling}
             return
-        if budget_active and not rolling:
-            c=Client(b.profile_id);remote=remote_one(c,b.kind,b.entity_id)
-            if not remote or remote.get('state')=='ARCHIVED':raise ValueError('对象已归档或不存在')
-            actual=campaign_values(remote).get(b.field)
-            rt['budget_snapshot_at']=snapshot_at
-            if not equal_value(b.field,actual,last_value):
-                if (remote.get('budget') or {}).get('budgetType')!='DAILY' or isinstance(actual,bool) or not isinstance(actual,(int,float,Decimal)) or not math.isfinite(actual) or actual<=0:
-                    raise ValueError('未取得有效每日预算，本轮不调整')
-                actual=numeric(actual)
-                message=f'每日预算由 {last_value} 调整为 {actual} {p.currency}；'
-                if follows_current_budget:
-                    target,_=desired(t,b,p,at,budget_baseline=actual)
-                    rt['budget_baseline']=actual
-                    message+='已更新策略基准，继续按原时段执行'
-                else:
-                    message+='继续按模板固定基准执行'
-                rt.update(status='idle',last_value=actual,approved=None,message=message)
-                with Session.begin() as db:
-                    current=db.get(AdsStrategy,b.template_id);live=db.get(AdsStrategyBinding,identifier)
-                    if current.revision!=t.revision or live.active!=b.active:return
-                    live.runtime=rt.copy();live.updated_at=at
-                    execution_event(db,b,t,'succeeded',message)
         if t.config.get('execution')=='manual' and not rolling and rt.get('approved')!=target:
             with Session.begin() as db:
                 live=db.get(AdsStrategyBinding,identifier);live.next_at=next_check(t,p,at);live.updated_at=at
@@ -245,7 +246,11 @@ def _run(identifier,at,report_cache=None):
             if not parent or parent.get('state')=='ARCHIVED' or not valid_bid(parent.get('defaultBid')):
                 raise ValueError('未取得有效的广告组默认竞价，本轮不调整')
             actual=parent['defaultBid']
-        if not equal_value(b.field,actual,target) and not equal_value(b.field,actual,rt.get('last_value',b.original['value'])):
+        if scheduled_price:
+            if b.field=='dailyBudget' and (remote.get('budget') or {}).get('budgetType')!='DAILY':
+                raise ValueError('未取得有效每日预算，本轮不调整')
+            if not valid_bid(actual):raise ValueError('未取得有效预算或竞价，本轮不调整')
+        if not scheduled_price and not equal_value(b.field,actual,target) and not equal_value(b.field,actual,rt.get('last_value',b.original['value'])):
             with Session.begin() as db:
                 live=db.get(AdsStrategyBinding,identifier);live.runtime={**rt,'status':'conflict','message':'检测到人工或其他规则修改，已停止本策略；请取消后重新应用'};live.updated_at=at
                 execution_event(db,b,t,'failed',live.runtime['message'])

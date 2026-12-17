@@ -14,7 +14,7 @@ const tableWidths=useTableWidths('AdsStrategyPanel')
 const executionLog=ref<any>(null)
 const props=defineProps<{profiles:any[],context?:any,store:string,country:string}>()
 const names:Record<string,string>={state:'分时状态',state_budget:'分时状态-预算',budget:'分时预算',acos_budget:'ACOS 整点加预算',bid:'分时竞价',inventory:'库存规则'}
-const states:Record<string,string>={waiting:'等待检查',idle:'已检查',pending:'待确认',sending:'提交中',succeeded:'已执行',failed:'失败',unknown:'待核对',conflict:'外部修改'}
+const states:Record<string,string>={baseline_changed:'基准已修改',waiting:'等待检查',idle:'已检查',pending:'待确认',sending:'提交中',succeeded:'已执行',failed:'失败',unknown:'待核对',conflict:'外部修改'}
 const data=ref<any>({templates:[],bindings:[]}),busy=ref(false),dialog=ref(false),readOnly=ref(false),form=ref<any>({}),applying=ref<any>(null),applyStore=ref(''),applyGroup=ref(''),q=ref(''),choices=shallowRef<any[]>([]),selected=ref<any[]>([]),options=shallowRef<any>({campaigns:[],groups:[]}),details=ref<any>(null)
 const conversionDay=ref('')
 const sites=(t:any):string[]=>t?.config?.countries?.length?t.config.countries:t?.country?[t.country]:[]
@@ -258,6 +258,20 @@ async function apply(){
     closeApply()
   }catch(e){ElMessage.error((e as Error).message)}finally{busy.value=false}
 }
+async function editBaseline(row:any){
+ const budget=row.field==='dailyBudget',label=budget?'基准预算':'基准竞价'
+ const expected=budget?row.base_budget:row.base_bid,minimum=budget?1:0.02
+ try{
+  const {value}=await ElMessageBox.prompt(
+   `${row.name} · ${moneyLabel(row,expected)}。保存后，下次检查将按新基准计算当前时段目标。`,
+   '修改'+label,{inputValue:String(expected),confirmButtonText:'保存',cancelButtonText:'取消',
+    inputValidator:v=>/^\d+(\.\d{1,2})?$/.test(v.trim())&&Number(v)>=minimum&&Number(v)<=10000||`请输入 ${minimum} 至 10000 之间的金额，最多两位小数`})
+  if(Number(value)===expected)return
+  await api('/advertising/strategy-bindings/'+row.id+'/baseline',{expected,value:Number(value)})
+  ElMessage.success(label+'已更新')
+  await load()
+ }catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error((e as Error).message)}
+}
 async function unbind(b:any){try{await ElMessageBox.confirm('取消后按模板回调设置处理此对象。','取消应用');await mutate('/strategy-bindings/'+b.id,'DELETE');await load()}catch(e){if(e instanceof Error)ElMessage.error(e.message)}}
 async function approve(b:any){try{await api('/advertising/strategy-bindings/'+b.id+'/approve',{});await load();ElMessage.success('已确认本次调整')}catch(e){ElMessage.error((e as Error).message)}}
 watch(()=>strategyJobs.value.filter(activeJob).map(j=>j.id),(next,prev)=>{
@@ -268,7 +282,7 @@ onMounted(polling);onUnmounted(()=>{disposed=true;if(timer)clearTimeout(timer)})
 <template><section class="panel strategy-panel"><div class="heading"><h3>{{context?'已应用广告策略':'广告策略模板'}}</h3><el-input v-model="templateCountry" clearable placeholder="搜索国家 / 站点" aria-label="搜索模板国家" style="width:165px"/><el-input v-model="templateSearch" clearable placeholder="搜索模板名称" aria-label="搜索模板名称" style="width:240px"/><TableReset table-key="AdsStrategyPanel/templates"/><el-button @click="load">刷新</el-button><el-dropdown v-if="editable" @command="create"><el-button type="primary">添加策略 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item v-for="(name,key) in names" :key="key" :command="key">{{name}}</el-dropdown-item></el-dropdown-menu></template></el-dropdown></div>
 <el-table class="ads-list-table" :data="relevant" border data-width-key="AdsStrategyPanel/templates" @header-dragend="(width:number,_old:number,column:any)=>tableWidths.resize('templates',width,column)" @header-contextmenu="(column:any,event:MouseEvent)=>tableWidths.resetColumn('templates',column,event)"><el-table-column column-key="name" label="模板名称" :width="tableWidths.width('templates','name',220)"><template #default="{row}"><el-button link type="primary" @click="edit(row,true)">{{row.name}}</el-button></template></el-table-column><el-table-column column-key="kind" label="类型" :width="tableWidths.width('templates','kind',130)"><template #default="{row}">{{names[row.kind]}}</template></el-table-column><el-table-column column-key="country" label="站点" :width="tableWidths.width('templates','country',125)"><template #default="{row}">{{sites(row).join(' / ')}}</template></el-table-column><el-table-column column-key="enabled" label="状态" :width="tableWidths.width('templates','enabled',100)"><template #default="{row}"><el-tag :type="row.enabled?'success':'info'">{{row.enabled?'启用':'暂停'}}</el-tag></template></el-table-column><el-table-column column-key="bindings" label="应用对象" :width="tableWidths.width('templates','bindings',110)"><template #default="{row}"><el-button link @click="details=row">{{bindings(row).length}} 个</el-button></template></el-table-column><el-table-column column-key="owner" prop="owner" label="创建人" :width="tableWidths.width('templates','owner',130)"><template #default="{row}">{{displayUser(row.owner)||'—'}}</template></el-table-column><el-table-column column-key="created_at" label="创建时间" :width="tableWidths.width('templates','created_at',190)"><template #default="{row}"><span :title="row.created_at?'':'历史模板未记录创建时间'">{{createdTime(row.created_at)}}</span></template></el-table-column><el-table-column column-key="actions" label="操作" :width="tableWidths.width('templates','actions',404)"><template #default="{row}"><el-button link @click="edit(row,true)">查看</el-button><el-button v-if="can('advertising.logs')" link type="primary" @click="executionLog=row">执行日志</el-button><template v-if="editable"><el-button link type="primary" @click="edit(row)">修改</el-button><el-button link type="primary" @click="copyTemplate(row)">复制</el-button><el-button link type="primary" :disabled="!!applyingJob(row.id)" @click="startApply(row)">{{applyingJob(row.id)?'后台处理中':'应用'}}</el-button><el-button link @click="toggle(row)">{{row.enabled?'暂停':'启用'}}</el-button><el-button link type="danger" @click="remove(row)">删除</el-button></template></template></el-table-column></el-table>
 <el-dialog v-model="dialog" :title="(readOnly?'查看':form.id?'编辑':form.copying?'复制':'新增')+names[form.kind]+'模板'" width="min(1000px,95vw)" :close-on-click-modal="false"><el-form v-if="form.config" class="strategy-form" label-width="120px" :disabled="readOnly||busy"><p v-if="form.copying" class="muted">保存后将创建独立模板，不会复制已应用的广告对象或执行记录。</p><el-form-item label="模板名称"><el-input v-model="form.name" maxlength="120"/></el-form-item><div class="two"><el-form-item label="适用站点"><el-select v-model="form.config.countries" multiple filterable placeholder="请选择适用站点" aria-label="适用站点"><el-option v-for="c in orderedCountries(countries)" :key="c" :value="c" :label="c"/></el-select></el-form-item><el-form-item label="模板状态"><el-switch v-model="form.enabled" active-text="启用" inactive-text="暂停"/></el-form-item></div><div class="two"><el-form-item label="生效日期"><el-date-picker v-model="form.config.start" value-format="YYYY-MM-DD" placeholder="不限"/></el-form-item><el-form-item label="结束日期"><el-date-picker v-model="form.config.end" value-format="YYYY-MM-DD" placeholder="不限"/></el-form-item></div>
-<template v-if="form.kind!=='inventory'"><el-form-item v-if="['bid','budget'].includes(form.kind)" :label="form.kind==='budget'?'基准预算':'基准竞价'"><el-radio-group v-model="form.config.baseline"><el-radio value="original">应用时的值</el-radio><el-radio value="fixed">固定值</el-radio></el-radio-group><el-input-number v-if="form.config.baseline==='fixed'" v-model="form.config.fixed" :min="form.kind==='budget'?1:0.02" :precision="2"/></el-form-item><el-form-item v-if="form.kind==='acos_budget'" label="整点检查">
+<template v-if="form.kind!=='inventory'"><el-form-item v-if="['bid','budget'].includes(form.kind)" :label="form.kind==='budget'?'基准预算':'基准竞价'"><el-radio-group v-model="form.config.baseline"><el-radio value="original">应用时的值</el-radio><el-radio value="fixed">固定值</el-radio></el-radio-group><el-input-number v-if="form.config.baseline==='fixed'" v-model="form.config.fixed" :min="form.kind==='budget'?1:0.02" :precision="2"/><small>仅用于新应用，已有对象请在应用记录中修改基准。</small></el-form-item><el-form-item v-if="form.kind==='acos_budget'" label="整点检查">
   <div class="window-controls">
     <span>活动日预算已耗尽且近 7 日 ACOS 低于</span>
     <el-input-number v-model="form.config.acos_limit" aria-label="ACOS 阈值" :min="0.01" :max="10000" :precision="2" :controls="false" style="width:95px"/>
@@ -402,11 +416,16 @@ onMounted(polling);onUnmounted(()=>{disposed=true;if(timer)clearTimeout(timer)})
 </template>
 <template #footer><span class="apply-note pending-note">待新增 {{added.length}} 个，待移除 {{removed.length}} 个。<strong v-if="changeCount>applyLimit" style="color:var(--el-color-danger)">单次最多 {{applyLimit}} 个，请减少 {{changeCount-applyLimit}} 个变更。</strong><template v-else>单次最多 {{applyLimit}} 个，移除后按模板回调设置处理。</template></span><el-button :disabled="busy" @click="closeApply">取消</el-button><el-button type="primary" :disabled="!hasChanges" :loading="busy" @click="apply">确认应用</el-button></template>
 </el-dialog>
-<el-dialog :model-value="!!details" :title="details?.name+' · 应用记录'"  :width="['budget','acos_budget'].includes(details?.kind)?'min(1380px,96vw)':'min(1100px,95vw)'" @close="details=null">
-<p v-if="details?.kind==='budget'" class="apply-note">目标预算按各站点当前时间计算。当前策略值为系统上次记录的预算，执行结果以最近一次检查为准。</p>
+<el-dialog :model-value="!!details" :title="details?.name+' · 应用记录'"  :width="['budget','bid','acos_budget'].includes(details?.kind)?'min(1380px,96vw)':'min(1100px,95vw)'" @close="details=null">
+<p v-if="['budget','bid'].includes(details?.kind)" class="apply-note">目标按站点当地时间计算。广告页调价仅影响当前时段，下一时段仍按这里的基准执行。当前策略值为上次策略记录，可能与实际值不同。</p>
 <el-table v-if="details" :data="bindings(details)"><el-table-column prop="name" label="对象" min-width="190"/><el-table-column label="状态" width="100"><template #default="{row}">{{states[row.runtime.status]||row.runtime.status}}</template></el-table-column>
-<el-table-column v-if="details.kind==='budget'" label="基准预算" width="125" align="right">
-  <template #default="{row}">{{moneyLabel(row,row.base_budget)}}</template>
+<el-table-column v-if="['budget','bid'].includes(details.kind)" :label="details.kind==='budget'?'基准预算':'基准竞价'" width="164" align="right">
+  <template #default="{row}">
+    {{moneyLabel(row,row.base_budget??row.base_bid)}}
+    <el-button v-if="row.active&&can('advertising','operate')" link type="primary"
+     :disabled="['unknown','sending'].includes(row.runtime.status)||!Number.isFinite(row.base_budget??row.base_bid)"
+     @click="editBaseline(row)">修改</el-button>
+  </template>
 </el-table-column>
 <el-table-column v-if="details.kind==='acos_budget'" label="近 7 日 ACOS" width="130" align="right">
   <template #default="{row}">{{row.runtime.acos_value==null?'—':row.runtime.acos_value.toFixed(2)+'%'}}</template>
@@ -417,10 +436,11 @@ onMounted(polling);onUnmounted(()=>{disposed=true;if(timer)clearTimeout(timer)})
 <el-table-column v-if="details.kind==='acos_budget'" label="待扣回加额" width="125" align="right">
   <template #default="{row}">{{moneyLabel(row,row.runtime.acos_added||0)}}</template>
 </el-table-column>
-<el-table-column label="当前策略值" width="125" :align="['budget','acos_budget'].includes(details.kind)?'right':'left'">
-  <template #default="{row}">{{['budget','acos_budget'].includes(details.kind)?moneyLabel(row,row.runtime.last_value):row.runtime.last_value}}</template>
+<el-table-column label="当前策略值" width="125" :align="['budget','bid','acos_budget'].includes(details.kind)?'right':'left'">
+  <template #default="{row}">{{['budget','bid','acos_budget'].includes(details.kind)?moneyLabel(row,row.runtime.last_value):row.runtime.last_value}}</template>
 </el-table-column>
-<el-table-column v-if="details.kind==='budget'" label="目标预算" width="160" align="right">
+<el-table-column v-if="details.kind==='bid'" label="目标竞价" width="125" align="right"><template #default="{row}">{{moneyLabel(row,row.target_bid)}}</template></el-table-column>
+<el-table-column v-if="details.kind==='budget'" label="目标预算"  width="160" align="right">
   <template #default="{row}">
     <strong v-if="row.target_budget!=null">{{moneyLabel(row,row.target_budget)}}</strong>
     <span v-else-if="!row.budget_note">—</span>

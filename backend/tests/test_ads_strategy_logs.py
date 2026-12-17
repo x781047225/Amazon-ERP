@@ -57,8 +57,8 @@ def test_external_conflict_and_unknown_result_are_not_reported_as_success(monkey
  recovered=logs().json();assert recovered['total']==1 and recovered['rows'][0]['status']=='succeeded'
  assert recovered['rows'][0]['id']==first['id'] and recovered['rows'][0]['created_at']==first['created_at']
  Remote.unknown=False;Remote.value=.5;worker.run_binding('b',AT.replace(hour=23))
- failed=logs(status='failed').json();assert failed['total']==1 and '人工或其他规则修改' in failed['rows'][0]['error']
- assert len(Remote.calls)==1
+ assert logs(status='failed').json()['total']==0
+ assert len(Remote.calls)==2 and Remote.value==1
 
 def test_strategy_logs_scoped_to_allowed_stores_and_log_permission(monkeypatch):
  setup_worker(monkeypatch);worker.run_binding('b',AT)
