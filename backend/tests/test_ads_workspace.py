@@ -91,7 +91,7 @@ def test_daily_report_shapes():
 def test_client_write_restricted_and_timeout_is_unknown():
  import requests
  from app.ads_client import Client
- c=Client.__new__(Client)
+ c=Client.__new__(Client);c.profile=PID
  with pytest.raises(AdsError):c.update_one('campaign',{'budget':1})
  with pytest.raises(AdsError):c.update_one('ad',{'adId':'4','budget':2})
  c.endpoint='https://advertising-api-eu.amazon.com';c.profile=PID;c.credentials={'client_id':'test'};c.token=lambda:'fake'

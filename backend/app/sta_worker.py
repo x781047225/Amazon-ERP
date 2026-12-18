@@ -144,6 +144,10 @@ class Runner:
   return opts
  def execute(self):
   t=self.t;a=t.command['action'];p=t.command.get('payload',{})
+  if a in ('create','packing') or (a=='placement' and t.mode=='placement_first'):
+   from .shipping_limits import overweight_error
+   error=overweight_error(t.snapshot.get('boxes',[]))
+   if error:raise StaError(error)
   if a=='create':
    if not t.inbound_plan_id:
     from .shipping import shipment_creation_error

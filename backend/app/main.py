@@ -240,7 +240,7 @@ from .products import router as products_router
 app.include_router(products_router)
 from .advertising import router as advertising_router
 from . import ads_current_cards
-from . import ads_workspace, ads_creation, ads_live, ads_strategies, ads_search_actions, ads_translations
+from . import ads_workspace, ads_keyword_pool, ads_creation, ads_live, ads_strategies, ads_search_actions, ads_translations
 app.include_router(advertising_router)
 from .warehouse import router as warehouse_router
 app.include_router(warehouse_router)

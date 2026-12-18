@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from sqlalchemy import select
 from .models import AdsEntity
+from .advertising import profile_metadata
 from .ads_controls import campaign_values
 from .ads_suggestions import AUTO
 
@@ -96,6 +97,7 @@ def copy_draft(db, profile, campaign_id, group_id=None, extra_ids=()):
                 n += 1
             entry['name'] = candidate
             seen.add(candidate.casefold())
+    vendor = profile_metadata(profile)['account_type'] == 'vendor'
     skipped = 0
     for row in rows:
         if row.kind == 'adgroup':
@@ -109,6 +111,8 @@ def copy_draft(db, profile, campaign_id, group_id=None, extra_ids=()):
             item.update(enabled=row.state == 'ENABLED', bid=d.get('bid'))
         elif not g or row.state != 'ENABLED':
             skipped += 1
+        elif row.kind == 'ad' and vendor and d.get('asin'):
+            g['products'].append(dict(sku=d.get('sku') or '', asin=d['asin']))
         elif row.kind == 'ad' and d.get('sku'):
             g['products'].append(dict(sku=d['sku'], asin=d.get('asin') or ''))
         elif row.kind in ('keyword', 'negative_keyword') and d.get('keywordText') and d.get('matchType'):

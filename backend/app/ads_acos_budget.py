@@ -91,7 +91,7 @@ def plan(template,binding,profile,at,rt,cache):
         changes['stock_days']=days
         if days is None:
             reason=next((i['note'] for i in cover.get('products',[]) if i['days'] is None),
-                        '无启用商品或近 7 天无销量')
+                        '无启用商品或缺少库存及订单数据')
             return None,changes,note+'，无法估算可售天数（'+reason+'），跳过本轮'
         note+=f'，预计可售 {days:.2f} 天'
         if days<minimum:

@@ -204,3 +204,26 @@ def test_percent_not_compounded_and_restore(monkeypatch):
     assert check(b,AT+timedelta(hours=1))['acos_added']==1.26
     assert check(b,AT+timedelta(hours=2))['acos_base'] is None
     assert writes==[5.63,10.63,9.37]
+
+
+def test_zero_sales_cover_preview_and_threshold(monkeypatch):
+    from app import ads_campaign_cover as cover
+    b,tid,writes=setup_cover(monkeypatch,30)
+    monkeypatch.setattr(cover,'recent_sales',lambda *args:{})
+    preview=client.get('/api/advertising/strategy-options',params={'profile_id':PID,'template_id':tid}).json()['stock_cover']['1']
+    assert preview['days']==1000
+    assert all(p['days']==1000 for p in preview['products'])
+    assert check(b,AT)['stock_days']==1000
+    assert writes==[6]
+
+
+def test_zero_sales_cover_requires_stock_and_complete_history():
+    from app.ads_campaign_cover import estimate,summarize
+    def product(qty,units):
+        days,_=estimate({'available':qty,'inventory_synced_at':AT.isoformat()},units,AT)
+        return dict(available=qty,units=units,days=days)
+    sold_out=product(0,0)
+    assert summarize([sold_out])['days']==0
+    assert summarize([sold_out,product(2,0)])['days']==1000
+    assert summarize([product(2,0),product(3,None)])['days'] is None
+    assert summarize([product(None,0)])['days'] is None

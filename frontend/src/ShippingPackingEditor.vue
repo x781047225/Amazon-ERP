@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref} from 'vue'
+import {computed,ref} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {api} from './session'
 import {useTableWidths} from './tableWidths'
@@ -9,6 +9,8 @@ const props=defineProps<{plan:any}>(),emit=defineEmits(['close','saved'])
 const busy=ref(false),error=ref('')
 const boxes=ref(props.plan.packing.boxes.map((b:any)=>({...b,items:b.items.filter((i:any)=>i.quantity>0).map((i:any)=>({...props.plan.items.find((p:any)=>p.sku===i.sku),...i}))})))
 const additions=ref<any[]>([]),picking=ref(false),picked=ref<any[]>([]),pickerBusy=ref(false),targetBox=ref<any>(null),pickerError=ref('')
+const maxWeight=22.5
+const overweight=computed(()=>boxes.value.some((b:any)=>b.weight_kg>maxWeight))
 const metrics=[{key:'weight_kg',label:'重量 kg'},{key:'length_cm',label:'长 cm'},{key:'width_cm',label:'宽 cm'},{key:'height_cm',label:'高 cm'}]
 function openAdd(box:any){targetBox.value=box;picked.value=[];pickerError.value='';picking.value=true}
 function addToBox(){
@@ -35,7 +37,7 @@ function addToBox(){
  }
  picking.value=false
 }
-async function save(){if(busy.value)return;busy.value=true;error.value='';try{await api(`/shipping/${props.plan.id}/packing-edit`,{revision:props.plan.revision,additions:additions.value,boxes:boxes.value.map((b:any)=>({weight_kg:b.weight_kg,length_cm:b.length_cm,width_cm:b.width_cm,height_cm:b.height_cm,items:b.items.map((i:any)=>({sku:i.sku,quantity:i.quantity}))}))});ElMessage.success('装箱单及发货计划已保存');emit('saved')}catch(e){error.value=(e as Error).message}finally{busy.value=false}}
+async function save(){if(busy.value||overweight.value)return;busy.value=true;error.value='';try{await api(`/shipping/${props.plan.id}/packing-edit`,{revision:props.plan.revision,additions:additions.value,boxes:boxes.value.map((b:any)=>({weight_kg:b.weight_kg,length_cm:b.length_cm,width_cm:b.width_cm,height_cm:b.height_cm,items:b.items.map((i:any)=>({sku:i.sku,quantity:i.quantity}))}))});ElMessage.success('装箱单及发货计划已保存');emit('saved')}catch(e){error.value=(e as Error).message}finally{busy.value=false}}
 async function remove(){if(busy.value)return;try{await ElMessageBox.confirm('删除当前装箱单和装箱数量？删除后需要重新上传，历史文件和日志保留。','删除装箱单',{type:'warning'});busy.value=true;await api(`/shipping/${props.plan.id}/packing-delete`,{revision:props.plan.revision});ElMessage.success('装箱单已删除，请重新上传');emit('saved')}catch(e){if(e instanceof Error)error.value=e.message}finally{busy.value=false}}
 </script>
 <template>
@@ -45,6 +47,7 @@ async function remove(){if(busy.value)return;try{await ElMessageBox.confirm('删
   <section v-for="(box,index) in boxes" :key="index" class="packing-edit-box">
    <div class="packing-box-heading"><h4>第 {{box.number}} 箱</h4><el-button type="primary" plain :disabled="busy" @click="openAdd(box)">添加发货计划</el-button></div>
    <div class="packing-metrics"><el-form-item v-for="m in metrics" :key="m.key" :label="m.label"><el-input-number v-model="box[m.key]" :min="0.001" :max="100000" :precision="3" :aria-label="`第${box.number}箱${m.label}`"/></el-form-item></div>
+   <el-alert v-if="box.weight_kg>maxWeight" :title="`第${box.number}箱实重 ${box.weight_kg} kg，不能超过 ${maxWeight} kg，请核对重量。`" type="error" :closable="false"/>
    <el-table data-width-key="ShippingPackingEditor/items" :data="box.items.filter((i:any)=>i.quantity!==0)" @header-dragend="(w:number,_old:number,c:any)=>widths.resize('items',w,c)" @header-contextmenu="(c:any,e:MouseEvent)=>widths.resetColumn('items',c,e)">
     <el-table-column :width="widths.width('items','sku',350)" column-key="sku" prop="sku" label="SKU / FNSKU"><template #default="{row}">{{row.sku}}<small>{{row.fnsku}}</small></template></el-table-column>
     <el-table-column :width="widths.width('items','name',350)" column-key="name" prop="name" label="品名"/>
@@ -52,7 +55,7 @@ async function remove(){if(busy.value)return;try{await ElMessageBox.confirm('删
    </el-table>
   </section>
  </el-form>
- <template #footer><el-button :disabled="busy" @click="emit('close')">取消</el-button><el-button type="danger" plain :disabled="busy" @click="remove">删除装箱单</el-button><el-button type="primary" :loading="busy" @click="save">保存</el-button></template>
+ <template #footer><el-button :disabled="busy" @click="emit('close')">取消</el-button><el-button type="danger" plain :disabled="busy" @click="remove">删除装箱单</el-button><el-button type="primary" :loading="busy" :disabled="overweight" @click="save">保存</el-button></template>
  <el-dialog v-model="picking" title="添加发货计划" width="min(1100px,96vw)" append-to-body :close-on-click-modal="false">
   <p>商品添加到第 {{targetBox?.number}} 箱，同时增加当前发货计划数量；已有 SKU 累加，不存在的 SKU 新增。点击装箱单“保存”后生效。</p>
   <el-alert v-if="pickerError" :title="pickerError" type="error" :closable="false"/>

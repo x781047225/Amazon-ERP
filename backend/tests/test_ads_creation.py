@@ -235,7 +235,7 @@ def test_copy_auto_other_site(monkeypatch):
  save_entities(PID,'campaign',[dict(campaignId='1',name='自动',state='ENABLED',targetingType='AUTO',budget={'budget':2})])
  save_entities(PID,'target',[dict(campaignId='1',adGroupId='3',targetId='7',state='ENABLED',expression=[{'type':next(iter(creation.AUTO))}],bid=.35)])
  save_profile(dict(profileId='222',countryCode='DE',currencyCode='EUR',timezone='Europe/Berlin'),'DemoStoreD')
- save_entities('222','ad',[dict(adId='33',campaignId='20',adGroupId='30',sku='FX-Test',asin='B0TEST0003',state='ENABLED')])
+ # The destination has not synced this SKU yet.
  source=dict(profile_id=PID,campaign_id='1')
  draft=client.get('/api/advertising/create/copy',params=source).json()
  g=draft['groups'][0]
@@ -315,3 +315,31 @@ def test_batch_copy_groups_one_campaign(monkeypatch):
  assert [d['campaignId'] for k,d,c in calls if k=='adgroup' and c]==['10','10']
  assert [(d['adGroupId'],d['keywordText']) for k,d,c in calls if k=='keyword']==[('11','word2'),('111','word1')]
  assert [d['adGroupId'] for k,d,c in calls if k=='ad']==['11','111']
+
+
+def test_vendor_copy_asin_only(monkeypatch):
+ from app.advertising import save_entities,save_profile
+ seed();calls=fake(monkeypatch)
+ save_profile(dict(profileId=PID,countryCode='FR',currencyCode='EUR',timezone='Europe/Paris',accountInfo={'type':'vendor'}),'DemoStoreD')
+ save_entities(PID,'campaign',[dict(campaignId='1',name='自动',state='ENABLED',targetingType='AUTO',dynamicBidding={'strategy':'MANUAL'},budget={'budget':2})])
+ save_entities(PID,'target',[dict(campaignId='1',adGroupId='3',targetId='7',state='ENABLED',expression=[{'type':next(iter(creation.AUTO))}],bid=.35)])
+ save_entities(PID,'ad',[dict(adId=str(i),campaignId='1',adGroupId='3',asin='B0TEST000'+str(i-1),state='ENABLED') for i in range(4,8)])
+ source=dict(profile_id=PID,campaign_id='1')
+ draft=client.get('/api/advertising/create/copy',params=source).json()
+ g=draft['groups'][0]
+ assert not draft['warnings'] and len(g['products'])==4
+ data=dict(**g,profile_id=PID,mode='campaign',copy_source=source,campaign=draft['campaign'],targeting='AUTO',state='PAUSED')
+ assert preview({**data,'products':[dict(sku='',asin='B0TEST9999')]}).status_code==422
+ r=preview(data)
+ assert r.status_code==200,r.text
+ assert r.json()['plan']['products']==g['products']
+ save_profile(dict(profileId='222',countryCode='DE',currencyCode='EUR',timezone='Europe/Berlin',accountInfo={'type':'vendor'}),'DemoStoreD')
+ assert preview({**data,'profile_id':'222'}).json()['plan']['products']==g['products']
+ save_profile(dict(profileId='333',countryCode='DE',currencyCode='EUR',timezone='Europe/Berlin',accountInfo={'type':'seller'}),'DemoStoreD')
+ seller={**data,'profile_id':'333','products':[g['products'][0]]}
+ assert preview(seller).status_code==422
+ save_entities('333','ad',[dict(adId='33',campaignId='20',adGroupId='30',sku='DE-SKU',asin='B0TEST0003',state='ENABLED')])
+ assert preview(seller).json()['plan']['products']==[dict(sku='DE-SKU',asin='B0TEST0003')]
+ r=preview({**data,'products':[dict(sku='',asin='B0TEST0003')]})
+ confirm(r.json()['id'])
+ assert [d.get('asin') for k,d,_ in calls if k=='ad' and 'sku' not in d]==['B0TEST0003']

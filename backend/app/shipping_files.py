@@ -7,7 +7,8 @@ from openpyxl.styles import Font,PatternFill,Alignment,Border,Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 from .settings import ROOT
-from .shipping_limits import MAX_PACKING_BOXES
+from .shipping_limits import MAX_PACKING_BOXES, MAX_BOX_WEIGHT_KG, overweight_error
+from openpyxl.formatting.rule import CellIsRule
 
 BOX_METRICS={'Weight(kg)':'weight_kg','Length(cm)':'length_cm','Width(cm)':'width_cm','Height(cm)':'height_cm'}
 SHORT_METRICS={label.lower():key for label,key in BOX_METRICS.items()}
@@ -33,7 +34,7 @@ def packing_template(t,title,boxes,packed=()):
   length,width,height=[f'{col}{total+i}' for i in (2,3,4)]
   volume=s.cell(total+5,c,f'=IF(COUNT({length}:{height})=3,({length}+3)*({width}+3)*({height}+3)/6000,"")')
   volume.number_format='0.00'
- s.cell(total+6,1,'填写各箱数量及重量、尺寸后上传。可增加“第N箱”列；超出计划的装箱数量会在出库时补齐计划。')
+ s.cell(total+6,1,f'每箱实重不能超过 {MAX_BOX_WEIGHT_KG} kg。填写各箱数量及重量、尺寸后上传。可增加“第N箱”列；超出计划的装箱数量会在出库时补齐计划。')
  s.cell(total+7,1,'任务编号');s.cell(total+7,2,((getattr(t,'source_refs',None) or {}).get('document_number') or f'PL{t.created_at:%y%m%d}{t.id:06d}'))
  s.freeze_panes='F3';s.print_title_rows='1:2';s.sheet_properties.pageSetUpPr.fitToPage=True;s.page_setup.orientation='landscape';s.page_setup.paperSize=s.PAPERSIZE_A4;s.page_setup.fitToWidth=1;s.page_setup.fitToHeight=0
  for c,width in enumerate([43,18,44,14,14]+[12]*boxes,1):s.column_dimensions[get_column_letter(c)].width=width
@@ -68,8 +69,15 @@ def packing_template(t,title,boxes,packed=()):
    else:cell.font=entry if cell.column>=6 and cell.row!=total+5 else body
   s.row_dimensions[row[0].row].height=32
  for cell in (s.cell(total+6,1),s.cell(total+7,1),s.cell(total+7,2)):cell.font=body
- for dtype,op,f1,f2,ran in [('whole','between',0,100000,f'F3:{get_column_letter(end)}{total-1}'),('decimal','between',0.001,10000,f'F{total+1}:{get_column_letter(end)}{total+4}')]:
-  v=DataValidation(type=dtype,operator=op,formula1=f1,formula2=f2,allow_blank=True);v.errorTitle='请检查输入';v.error='数量为非负整数；重量和尺寸须大于0';v.showErrorMessage=True;s.add_data_validation(v);v.add(ran)
+ weights=f'F{total+1}:{get_column_letter(end)}{total+1}'
+ limit=DataValidation(type='decimal',operator='between',formula1=0.001,formula2=MAX_BOX_WEIGHT_KG,allow_blank=True,
+                      errorStyle='stop',showErrorMessage=True,errorTitle='请检查单箱实重',
+                      error=f'每箱实重须为 0.001 至 {MAX_BOX_WEIGHT_KG} kg，请核对小数点。')
+ s.add_data_validation(limit);limit.add(weights)
+ s.conditional_formatting.add(weights,CellIsRule(operator='greaterThan',formula=[str(MAX_BOX_WEIGHT_KG)],
+                              fill=PatternFill('solid',fgColor='FFFFCCCC'),font=Font(name='SimHei',bold=True,color='FFB91C1C')))
+ for dtype,op,f1,f2,ran in [('whole','between',0,100000,f'F3:{get_column_letter(end)}{total-1}'),('decimal','between',0.001,10000,f'F{total+2}:{get_column_letter(end)}{total+4}')]:
+  v=DataValidation(type=dtype,operator=op,formula1=f1,formula2=f2,allow_blank=True);v.errorTitle='请检查输入';v.error='数量为非负整数；尺寸须大于0';v.showErrorMessage=True;s.add_data_validation(v);v.add(ran)
  b=BytesIO();w.save(b);return b.getvalue()
 
 def numeric(v,label,whole=False):
@@ -105,13 +113,16 @@ def parse_packing(raw,items,task_number,resolve_new=None):
   for c,v in enumerate(vals[:-1]):
    if v=='任务编号' and vals[c+1] and str(vals[c+1])!=task_number:raise ValueError('装箱单的ERP任务编号与当前计划不一致')
   if idx<=hr:continue
-  labels=' '.join(str(v).lower() for v in vals if v is not None and not isinstance(v,(int,float)))
+  labels=' '.join(str(v).lower() for c,v in enumerate(vals) if c not in box_cols and v is not None and not isinstance(v,(int,float)))
   metric=next((key for term,key in [('weight of box','weight_kg'),('length of box','length_cm'),('width of box','width_cm'),('height of box','height_cm')] if term in labels),None)
   if not metric and not cell(sku_col):
    metric=SHORT_METRICS.get(labels.strip().replace(' ',''))
   if metric:
    for c,n in box_cols.items():
     if cell(c) is not None:metadata[n][metric]=numeric(cell(c),f'第{n}箱{metric}')
+   if metric=='weight_kg':
+    error=overweight_error(dict(number=n,**meta) for n,meta in metadata.items())
+    if error:raise ValueError(error)
    continue
   sku=str(cell(sku_col) or '').strip()
   if any(str(v)=='合计' for v in vals[:qty_col+1]):finished=True;continue

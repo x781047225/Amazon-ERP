@@ -49,7 +49,7 @@ def estimate(stock, units, at):
     if units is None or units < 0:
         return None, '近 7 天订单数据不完整'
     if not units:
-        return 0, '近 7 天无销量，不参与加权'
+        return 1000, '近 7 天无销量，按 1000 天计'
     return qty * 7 / units, ''
 
 
@@ -82,5 +82,5 @@ def summarize(items):
         if selling:
             days = sum(i['available'] for i in selling) * 7 / sum(i['units'] for i in selling)
         else:
-            days = 0 if all(i['available'] == 0 for i in items) else None
+            days = max(i['days'] for i in items)
     return {'days': days, 'products': items}

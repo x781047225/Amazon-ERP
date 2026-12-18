@@ -176,6 +176,9 @@ def create(shipping_id:int,b:Create):
   if not p or p.task_id!=s.id or not p.detail.get('boxes'):raise HTTPException(422,'请先上传完整装箱单')
   if s.country not in MARKETS:raise HTTPException(422,'该站点尚未配置卖家接口')
   counts={}
+  from .shipping_limits import overweight_error
+  error=overweight_error(p.detail['boxes'])
+  if error:raise HTTPException(422,error)
   for box in p.detail['boxes']:
    if any(float(box.get(k,0))<=0 for k in ['weight_kg','length_cm','width_cm','height_cm']):raise HTTPException(422,'箱规和重量必须大于零')
    for i in box['items']:counts[i['sku']]=counts.get(i['sku'],0)+i['quantity']

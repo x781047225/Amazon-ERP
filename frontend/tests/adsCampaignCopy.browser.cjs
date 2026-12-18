@@ -6,12 +6,12 @@ const {chromium,expect}=require('@playwright/test');
   const errors=[],previews=[]
   page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)})
   page.setDefaultTimeout(6000)
-  let manual=true,groupCopy=false,mixed=false
+  let vendor=false,manual=true,groupCopy=false,mixed=false
   const product={sku:'DemoSKU',asin:'B0TEST0003'}
   await page.route('**/api/**',async route=>{
    const req=route.request(),u=new URL(req.url()),p=u.pathname
    let d={}
-   if(p.endsWith('/profiles'))d={profiles:[['test','Demo','UK'],['222','Demo','DE'],['333','Other','GB']].map(([id,account,country])=>({id,account,country,currency:'GBP',timezone:'Europe/London',account_type:'seller'}))}
+   if(p.endsWith('/profiles'))d={profiles:[['test','Demo','UK'],['222','Demo','DE'],['333','Other','GB']].map(([id,account,country])=>({id,account,country,currency:'GBP',timezone:'Europe/London',account_type:vendor?'vendor':'seller'}))}
    if(p.endsWith('/workspace')||p.endsWith('/workspace-overview'))d={rows:[{id:groupCopy?'g1':'1',kind:groupCopy?'adgroup':'campaign',campaign_id:groupCopy?'c1':'1',name:'测试',profile_id:'test',state:'ENABLED',dailyBudget:5,metrics:{}}],total:1,currency:'GBP',currencies:['GBP'],summary:{},coverage:{complete:true}}
    if(groupCopy&&d.rows){
     d.rows[0].key='g1'
@@ -21,7 +21,7 @@ const {chromium,expect}=require('@playwright/test');
    if(p.endsWith('/jobs'))d=[]
    if(p.endsWith('/create/options'))d={today:'2026-12-16',campaigns:[],groups:[]}
    if(p.endsWith('/create/products'))d={rows:[],total:0}
-   if(p.endsWith('/products/resolve'))d={rows:[product]}
+   if(p.endsWith('/products/resolve'))errors.push('unexpected SKU lookup')
    const batch=p.endsWith('/create/copy-groups')
    if(batch||p.endsWith('/create/copy')){
     if(batch)expect(req.postDataJSON()).toEqual({profile_id:'test',campaign_id:'c1',adgroup_id:'g1',extra_adgroup_ids:['g2']})
@@ -31,7 +31,7 @@ const {chromium,expect}=require('@playwright/test');
     expect(u.searchParams.get('adgroup_id')).toBe(groupCopy?'g1':null)
     }
     d={campaign:{name:'测试（副本）',dailyBudget:5,startDate:'2026-12-16',site:'ALL',audiences:[],biddingStrategy:'MANUAL'},warnings:[],targeting:manual?'MANUAL':'AUTO',
-     groups:(groupCopy&&!batch?['组一']:['组一','组二']).map(name=>({name,paused:false,default_bid:.3,products:[product],auto_targets:manual?[]:['QUERY_HIGH_REL_MATCHES','QUERY_BROAD_REL_MATCHES','ASIN_SUBSTITUTE_RELATED','ASIN_ACCESSORY_RELATED'].map(type=>({type,enabled:true,bid:.3})),keywords:manual?[{text:'test',match:'EXACT',bid:.33}]:[],targets:manual?[{asin:'B0TEST0005',bid:.6}]:[],negative_keywords:[],negative_asins:['B0TEST0004']}))}
+     groups:(groupCopy&&!batch?['组一']:['组一','组二']).map(name=>({name,paused:false,default_bid:.3,products:vendor?[3,4,5,6].map(i=>({sku:'',asin:'B0TEST000'+i})):[product],auto_targets:manual?[]:['QUERY_HIGH_REL_MATCHES','QUERY_BROAD_REL_MATCHES','ASIN_SUBSTITUTE_RELATED','ASIN_ACCESSORY_RELATED'].map(type=>({type,enabled:true,bid:.3})),keywords:manual?[{text:'test',match:'EXACT',bid:.33}]:[],targets:manual?[{asin:'B0TEST0005',bid:.6}]:[],negative_keywords:[],negative_asins:['B0TEST0004']}))}
    }
    if(p.endsWith('/preview')){previews.push(req.postDataJSON());d={plan:previews.at(-1),currency:'GBP'}}
    if(p.endsWith('/confirm'))errors.push('unexpected confirmation')
@@ -87,6 +87,23 @@ const {chromium,expect}=require('@playwright/test');
   await batch.click()
   await expect(page.getByText('请选择同一个广告活动下的广告组')).toBeVisible()
   await expect(page.locator('.ads-create')).toHaveCount(0)
+  vendor=true;groupCopy=false;mixed=false;manual=false
+  await open()
+  const chosen=page.locator('.selected-list')
+  await expect(chosen.locator('.product-row')).toHaveCount(4)
+  await select()
+  await page.getByRole('option',{name:/Demo · DE/}).click()
+  await expect(chosen.locator('.product-row')).toHaveCount(4)
+  await chosen.getByLabel('移除商品').first().click()
+  await expect(chosen.locator('.product-row')).toHaveCount(3)
+  await page.getByRole('button',{name:'提交预览'}).click()
+  await expect(page.getByRole('dialog')).toContainText('B0TEST0006')
+  expect(previews.at(-1).products.map(p=>p.asin)).toEqual(['B0TEST0004','B0TEST0005','B0TEST0006'])
+  expect(previews.at(-1).extra_groups[0].products).toHaveLength(4)
+  await page.keyboard.press('Escape')
+  await select()
+  await page.getByRole('option',{name:/Other · UK/}).click()
+  await expect(chosen.locator('.product-row')).toHaveCount(0)
   expect(errors).toEqual([])
   console.log('Campaign copy passed')
  }finally{await browser.close()}

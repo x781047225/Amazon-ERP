@@ -548,3 +548,10 @@ def test_carrier_label_type_preserves_nonpartnered_and_rejects_unknown_thermal()
  assert carrier_label_type('PackageLabel_Thermal_NonPCP',{'shippingSolution':'USE_YOUR_OWN_CARRIER'})=='PackageLabel_Thermal_NonPCP'
  with pytest.raises(transport.StaError,match='A4'):
   carrier_label_type('PackageLabel_Thermal_NonPCP',{'shippingSolution':'AMAZON_PARTNERED_CARRIER','shippingMode':'GROUND_SMALL_PARCEL','carrier':{'name':'Unknown'}})
+
+
+@pytest.mark.parametrize('step,mode',[('create','packing_first'),('packing','packing_first'),('placement','placement_first')])
+def test_overweight_snapshot_stops_before_writes(step,mode):
+ t=SimpleNamespace(command={'action':step},mode=mode,snapshot={'boxes':[{'number':7,'weight_kg':220.5}]})
+ with pytest.raises(worker.StaError,match='第7箱 220.5 kg'):
+  worker.Runner(None,t).execute()

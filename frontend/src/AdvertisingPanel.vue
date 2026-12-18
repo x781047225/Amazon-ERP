@@ -23,6 +23,7 @@ import AdsColumnHelp from './AdsColumnHelp.vue'
 import {columnDescription} from './adsColumnDescriptions'
 import CopyValue from './CopyValue.vue'
 import AdsRecentChange from './AdsRecentChange.vue'
+import AdsKeywordPool from './AdsKeywordPool.vue'
 import AdsStrategyPanel from './AdsStrategyPanel.vue'
 import AdsAddProducts from './AdsAddProducts.vue'
 import AdsSearchActions from './AdsSearchActions.vue'
@@ -41,9 +42,9 @@ function openSearchAction(mode:'keyword'|'negative',row?:any){manualDestination.
 const props=defineProps<{focus?:{store:string,marketplace:string,asin:string,request:number}|null,context?:any,active?:boolean}>()
 const emit=defineEmits(['open-entity','open-create','home','date-range'])
 const section=ref(props.context?.group?'ad':props.context?'adgroup':'campaign')
-const levelFor=(key:string)=>['auto','keyword','product'].includes(key)?'target':['negative_keyword','negative_product'].includes(key)?'negative':['strategy','settings'].includes(key)?'campaign':key
-const rootSections=[['campaign','广告活动'],['adgroup','广告组'],['ad','广告'],['auto','自动投放'],['keyword','关键词'],['product','商品投放'],['negative_keyword','否定词'],['negative_product','否定投放'],['search','用户搜索词'],['strategy','广告策略'],['placement','广告位']]
-const entitySections=[['campaign','广告活动'],['adgroup','广告组'],['ad','广告'],['target','投放'],['negative','否定投放'],['search','用户搜索词'],['strategy','广告策略'],['placement','广告位'],['settings','广告活动设置']]
+const levelFor=(key:string)=>key==='pool'?'search':['auto','keyword','product'].includes(key)?'target':['negative_keyword','negative_product'].includes(key)?'negative':['strategy','settings'].includes(key)?'campaign':key
+const rootSections=[['campaign','广告活动'],['adgroup','广告组'],['ad','广告'],['auto','自动投放'],['keyword','关键词'],['product','商品投放'],['negative_keyword','否定词'],['negative_product','否定投放'],['search','用户搜索词'],['placement','广告位'],['strategy','广告策略'],['pool','关键池']]
+const entitySections=[['campaign','广告活动'],['adgroup','广告组'],['ad','广告'],['target','投放'],['negative','否定投放'],['search','用户搜索词'],['placement','广告位'],['strategy','广告策略'],['pool','关键池'],['settings','广告活动设置']]
 const sections=computed(()=>(props.context?entitySections:rootSections).filter(([key])=>['campaign','adgroup','placement'].includes(levelFor(key))?can('advertising'):can('advertising.'+levelFor(key))))
 function selectSection(key:string){if(key==='search'&&section.value!=='search'&&['all','name'].includes(searchType.value)){searchType.value='search_term';q.value=''}else if(key!=='search'&&searchType.value==='search_term'){searchType.value='all';q.value=''}section.value=key;sort.value='cost';direction.value='desc';inlineValues.value={};search()}
 
@@ -192,7 +193,7 @@ async function load(quiet=false){
  quiet=quiet===true
  if(quiet&&backgroundInteraction()){backgroundDirty=true;return}
  if(!quiet)refreshRelativeDates()
- if(section.value==='strategy'||!store.value||dates.value?.length!==2)return
+ if(['strategy','pool'].includes(section.value)||!store.value||dates.value?.length!==2)return
  const id=++request;if(!quiet){backgroundDirty=false;clearTimeout(backgroundTimer);loading.value=true;selectedCampaigns.value=[];campaignTable.value?.clearSelection();hover.value=null}error.value=''
  if(loadedLevel!==currentLevel.value){data.value={rows:[],total:0};loadedLevel=currentLevel.value}
  try{const p=new URLSearchParams({profile_id:profile.value,level:currentLevel.value,campaign_id:campaign.value?.id||'',adgroup_id:currentLevel.value==='campaign'?'':group.value?.id||'',start:dates.value[0],end:dates.value[1],q:q.value,search_type:searchType.value,state:currentLevel.value==='logs'||currentLevel.value==='search'?'':(state.value||''),page:String(page.value),page_size:String(pageSize.value),sort:sort.value,direction:direction.value,entity_filter:entityFilter.value,match_types:currentLevel.value==='search'?matchTypes.value.join(','):''});if(!props.context){p.delete('profile_id');p.set('store',store.value);p.set('country',country.value)}else if(showTacos.value)p.set('include_tacos','true');if(tacosAsin.value)p.set('tacos_asin',tacosAsin.value);if(!quiet)appliedWorkspaceUrl=(props.context?'/advertising/workspace?':'/advertising/workspace-overview?')+p;if(!appliedWorkspaceUrl)return;const r=await api(appliedWorkspaceUrl);if(id===request&&!disposed){if(quiet&&backgroundInteraction()){backgroundDirty=true;return}acceptWorkspace(r,quiet);applyPendingBids();if(currentLevel.value==='target')void ensureSuggestions()}}catch(e){if(id===request)error.value=(e as Error).message}finally{if(id===request)loading.value=false}
@@ -527,16 +528,17 @@ const {translationState,retryTranslations,retrying,failedCount}=useAdsTranslatio
  <nav class="ads-sections" aria-label="广告分类"><el-radio-group :model-value="section" @change="(value:string|number|boolean)=>selectSection(String(value))"><el-radio-button v-for="[key,label] in sections" :key="key" :value="key">{{label}}</el-radio-button></el-radio-group></nav>
 
  <div v-if="syncNotice" class="ads-progress" role="status">{{active?'正在同步资料与日报，完成后自动更新，关闭页面不影响后台同步。':jobs.some(j=>j.status==='failed')?'同步记录中有失败项目，可查看同步记录。':'同步已完成，数据已自动更新。'}}</div>
+ <AdsKeywordPool v-if="section==='pool'" :profiles="profiles" :store="store" :country="country" :context="context"/>
  <AdsStrategyPanel v-if="section==='strategy'" :profiles="profiles" :context="context" :store="store" :country="country"/>
  <AdsEntityLog v-if="logRow" :row="logRow" @close="logRow=null"/>
  <AdsSearchActions v-if="searchAction" :mode="searchAction" :rows="searchActionRows" :profiles="profiles" :manual-destination="manualDestination" @close="searchAction=null" @done="requestBackgroundRefresh"/>
  <AdsAddProducts v-if="addAdsOpen" :profile-id="profile" :campaign-id="campaign?.id" :group-id="group?.id" @close="addAdsOpen=false" @done="requestBackgroundRefresh"/>
- <section v-if="section!=='strategy'&&!['negative','logs'].includes(currentLevel)" class="panel performance">
+ <section v-if="section!=='strategy'&&section!=='pool'&&!['negative','logs'].includes(currentLevel)" class="panel performance">
   <div class="kpis" :class="{'with-tacos':showTacos}"><div><span>总花费</span><b>{{money(summary?.cost)}}</b></div><div><span>ACOS</span><b>{{percent(summary?.acos)}}</b></div><el-tooltip v-if="showTacos" :content="tacosHelp" :popper-style="{maxWidth:'360px',lineHeight:'1.6'}" placement="top" :show-after="150"><div class="tacos-kpi" data-testid="tacos-kpi" tabindex="0" :aria-label="tacosHelp"><span>TACOS <small>{{tacosScope}}</small></span><b>{{percent(tacos?.value)}}<small v-if="tacos?.estimated&&tacos?.value!=null"> 估算</small></b></div></el-tooltip><div><span>销售额</span><b>{{money(summary?.sales)}}</b></div><div><span>广告订单</span><b>{{number(summary?.purchases)}}</b></div><div><span>曝光</span><b>{{number(summary?.impressions)}}</b></div><div><span>点击</span><b>{{number(summary?.clicks)}}</b></div></div>
   <p v-if="chartCoverageText" class="chart-coverage muted">{{chartCoverageText}}</p>
   <div class="chart" v-if="chartRows.length"><svg viewBox="0 0 1200 220" role="img" :aria-label="specialView?'活动整体每日表现走势':'广告每日表现走势'" @mousemove="hoverChart" @mouseleave="hover=null"><g v-for="i in 4" :key="i"><line x1="55" x2="1145" :y1="30+(i-1)*155/3" :y2="30+(i-1)*155/3" stroke="#e5eeea" stroke-dasharray="3 5"/><text x="0" :y="34+(i-1)*155/3">{{(chartMax*(4-i)/3).toFixed(1)}}</text><text x="1150" :y="34+(i-1)*155/3">{{(acosMax*(4-i)/3).toFixed(0)}}%</text></g><g v-for="series in chartSeries" :key="series.key" :data-series="series.key"><path :d="path(series.key,seriesMax(series.key))" :stroke="series.color" fill="none" stroke-width="2.5"/><template v-for="(r,i) in chartRows" :key="r.date"><circle v-if="r[series.key]!=null" :cx="x(Number(i))" :cy="185-Number(r[series.key])/seriesMax(series.key)*155" r="2" :fill="series.color"/></template></g><text x="55" y="212">{{chartRows[0].date}}</text><text x="1050" y="212">{{chartRows.at(-1).date}}</text><line v-if="hover!==null" :x1="x(hover)" :x2="x(hover)" y1="20" y2="190" stroke="#a5b8b1" stroke-dasharray="5"/></svg><div class="chart-tooltip" v-if="hover!==null&&chartRows[hover]"><b>{{chartRows[hover].date}}</b><span v-if="chartRows[hover].missing">该日尚未同步</span><span v-if="specialView">活动整体表现</span><span v-for="series in chartSeries" :key="series.key"><i :style="{background:series.color}"/>{{series.label}} {{series.key==='acos'?percent(chartRows[hover].acos):series.key==='cost'?money(chartRows[hover].cost):number(chartRows[hover].clicks)}}</span></div></div><div v-else class="chart-empty"></div>
  </section>
- <section v-if="section!=='strategy'" class="panel results">
+ <section v-if="section!=='strategy'&&section!=='pool'" class="panel results">
   <form class="ads-filters" @submit.prevent="search">
    <el-select v-model="store" :disabled="!!context" aria-label="店铺" placeholder="店铺" @change="accountChange"><el-option v-for="v in stores" :key="v" :value="v" :label="v"/></el-select>
    <CountryMultiSelect v-model="country" :disabled="!!context" clearable aria-label="国家" placeholder="全部国家" @change="accountChange"><el-option v-for="v in countries" :key="v" :value="v" :label="(countryNames[v]||v)+' · '+v"/></CountryMultiSelect>
@@ -617,6 +619,8 @@ const {translationState,retryTranslations,retrying,failedCount}=useAdsTranslatio
 
 .report-freshness{margin:0;padding:8px 16px;font-size:13px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .advertising-panel{display:flex;flex-direction:column;min-height:0}
+.advertising-panel:has(>.keyword-pool){height:calc(100dvh - var(--table-sticky-top,0px))}
+.advertising-panel:has(>.keyword-pool)>.ads-sections{flex-shrink:0}
 .advertising-panel>.results{overflow:visible;display:flex;flex-direction:column;flex:0 0 auto;margin-bottom:0}
 .advertising-panel>.results>.el-table{flex:0 0 auto}
 .advertising-panel>.results>.ads-results-footer{margin-top:0;flex-shrink:0;background:white}.ads-results-footer .table-footer{padding:12px;justify-content:flex-end}

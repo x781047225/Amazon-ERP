@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from fastapi import BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
-from .advertising import router, profile_checked, IDS
+from .advertising import router, profile_checked, IDS, profile_metadata
 from .ads_client import Client, AdsError, AdsUnknown
 from .ads_campaign_copy import copy_draft, source_campaign, source_groups, check_destination
 from .ads_controls import PLACEMENTS, campaign_payload, validate_campaign, save_note
@@ -21,7 +21,7 @@ from .models import AdsEntity, AdsChange, Listing, now
 class Strict(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
 class Product(Strict):
-    sku: str = Field(min_length=1, max_length=200)
+    sku: str = Field(max_length=200)
     asin: str = ''
 class AutoTarget(Strict):
     type: Literal['QUERY_HIGH_REL_MATCHES','QUERY_BROAD_REL_MATCHES','ASIN_SUBSTITUTE_RELATED','ASIN_ACCESSORY_RELATED']
@@ -193,8 +193,9 @@ def normalized(body,p,c):
     if not plan['name']:raise HTTPException(422,'请填写广告组名称')
     for row in plan['products']:
         row['sku']=row['sku'].strip();row['asin']=row['asin'].strip().upper()
+        if not row['sku'] and body.copy_source and row['asin'] and profile_metadata(p)['account_type']=='vendor':continue
         if not row['sku'] or (row['asin'] and not re.fullmatch('[A-Z0-9]{10}',row['asin'])):raise HTTPException(422,'商品SKU或ASIN无效')
-    if len({r['sku'] for r in plan['products']})!=len(plan['products']):raise HTTPException(422,'不能重复添加同一个SKU')
+    if len({r['sku'] or r['asin'] for r in plan['products']})!=len(plan['products']):raise HTTPException(422,'不能重复添加同一个SKU')
     if body.mode=='ad':
         parent=remote_one(c,'adgroup',body.adgroup_id)
         campaign=remote_one(c,'campaign',body.campaign_id)
@@ -276,6 +277,17 @@ def preview_creation(body:Creation,actor=Depends(require_admin)):
             if body.mode!='campaign' or body.targeting!=source.data['targetingType']:
                 raise HTTPException(422,'复制活动不能更改投放方式')
             valid={r['sku']:r.get('asin') for r in product_rows(db,p)}
+            vendor=profile_metadata(p)['account_type']=='vendor'
+            # Same-store copies can precede the destination's catalog sync.
+            originals=set()
+            if origin.account==p.account:
+                originals={((d.get('sku') or '').strip(),(d.get('asin') or '').strip().upper())
+                    for d in db.scalars(select(AdsEntity.data).where(
+                        AdsEntity.profile_id==origin.id,AdsEntity.campaign_id==source.entity_id,
+                        AdsEntity.kind=='ad',AdsEntity.state=='ENABLED'))}
+            by_asin={}
+            for sku,asin in valid.items():
+                if asin:by_asin.setdefault(asin,[]).append(sku)
             names=set()
             for g in [body,*body.extra_groups]:
                 if not g.name.strip() or g.name.strip().casefold() in names:
@@ -284,9 +296,24 @@ def preview_creation(body:Creation,actor=Depends(require_admin)):
                 for product in g.products:
                     product.sku=product.sku.strip()
                     product.asin=product.asin.strip().upper()
-                    if not product.sku or product.sku not in valid or (product.asin and (
-                            not re.fullmatch('[A-Z0-9]{10}',product.asin) or valid[product.sku]!=product.asin)):
-                        raise HTTPException(422,f'{g.name} 的商品 {product.sku} 与目标账户不符，请重新选择')
+                    sku,asin=product.sku,product.asin
+                    if asin and not re.fullmatch('[A-Z0-9]{10}',asin):
+                        raise HTTPException(422,f'{g.name} 的 ASIN 无效')
+                    from_source=(sku,asin) in originals
+                    if not from_source and (not sku or sku not in valid or (asin and valid[sku]!=asin)):
+                        raise HTTPException(422,f'{g.name} 的商品 {sku or asin} 与目标账户不符，请重新选择')
+                    if vendor:
+                        product.asin=asin or valid.get(sku) or ''
+                        if not re.fullmatch('[A-Z0-9]{10}',product.asin):
+                            raise HTTPException(422,f'{g.name} 的 {sku} 缺少 Vendor 所需的 ASIN，请核对商品')
+                        product.sku=''
+                    elif not sku:
+                        matches=by_asin.get(asin,[])
+                        if len(matches)!=1:
+                            raise HTTPException(422,f'{g.name} 的 {asin} 无法唯一匹配卖家 SKU，请核对商品')
+                        product.sku=matches[0]
+                    elif asin and valid.get(sku) and valid[sku]!=asin:
+                        raise HTTPException(422,f'{g.name} 的 {sku} 在目标站点对应不同 ASIN，请核对商品')
     for g in [body,*body.extra_groups]:
         for item in g.keywords:validate_keyword(item.text)
     c=Client(body.profile_id)
@@ -295,7 +322,7 @@ def preview_creation(body:Creation,actor=Depends(require_admin)):
     finally:c.close()
     for group,entry in zip(body.extra_groups,plan.get('extra_groups',[])):
         entry['name']=group.name.strip()
-        if len({r.sku for r in group.products})!=len(group.products):
+        if len({r.sku or r.asin for r in group.products})!=len(group.products):
             raise HTTPException(422,'同一广告组中不能重复添加商品')
         validate_targets(group,entry,body.targeting)
     digest=hashlib.sha256(json.dumps(plan,sort_keys=True).encode()).hexdigest()
@@ -450,7 +477,9 @@ def run_creation(identifier):
             for t in plan['targets']:checkpoint('创建商品投放 '+t['asin'],'target',{**base,'expressionType':'MANUAL','expression':[{'type':'ASIN_SAME_AS','value':t['asin']}],'bid':t['bid'] or plan['default_bid']})
             for k in plan['negative_keywords']:checkpoint('创建否定关键词 '+k['text'],'negative_keyword',{**base,'keywordText':k['text'],'matchType':k['match']})
             for asin in plan['negative_asins']:checkpoint('创建否定商品 '+asin,'negative_target',{**base,'expression':[{'type':'ASIN_SAME_AS','value':asin}]})
-            for p in plan['products']:checkpoint('添加商品 '+p['sku'],'ad',{**base,'sku':p['sku'],**({'asin':p['asin']} if p.get('asin') else {})})
+            for p in plan['products']:
+                identity={key:p[key] for key in ('sku','asin') if p.get(key)}
+                checkpoint('添加商品 '+(p['sku'] or p['asin']),'ad',{**base,**identity})
             if (campaign_plan['state']=='ENABLED' or campaign_plan.get('copy_source')) and not plan.get('paused'):
                 checkpoint('开启广告组','adgroup',{'adGroupId':gid,'state':'ENABLED'},False)
         gid=None

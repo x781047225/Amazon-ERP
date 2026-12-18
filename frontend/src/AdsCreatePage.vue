@@ -62,7 +62,8 @@ async function revealResult(){
 watch(()=>!!result.value,shown=>{if(shown&&!previewOpen.value)void revealResult()},{flush:'post'})
 const activeProfile=computed(()=>profiles.value.find(p=>p.id===profile.value)),currency=computed(()=>activeProfile.value?.currency||options.value.currency||'EUR')
 const parent=computed(()=>options.value.campaigns.find((c:any)=>c.id===campaignId.value))
-const selectedSkus=computed(()=>new Set(selected.value.map(r=>r.sku)))
+const productKey=(r:any)=>(!r.sku||activeProfile.value?.account_type==='vendor')&&r.asin?'asin:'+r.asin:'sku:'+r.sku
+const selectedKeys=computed(()=>new Set(selected.value.map(productKey)))
 const submitting=computed(()=>result.value?.status==='sending')
 const strategyLabels:Record<string,string>={LEGACY_FOR_SALES:'动态竞价－只降低',AUTO_FOR_SALES:'动态竞价－提高和降低',MANUAL:'固定竞价'}
 const matchLabels:Record<string,string>={EXACT:'精准匹配',PHRASE:'词组匹配',BROAD:'广泛匹配',NEGATIVE_EXACT:'否定精准',NEGATIVE_PHRASE:'否定词组'}
@@ -82,8 +83,8 @@ async function changeProfile(){
  profileError.value='';selected.value=[];campaignId.value='';campaign.value.portfolioId=null;campaign.value.audiences=[];advanced.value={portfolios:[],audiences:[],warnings:[]};clearSuggestions();await loadOptions()}
 function changeSite(){if(campaign.value.site==='AMAZON_BUSINESS'){campaign.value.audiences=[];campaign.value.placementBusiness=0}}
 function audienceChange(id:string){campaign.value.audiences=id?[{shopperCohortType:'AUDIENCE_SEGMENT',percentage:0,audienceSegments:[{audienceId:id}]}]:[]}
-function addProduct(row:any){if(selectedSkus.value.has(row.sku))return;if(selected.value.length>=100){ElMessage.warning('一次最多选择100个商品');return}selected.value.push({...row});clearSuggestions()}
-function removeProduct(sku:string){selected.value=selected.value.filter(r=>r.sku!==sku);clearSuggestions()}
+function addProduct(row:any){if(selectedKeys.value.has(productKey(row)))return;if(selected.value.length>=100){ElMessage.warning('一次最多选择100个商品');return}selected.value.push({...row});clearSuggestions()}
+function removeProduct(key:string){selected.value=selected.value.filter(r=>productKey(r)!==key);clearSuggestions()}
 const lines=(s:string)=>[...new Set(s.split(/\r?\n/).map(s=>s.trim()).filter(Boolean))]
 async function resolvePaste(){const values=lines(paste.value);if(!values.length||values.length>100){ElMessage.warning('请输入1至100行 SKU 或 ASIN');return}productsBusy.value=true;try{const r=await api('/advertising/create/products/resolve',{profile_id:profile.value,kind:pasteKind.value,values});r.rows.forEach(addProduct);unresolved.value=r.unresolved;if(!r.unresolved.length)paste.value=''}catch(e){error.value=(e as Error).message}finally{productsBusy.value=false}}
 const keywordInputError=ref('')
@@ -201,7 +202,7 @@ async function switchCopyProfile(){
  previousStore.value=dest.account
  profileError.value='';error.value='';busy.value=true
  const snapshots=allGroups()
- groups.value=snapshots.map(g=>({...g,products:[],targets:changed?[]:g.targets,negative_asins:changed?[]:g.negative_asins}))
+ groups.value=snapshots.map(g=>({...g,products:changed?[]:g.products,targets:changed?[]:g.targets,negative_asins:changed?[]:g.negative_asins}))
  paste.value='';targetText.value='';negativeAsinText.value='';q.value='';page.value=1;rows.value=[]
  campaign.value.portfolioId=null;campaign.value.audiences=[];advanced.value={portfolios:[],audiences:[],warnings:[]}
  showGroup(groupIndex.value)
@@ -209,22 +210,6 @@ async function switchCopyProfile(){
   await loadOptions()
   if(campaign.value.endDate&&campaign.value.endDate<campaign.value.startDate)campaign.value.endDate=null
   if(changed){ElMessage.warning('已切换店铺，所有组的推广商品、商品投放和否定 ASIN 已清空');return}
-  const skus=[...new Set(snapshots.flatMap(g=>g.products.map((p:any)=>p.sku)))]
-  const matches=new Map()
-  for(let i=0;i<skus.length;i+=100){
-   const r=await api('/advertising/create/products/resolve',{profile_id:dest.id,kind:'sku',values:skus.slice(i,i+100)})
-   for(const p of r.rows)if(!p.unverified&&p.asin)matches.set(p.sku,p)
-  }
-  let missing=0
-  groups.value.forEach((g,i)=>{
-   for(const p of snapshots[i].products){
-    const found=matches.get(p.sku)
-    if(found&&found.asin===p.asin)g.products.push({sku:p.sku,asin:p.asin})
-    else missing++
-   }
-  })
-  showGroup(groupIndex.value)
-  if(missing)ElMessage.warning(missing+' 个商品未匹配目标站点，请重新选择')
  }catch(e){error.value=(e as Error).message}finally{busy.value=false}
 }
 async function showPreview(){
@@ -265,7 +250,7 @@ onUnmounted(()=>{window.removeEventListener('erp:ads-accounts-changed',accountCh
  <el-form label-position="top" :disabled="busy">
  <template v-if="copyId">
   <el-alert v-if="copyGroupId" type="info" :closable="false" title="将所选广告组复制到同一个新活动。新活动限原店铺、原站点及原广告账户，默认暂停，不继承策略和报表。"/>
-  <el-alert v-else type="info" :closable="false" :title="(targeting==='MANUAL'?'手动广告限同站点':'自动广告可跨站点')+'，切换店铺会清空所有组的推广商品、商品投放及否定 ASIN。预算与竞价不换汇，请核对目标币种。使用已同步数据，副本不继承策略和报表。'"/>
+  <el-alert v-else type="info" :closable="false" :title="(targeting==='MANUAL'?'手动广告限同站点':'自动广告可跨站点')+'。同店铺保留原 ASIN 或 SKU，只有切换店铺才清空所有组的推广商品、商品投放及否定 ASIN。预算与竞价不换汇，请核对目标币种。使用已同步数据，副本不继承策略和报表。'"/>
   <el-alert v-if="copyNotice" type="warning" :closable="false" :title="copyNotice"/>
  </template>
  <section class="create-card"><h3>设置</h3><div class="settings-grid">
@@ -307,11 +292,11 @@ onUnmounted(()=>{window.removeEventListener('erp:ads-accounts-changed',accountCh
    <div class="product-input-toolbar"><el-radio-group v-model="pickTab" size="small"><el-radio-button value="search">搜索商品</el-radio-button><el-radio-button value="paste">输入列表</el-radio-button></el-radio-group><el-radio-group v-if="pickTab==='paste'" v-model="pasteKind" class="product-input-kind"><el-radio value="sku">SKU</el-radio><el-radio value="asin">ASIN（匹配本店SKU）</el-radio></el-radio-group></div>
    <template v-if="pickTab==='search'"><div class="product-search"><el-input v-model="q" clearable placeholder="SKU / ASIN / FNSKU / 标题 / 品名" @keyup.enter="searchProducts"/><el-button :icon="Search" @click="searchProducts">搜索</el-button></div>
    <div class="product-list" v-loading="productsBusy"><div class="product-list-head"><span>可选商品</span><el-button link type="primary" @click="rows.forEach(addProduct)">添加本页</el-button></div>
-    <div class="product-row" v-for="r in rows" :key="r.sku"><el-image v-if="r.image" :src="r.image" fit="contain"/><div v-else class="no-image">暂无图片</div><div class="product-info"><b>{{r.product_name||r.title||r.sku}}</b><span>SKU：{{r.sku}}</span><span>ASIN：{{r.asin||'—'}}　<span :title="inventoryInfo(r)">可售库存：{{r.available??'—'}}</span></span></div><el-button size="small" :disabled="selectedSkus.has(r.sku)" @click="addProduct(r)">{{selectedSkus.has(r.sku)?'已添加':'添加'}}</el-button></div>
+    <div class="product-row" v-for="r in rows" :key="r.sku"><el-image v-if="r.image" :src="r.image" fit="contain"/><div v-else class="no-image">暂无图片</div><div class="product-info"><b>{{r.product_name||r.title||r.sku}}</b><span>SKU：{{r.sku}}</span><span>ASIN：{{r.asin||'—'}}　<span :title="inventoryInfo(r)">可售库存：{{r.available??'—'}}</span></span></div><el-button size="small" :disabled="selectedKeys.has(productKey(r))" @click="addProduct(r)">{{selectedKeys.has(productKey(r))?'已添加':'添加'}}</el-button></div>
     <el-empty v-if="!rows.length&&!productsBusy" description="暂无匹配商品，可通过输入列表添加SKU" :image-size="60"/>
    </div><AppPagination embedded :total="total" v-model:current-page="page" @change="loadProducts" v-model:page-size="pageSize"/>
    </template><template v-else><el-input v-model="paste" type="textarea" :rows="12" placeholder="每行一个，最多100行"/><el-button :loading="productsBusy" @click="resolvePaste">添加到已选商品</el-button><p v-for="r in unresolved" :key="r.value" class="warning">{{r.value}}：{{r.reason}}</p></template>
-  </div><div class="product-list selected-list"><div class="product-list-head"><b>已选商品 {{selected.length}}</b><el-button link @click="selected=[];clearSuggestions()">全部移除</el-button></div><div class="product-row" v-for="r in selected" :key="r.sku"><el-image v-if="r.image" :src="r.image" fit="contain"/><div class="product-info"><b>{{r.product_name||r.title||r.sku}}</b><span>{{r.sku}}</span><span>{{r.asin||'ASIN尚未核实'}}</span><span v-if="r.unverified" class="warning">未在本地找到，提交时由亚马逊校验</span></div><el-button link :icon="Delete" @click="removeProduct(r.sku)" aria-label="移除商品"/></div><el-empty v-if="!selected.length" description="请添加商品" :image-size="80"/></div></div>
+  </div><div class="product-list selected-list"><div class="product-list-head"><b>已选商品 {{selected.length}}</b><el-button link @click="selected=[];clearSuggestions()">全部移除</el-button></div><div class="product-row" v-for="r in selected" :key="productKey(r)"><el-image v-if="r.image" :src="r.image" fit="contain"/><div class="product-info"><b>{{r.product_name||r.title||r.sku||r.asin}}</b><span v-if="r.sku">{{r.sku}}</span><span v-if="r.sku||r.title||r.product_name">{{r.asin||'ASIN尚未核实'}}</span><span v-if="r.unverified" class="warning">未在本地找到，提交时由亚马逊校验</span></div><el-button link :icon="Delete" @click="removeProduct(productKey(r))" aria-label="移除商品"/></div><el-empty v-if="!selected.length" description="请添加商品" :image-size="80"/></div></div>
  </section>
  <section class="create-card"><h3>投放设置 · {{targeting==='AUTO'?'自动投放':'手动投放'}}</h3>
  <div class="target-default"><el-form-item :label="'默认竞价（'+currency+'）'" required><el-input-number v-model="defaultBid" :min="0.02" :max="10000" :precision="2" :step="0.01" controls-position="right" aria-label="默认竞价"/></el-form-item><span class="hint">{{targeting==='AUTO'?'下方四类自动投放自动带入此竞价，单独调整后使用各自竞价。':'添加关键词时使用此竞价，可逐项或批量调整。'}}</span></div>
@@ -337,7 +322,7 @@ onUnmounted(()=>{window.removeEventListener('erp:ads-accounts-changed',accountCh
  <template v-if="isCampaign"><h4>活动设置</h4><dl class="preview-details"><template v-for="(value,key) in Object.fromEntries(Object.entries(preview.plan.campaign).filter(([k])=>!k.endsWith('Id')))" :key="key"><dt>{{({name:'活动名称',dailyBudget:'每日预算',portfolioId:'广告组合ID',startDate:'开始日期',endDate:'结束日期',biddingStrategy:'竞价策略',site:'展示站点',offAmazonStrategy:'站外设置',placementTop:'首页加价 %',placementRest:'其余位置加价 %',placementProduct:'商品页加价 %',placementBusiness:'企业购加价 %',audiences:'受众加价',note:'备注'} as any)[key]||key}}</dt><dd>{{strategyLabels[String(value)]||({ALL:'亚马逊及其他网站',AMAZON_BUSINESS:'亚马逊企业购',MAXIMIZE_REACH:'扩大受众触达',MINIMIZE_SPEND:'限制站外花费'} as any)[String(value)]||(value===null?'未设置':Array.isArray(value)?(value.length?JSON.stringify(adDisplayData(value)):'无'):value)}}</dd></template></dl></template>
  <template v-for="(group,i) in [preview.plan,...(preview.plan.extra_groups||[])]" :key="i">
  <h4 v-if="copyId">广告组 {{i+1}} · {{group.name}} · 默认竞价 {{money(group.default_bid)}} {{group.paused?'· 组暂停':'· 组开启'}}</h4>
- <h4>商品（{{group.products.length}}）</h4><div class="preview-items"><div v-for="p in group.products" :key="p.sku">{{p.sku}} · {{p.asin||'ASIN未核实'}}</div></div>
+ <h4>商品（{{group.products.length}}）</h4><div class="preview-items"><div v-for="p in group.products" :key="productKey(p)">{{p.sku?p.sku+' · ':''}}{{p.asin||'ASIN未核实'}}</div></div>
  <h4>投放</h4><div class="preview-items"><div v-for="t in group.auto_targets" :key="t.type">{{auto.find(a=>a.type===t.type)?.label}} · {{t.enabled?'开启':'暂停'}} · {{money(t.bid??group.default_bid)}}</div><div v-for="k in group.keywords" :key="k.text+k.match">{{k.text}} · {{matchLabels[k.match]}} · {{money(k.bid??group.default_bid)}}</div><div v-for="t in group.targets" :key="t.asin">{{t.asin}} · {{money(t.bid??group.default_bid)}}</div></div>
  <h4>否定关键词 {{group.negative_keywords.length}} · 否定商品 {{group.negative_asins.length}}</h4><div class="preview-items"><div v-for="k in group.negative_keywords" :key="k.text+k.match">{{k.text}} · {{matchLabels[k.match]}}</div><div v-for="a in group.negative_asins" :key="a">{{a}}</div></div></template></template>
  <template #footer><el-button :disabled="busy" @click="previewOpen=false">返回修改</el-button><el-button type="primary" :loading="busy" @click="confirm">确认创建</el-button></template>

@@ -70,7 +70,7 @@ def apply_store_scope(state):
     if p is None or not state.is_select:return
     allowed=p['stores']
     state.statement=state.statement.options(with_loader_criteria(m.AdsProfile,m.AdsProfile.account.in_(allowed),include_aliases=True))
-    for child in [m.AdsEntity,m.AdsSync,m.AdsDay,m.AdsChange,m.AdsPreference]:
+    for child in [m.AdsEntity,m.AdsSync,m.AdsDay,m.AdsKeywordDay,m.AdsChange,m.AdsPreference]:
         state.statement=state.statement.options(with_loader_criteria(child,child.profile_id.in_(select(m.AdsProfile.id).where(m.AdsProfile.account.in_(allowed))),include_aliases=True))
     # Applies to lists, scalar aggregates, aliases and get-by-primary-key alike.
     for model in [m.Order,m.SyncJob,m.Shipment,m.FbaJob,m.Listing,m.ListingTemplate,m.ArrivalCache,m.FinanceTransaction,m.FinanceJob,m.FinanceSummaryJob,m.StoreInventory]:

@@ -117,3 +117,27 @@ def test_label_download_respects_store_access(monkeypatch):
  assert post(f'/{pk}/labels',{'revision':1}).status_code==404
  monkeypatch.setattr(auth,'resolve_session',lambda r:None)
  assert post(f'/{pk}/labels',{'revision':1}).status_code==401
+
+
+def test_packing_actual_weight_limit():
+ w,p=setup();pk=post('',body(w,p,listing(p))).json()['id']
+ book=load_workbook(BytesIO(filled(pk)))
+ sheet=book.active
+ rules=sheet.data_validations.dataValidation
+ limit,=[rule for rule in rules if 'F5' in rule.sqref]
+ assert limit.errorStyle=='stop' and limit.showErrorMessage and float(limit.formula2)==22.5
+ assert 'G5' in limit.sqref and 'F6' not in limit.sqref and 'F9' not in limit.sqref
+ assert len(sheet.conditional_formatting)==1
+ sheet['F6']=60
+ for weight in [220.5,22.501,'220.5']:
+  sheet['F5']=weight
+  out=BytesIO();book.save(out)
+  for confirm in [False,True]:
+   r=upload(pk,out.getvalue(),confirm)
+   assert r.status_code==422 and f'第1箱 {weight} kg' in r.text and '22.5 kg' in r.text
+ assert not get(pk)['packing_id']
+ sheet['F5']=22.5
+ out=BytesIO();book.save(out)
+ assert upload(pk,out.getvalue(),True).status_code==200
+ r=post(f'/{pk}/packing-edit',{'revision':get(pk)['revision'],'boxes':[dict(weight_kg=220.5,length_cm=60,width_cm=50,height_cm=40,items=[dict(sku='LQ-Cup-6P',quantity=10)])]})
+ assert r.status_code==422 and '第1箱 220.5 kg' in r.text

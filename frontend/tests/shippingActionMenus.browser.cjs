@@ -58,7 +58,14 @@ const {chromium,expect}=require('@playwright/test');
  await expect(prompt.locator('input')).toHaveValue('1');
  await prompt.locator('input').fill('0');await prompt.getByText('下载',{exact:true}).click();await expect(prompt).toContainText('请输入 1 到 400');
  await prompt.locator('input').fill('11');await prompt.getByText('下载',{exact:true}).click();expect((await downloaded).suggestedFilename()).toBe(filename);expect(reads).toContain('/api/shipping/1/packing-template');
- await open('PL-CURRENT');await menu().getByRole('menuitem',{name:'编辑',exact:true}).click();const editor=page.getByRole('dialog',{name:'编辑装箱单',exact:true});await expect(editor.getByRole('button',{name:'保存',exact:true})).toBeVisible();await editor.getByRole('button',{name:'取消',exact:true}).first().click();
+ await open('PL-CURRENT');await menu().getByRole('menuitem',{name:'编辑',exact:true}).click();const editor=page.getByRole('dialog',{name:'编辑装箱单',exact:true});await expect(editor.getByRole('button',{name:'保存',exact:true})).toBeVisible();
+ const weight=editor.getByRole('spinbutton',{name:'第1箱重量 kg'})
+ await weight.fill('220.5');await weight.blur()
+ await expect(editor).toContainText('第1箱实重 220.5 kg，不能超过 22.5 kg')
+ await expect(editor.getByRole('button',{name:'保存',exact:true})).toBeDisabled()
+ await weight.fill('22.5');await weight.blur()
+ await expect(editor.getByRole('button',{name:'保存',exact:true})).toBeEnabled()
+ await editor.getByRole('button',{name:'取消',exact:true}).first().click();
  await open('PL-CURRENT');await menu().getByRole('menuitem',{name:'重装',exact:true}).click();await page.getByRole('button',{name:'取消',exact:true}).click();expect(writes).toEqual([]);
  await open('PL-CURRENT');await menu().getByRole('menuitem',{name:'重装',exact:true}).click();await page.getByRole('button',{name:'清除并重装',exact:true}).click();await expect.poll(()=>writes.length).toBe(1);expect(writes[0]).toEqual({path:'/api/shipping/1/packing-delete',body:{revision:7}});
  await open('PL-CURRENT');await expect(menu().getByRole('menuitem',{name:'重装',exact:true})).toHaveAttribute('aria-disabled','true');await expect(menu().getByRole('menuitem',{name:'查看',exact:true})).toHaveAttribute('aria-disabled','true');await menu().getByRole('menuitem',{name:'上传',exact:true}).click();const upload=page.getByRole('dialog',{name:'上传装箱单',exact:true});await expect(upload.locator('input[type=file]')).toBeVisible();await upload.getByRole('button',{name:'取消',exact:true}).click();

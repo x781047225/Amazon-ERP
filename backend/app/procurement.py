@@ -170,14 +170,18 @@ class PlanVersion(Body):
  id:int=Field(gt=0)
  revision:int=Field(ge=1)
 class Selection(Body):plans:list[PlanVersion]=Field(min_length=1,max_length=6000)
-def selected_plans(db,b,lock=False):
+def selected_plans(db,b,lock=False,*,purchase=False):
  ids=[p.id for p in b.plans]
  if len(ids)!=len(set(ids)):raise HTTPException(422,'采购计划重复')
  q=select(Plan).where(Plan.id.in_(ids),*plan_scope()).order_by(Plan.id)
  rows=list(db.scalars(q.with_for_update() if lock else q))
  if len(rows)!=len(ids):raise HTTPException(404,'部分计划不存在或无权限')
  versions={p.id:p.revision for p in b.plans}
- if any(p.order_id or p.processed_at or p.revision!=versions[p.id] for p in rows):raise HTTPException(409,'计划已变更或已处理，请刷新后重新选择')
+ if any(p.order_id or p.revision!=versions[p.id] for p in rows):raise HTTPException(409,'计划已变更或已生成采购单，请刷新后重新选择')
+ if any(p.processed_at for p in rows):
+  from .procurement_flow import plan_usage
+  shipped=plan_usage(db) if purchase else {}
+  if any(p.processed_at and not shipped.get(p.id) for p in rows):raise HTTPException(409,'计划已标记处理且未安排发货，不能重复处理')
  return rows
 def group_plans(db,plans):
  from .product_data_models import Supplier
@@ -214,7 +218,7 @@ def preview(b:Selection):
  with Session() as db:
   from .product_data_models import Supplier
   today=now().astimezone(ZoneInfo('Asia/Shanghai')).date()
-  return {'groups':group_plans(db,selected_plans(db,b)),'supplier_dates':{s.name:(today+timedelta(days=s.shipping_days)).isoformat() if s.shipping_days else '' for s in db.scalars(select(Supplier))}}
+  return {'groups':group_plans(db,selected_plans(db,b,purchase=True)),'supplier_dates':{s.name:(today+timedelta(days=s.shipping_days)).isoformat() if s.shipping_days else '' for s in db.scalars(select(Supplier))}}
 class OrderGroup(Body):
  quantity:int|None=Field(default=None,gt=0,le=100000000,strict=True)
  product_id:int=Field(gt=0)
@@ -241,7 +245,7 @@ def generate(b:Generate):
   if prior:
    if prior.request!=payload or prior.actor!=actor():raise HTTPException(409,'请求编号已使用，请刷新后重试')
    return {'orders':[order_data(o) for o in db.scalars(select(Order).where(Order.batch_id==prior.id))],'replayed':True}
-  plans=selected_plans(db,b,True);groups=group_plans(db,plans);specs={(g.product_id,g.warehouse_id):g for g in b.groups}
+  plans=selected_plans(db,b,True,purchase=True);groups=group_plans(db,plans);specs={(g.product_id,g.warehouse_id):g for g in b.groups}
   if len(specs)!=len(b.groups) or set(specs)!={(g['product_id'],g['warehouse_id']) for g in groups}:raise HTTPException(422,'采购单分组与计划不一致，请重新预览')
   from .procurement_flow import plan_usage
   used=plan_usage(db)

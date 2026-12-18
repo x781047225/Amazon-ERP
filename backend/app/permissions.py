@@ -170,6 +170,7 @@ def route_keys(path,query,body,method):
   from .integration_advertising import route_keys as advertising_query_keys
   return advertising_query_keys(path,query)
  if path.startswith('/api/advertising'):
+  if path.endswith('/keyword-pool'):return ['advertising.search']
   if path.endswith('/term-translations'):return ['advertising','advertising.target','advertising.search','advertising.negative']
   if '/edit/bulk-' in path:return ['advertising','advertising.ad','advertising.target','advertising.negative']
   if path.endswith('/entity-logs') or ('/strategies/' in path and path.endswith('/logs')):return ['advertising.logs']

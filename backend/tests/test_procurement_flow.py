@@ -235,3 +235,15 @@ def test_delete_requires_all_current_plans_removed_then_restores_source():
  with Session() as db:
   assert db.get(PurchasePlan,a['id']).order_id is None
   assert db.scalar(select(func.count()).select_from(StockMovement))==0
+
+
+def test_marked_dispatched_plan_can_purchase_once():
+ w,p=setup();link_dispatch_markets(p);a=plan(w,p,10)
+ assert post('/flow/dispatch',preview('plans',[a])).status_code==200
+ a['revision']=2
+ assert post('/plan-batches/mark-processed',{'request_id':str(uuid4()),'plans':[a]}).status_code==200
+ a['revision']=3
+ orders,_=create([a])
+ assert len(orders)==1 and get_order()['planned_quantity']==10
+ a['revision']=4
+ assert post('/preview',{'plans':[a]}).status_code==409

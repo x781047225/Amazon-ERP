@@ -275,6 +275,8 @@ cd backend
 .venv/bin/celery -A app.fba_tasks:celery beat --loglevel=WARNING --schedule ../data/fba-celerybeat-schedule
 ```
 
+关键池使用搜索词查看权限，按广告账户分别汇总已同步的商品推广日报。发布时先升级数据库到 0081 或后续版本，再更新前端并重启 API、通用任务进程与调度器。首次发布在 backend 目录运行 `.venv/bin/celery -A app.tasks:celery call erp.ads_keyword_pool` 初始化历史数据。以后每周一北京时间 05:00 自动检查新增及更正的日报。重复运行会覆盖相同账户、相同日期的贡献，不会重复累计。任务仅读取本地日报，不向亚马逊提交变更。
+
 广告策略升级时先配置并启动上述两个专用进程，再重启通用进程和调度器。用 `.venv/bin/celery -A app.tasks:celery inspect active_queues` 确认 strategy-apply 和 strategy-execute 均有独立消费者。策略应用每 10 秒检查一次，定时执行每分钟检查一次。数据库中排队超过 30 分钟的应用请求仍按超时处理。
 
 每个调度器只运行一个实例。用 systemd、容器或其他进程管理器管理这些进程；`scripts/supervisor.py` 专用于自带本机数据库的运行方式，不用于启动外部数据库。更新时先停调度、等待执行中的任务结束，再迁移和重启，避免中断外部写入。

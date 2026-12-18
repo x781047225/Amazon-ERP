@@ -482,3 +482,13 @@ from .ads_strategy_models import AdsStrategy,AdsStrategyBinding
 from .enterprise_ledger_models import EnterpriseCompany, EnterpriseBook, EnterpriseEntry, EnterpriseReceipt
 
 from .enterprise_people_models import EnterpriseEmployee, EnterpriseAttendance, EnterprisePayslip, EnterpriseContribution
+
+
+class AdsKeywordDay(Base):
+    __tablename__='ads_keyword_days'
+    profile_id=Column(String(40),ForeignKey('ads_profiles.id',ondelete='CASCADE'),primary_key=True)
+    day=Column(Date,primary_key=True)
+    search_at=Column(DateTime(timezone=True),nullable=False)
+    ad_at=Column(DateTime(timezone=True))
+    updated_at=Column(DateTime(timezone=True),nullable=False)
+    rows=Column(JSONB,nullable=False)

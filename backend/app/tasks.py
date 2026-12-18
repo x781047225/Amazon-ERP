@@ -232,3 +232,13 @@ def strategy_apply_tick():
 
 
 celery.conf.beat_schedule['strategy_apply']={'task':'erp.strategy_apply','schedule':10.0}
+
+
+@celery.task(name='erp.ads_keyword_pool', autoretry_for=(Exception,), retry_backoff=60, max_retries=3)
+def ads_keyword_pool():
+    from .ads_keyword_pool import refresh_pool
+    return refresh_pool()
+
+
+celery.conf.beat_schedule['ads_keyword_pool'] = {
+    'task':'erp.ads_keyword_pool','schedule':crontab(day_of_week='mon',hour=5,minute=0)}
